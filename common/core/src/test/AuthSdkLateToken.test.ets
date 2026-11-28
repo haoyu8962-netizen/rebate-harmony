@@ -13,6 +13,8 @@
 //   提示 auth.taobao.completed_tap_again，不自动再发 open，弹层收起；
 // - l09（对照）：同一条路径，【重试】没有查到已授权：照现有路径按授权失败给二选一，不出这个提示；
 // - l10（对照）：不是晚到令牌的普通 sdk_token 绑定失败，【重试】查到已授权：照现有路径以新键自动 open 一次，不出这个提示；
+// - l11（D10-3831）：l08 那次【重试】的查询本身又失败（授权结果查不到），用户再点【重试】、这次查到已授权：同一弹层口径一致——
+//   仍提示 auth.taobao.completed_tap_again，不自动再发 open，弹层收起；
 // - m01（D10-3745 ④）：授权管理页判取消后晚到的：直接丢弃，不提交、不刷新、不提示，用户再点一次【去授权】。
 // 适配层那一侧（判取消、lateToken 返回 true 交出一次 / 返回 false 丢弃）见 SdkBaichuanAdapter.test 的 c05 / c06。
 import { describe, it, expect } from '@ohos/hypium';
@@ -263,6 +265,33 @@ export default function authSdkLateTokenTest() {
       expect(f.opens().length).assertEqual(2);
       expect(f.opens()[1].request.idempotencyKey === f.opens()[0].request.idempotencyKey).assertFalse();
       expect(f.controller.state.toast === null).assertTrue();
+    });
+
+    it('l11_second_retry_after_late_retry_query_failure_finding_authorized_still_asks_to_tap_buy_again', 0, async () => {
+      const f: SdkPurchaseFixture = await lateBindFailed();
+      // 第一次【重试】：查询本身又失败（50001），照现有分支再给「授权结果查不到」，不提示、不发 open
+      f.controller.recheckAuth();
+      await flush();
+      expect(f.port.ofOp('listUnionBindings').length).assertEqual(1);
+      f.port.ofOp('listUnionBindings')[0].fail(50001);
+      await flush();
+      expect(f.controller.state.dialog?.kind).assertEqual(PurchaseDialogKind.AUTH_CHECK_FAILED);
+      expect(f.controller.state.toast === null).assertTrue();
+      expect(f.opens().length).assertEqual(1);
+      // 再点【重试】：这次查到已授权
+      f.controller.recheckAuth();
+      await flush();
+      const lists: HeldCall[] = f.port.ofOp('listUnionBindings');
+      expect(lists.length).assertEqual(2);
+      lists[1].ok(taobaoList('active'));
+      await flush();
+      await flush();
+      // D10-3831：和 l08 同口径——只提示授权完成、请再点一次购买，不自动再发 open，弹层收起
+      expect(f.controller.state.toast?.key).assertEqual(COMPLETED_TAP_AGAIN_KEY);
+      expect(f.opens().length).assertEqual(1);
+      expect(f.controller.state.dialog === null).assertTrue();
+      expect(f.baichuan.calls).assertEqual(1);
+      expect(f.binds().length).assertEqual(1);
     });
 
     it('m01_auth_manage_drops_a_late_token_after_cancel_and_user_taps_again', 0, async () => {

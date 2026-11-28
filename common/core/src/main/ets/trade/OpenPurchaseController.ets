@@ -570,6 +570,11 @@ export class OpenPurchaseController {
    */
   private lateChoice: PurchaseDialog | null = null;
   private lateContext: AuthContext | null = null;
+  /**
+   * 晚到令牌的 bindings 提交失败后给出的那个「授权结果查不到」弹层（D10-3772 (c)、D10-3794）：只在 onLateSdkToken 的失败分支置位，
+   * 用户点它的【重试】时读一次即清；弹层一换（showDialog / hideDialog）也清。其它路径（普通 SDK 令牌、web_code、回前台查询）从不置位。
+   */
+  private lateBindRetry: PurchaseDialog | null = null;
   /** 补齐请求的世代（H-R1-04，共性第 26 条）：每写入一次 open 结果换一个，旧补齐响应认出卡片已不是那一次的结果。 */
   private static fillSeq: number = 0;
 
@@ -1361,17 +1366,29 @@ export class OpenPurchaseController {
         return;
       }
       if (outcome.kind === TaobaoAuthOutcome.BOUND) {
-        // 不自动再发 open（待办在判取消时已删）：只提示授权完成、请再点一次购买（D10-3745 ①）
-        this.hideDialog();
-        this.authContext = null;
-        this.toast(OpenPurchaseController.COMPLETED_TAP_AGAIN_KEY);
+        this.lateBound();
       } else if (outcome.kind === TaobaoAuthOutcome.REQUEST_FAILED && outcome.result !== null) {
         this.bindFailed(context, outcome.result);
+        // 走成「授权结果查不到」（可重试）时记下这个弹层：它的【重试】查到已授权按 lateBound 处理（D10-3772 (c)）
+        const shown: PurchaseDialog | null = this.s.dialog;
+        if (shown !== null && shown.kind === PurchaseDialogKind.AUTH_CHECK_FAILED) {
+          this.lateBindRetry = shown;
+        }
       } else if (outcome.kind === TaobaoAuthOutcome.FAILED) {
         this.authFailed(context.platform);
       }
     });
     return true;
+  }
+
+  /**
+   * 晚到令牌已绑定（提交即成功，或提交失败后【重试】查到已授权）：不自动再发 open（待办在判取消时已删），只提示授权完成、
+   * 请再点一次购买，弹层收起（D10-3745 ①、D10-3772 (c)）。
+   */
+  private lateBound(): void {
+    this.hideDialog();
+    this.authContext = null;
+    this.toast(OpenPurchaseController.COMPLETED_TAP_AGAIN_KEY);
   }
 
   /** 本会话已排除的授权方式（HM-17 plan §4.4）。 */
@@ -1488,16 +1505,21 @@ export class OpenPurchaseController {
       || !this.authLive(context) || this.blocked()) {
       return;
     }
+    // 只认晚到令牌提交失败给出的那个弹层；读一次即清（hideDialog 也会清）
+    const late: boolean = this.lateBindRetry === dialog;
+    this.lateBindRetry = null;
     this.hideDialog();
-    this.queryBindings(context, dialog.afterBind, dialog.resheet);
+    this.queryBindings(context, dialog.afterBind, dialog.resheet, late);
   }
 
   /**
    * 查询授权状态（listUnionBindings）：查询成功且该平台 active → 自动执行一次 open（新键）；查询成功但没有授权 → 删除待办，给二选一
    * （拼多多回来 / 30104 恢复被撤销后回前台：未完成授权；淘宝绑定之后：授权失败；H-R3-01，共性第 39 条）；
    * 请求失败 → authCheckFailed（共性第 19 条，保留待办、独立重试；sheet 只随重试透传）。
+   * late：晚到令牌提交失败后的那次【重试】（D10-3772 (c)）——查到 active 时按 lateBound 提示、不自动 open；
+   * 查询本身失败时把新给的「授权结果查不到」弹层重新记进 lateBindRetry（D10-3831），下一次【重试】照样认；其余结局照旧。
    */
-  private queryBindings(context: AuthContext, afterBind: boolean, sheet: boolean = false): void {
+  private queryBindings(context: AuthContext, afterBind: boolean, sheet: boolean = false, late: boolean = false): void {
     const request: ApiRequest = new ApiRequest(TradeOperations.LIST_UNION_BINDINGS);
     request.owner = this.ownerFor(context);
     tradeGuarded(this.d.api.request(request)).then((result: ApiResult) => {
@@ -1507,6 +1529,11 @@ export class OpenPurchaseController {
       }
       if (result.outcome !== ApiOutcome.SUCCESS) {
         this.authCheckFailed(context, result, afterBind, sheet);
+        // late 那次【重试】的查询本身又失败：新给的「授权结果查不到」弹层照样记上，再点【重试】查到已授权仍按 lateBound（D10-3831）
+        const shown: PurchaseDialog | null = this.s.dialog;
+        if (late && shown !== null && shown.kind === PurchaseDialogKind.AUTH_CHECK_FAILED) {
+          this.lateBindRetry = shown;
+        }
         return;
       }
       let active: boolean = false;
@@ -1517,7 +1544,9 @@ export class OpenPurchaseController {
       }
       // 查询成功：只有确认 active 才以新键自动 open 一次；没有授权（含 30104 恢复被撤销 / INTERRUPTED 后回前台查得 unbound，
       // H-R3-01，共性第 39 条）一律删除本次待办、给【仍去购买（无返利）】【重试】二选一（BR-ID-18/22），不再交还 AuthSheet
-      if (active) {
+      if (active && late) {
+        this.lateBound();
+      } else if (active) {
         this.authorized(context);
       } else if (afterBind) {
         this.authFailed(context.platform);
@@ -2067,6 +2096,7 @@ export class OpenPurchaseController {
   private showDialog(dialog: PurchaseDialog): void {
     this.lateChoice = null;
     this.lateContext = null;
+    this.lateBindRetry = null;
     this.update((st: PurchaseState) => {
       st.dialog = dialog;
     });
@@ -2075,6 +2105,7 @@ export class OpenPurchaseController {
   private hideDialog(): void {
     this.lateChoice = null;
     this.lateContext = null;
+    this.lateBindRetry = null;
     if (this.s.dialog !== null) {
       this.update((st: PurchaseState) => {
         st.dialog = null;
