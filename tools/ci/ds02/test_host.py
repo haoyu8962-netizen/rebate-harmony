@@ -175,7 +175,7 @@ class Ds02Host(unittest.TestCase):
 
     def test_catalog_is_compile_time_staging_only(self):
         profile = (ROOT / 'entry/build-profile.json5').read_text()
-        self.assertRegex(profile, r'"name":\s*"default"[\s\S]*?"sourceRoots":\s*\["\./src/release"\]')
+        self.assertRegex(profile, r'"name":\s*"default"[\s\S]*?"sourceRoots":\s*\["\./src/release",\s*"\./src/baichuan_stub"\]')
         for folder in ['entry/src/main', 'entry/src/release', 'common/designsystem/src/main']:
             for p in (ROOT / folder).rglob('*.ets'):
                 self.assertNotRegex(p.read_text(), r'COULI_COMPONENT_CATALOG_DS01_7f3a9c51e2|catalogCases|CatalogManifest', str(p))

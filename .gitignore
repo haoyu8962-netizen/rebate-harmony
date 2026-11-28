@@ -17,3 +17,10 @@
 **/.test
 
 __pycache__/
+
+# 百川鸿蒙 SDK 不进公开仓库（HM-17，D10-3742 Q3 / Q10）：包、带包镜像里复制进来的 vendor/、安全图片
+*.hsp
+*.har
+alibc*.tgz
+/vendor/
+**/yw_1222*.jpg

@@ -1,0 +1,6 @@
+# 百川鸿蒙 SDK 1.0.1 摘要清单（HM-17，plan §3.2；D10-3742 Q3 / Q4 / Q10）。公开元数据：只有文件名与 SHA-256，SDK 本身不进仓库。
+# 格式与 shasum -a 256 的输出相同：「<64 位小写十六进制 | pending>  <文件名>」，文件名相对 $COULI_BAICHUAN_HM_DIR。
+# 读它的有两处：entry/hvigorfile.ts 的 couliBaichuanSdkPlugin（-p couliBaichuan=on 时逐行核对）与 tools/vendor/hm-baichuan-staging.sh。
+# 摘要是 pending 时一律核对不过（构建失败），由本线在锁内对 ops 放好的包实算后填入（D10-3742）。
+# 安全图片 resources/base/media/yw_1222.jpg 的摘要不进本文件（D10-3742 Q10），记在 SDK 目录里的仓库外清单 MANIFEST.sha256。
+517fb749d5ee3b9f6acdb5386a36341e725ff11b3a64f11bc16b2372b55e1efa  alibc-default-1.0.1.tgz
