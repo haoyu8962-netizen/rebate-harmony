@@ -179,9 +179,9 @@ test('真实 build-profile：三个 target 都静态挂桩，不挂 baichuan_sdk
     assert.ok(fs.existsSync(path.join(ROOT, 'entry/src', dir, 'ets/variant/BaichuanVariant.ets')), dir);
   }
 });
-test('真实清单：只有文件名，摘要还是 pending（D10-3742：锁内实算后再填）', () => {
+test('真实清单：只有一行，是锁内对 ops 放好的包实算的摘要（D10-3742 / D10-3784）', () => {
   const lines = REPO_MANIFEST.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('#'));
-  assert.deepEqual(lines, ['pending  ' + TGZ]);
+  assert.deepEqual(lines, ['517fb749d5ee3b9f6acdb5386a36341e725ff11b3a64f11bc16b2372b55e1efa  ' + TGZ]);
 });
 
 // ---------------------------------------------------------------- 编桩（off）
@@ -220,7 +220,8 @@ test('参数 on、相对路径 / 非 ASCII 路径 / 目录不存在：失败', (
   expectFail(runPlugin({ product: 'staging', param: 'on', env: path.join(tmpRoot, 'missing') }), '目录不存在');
 });
 test('参数 on、仓库清单还是 pending：失败，写明 pending', () => {
-  expectFail(runPlugin({ product: 'staging', param: 'on', env: sdkDir({}), projectRoot: project(null) }), 'pending', TGZ);
+  expectFail(runPlugin({ product: 'staging', param: 'on', env: sdkDir({}), projectRoot: project('pending  ' + TGZ + '\n') }),
+    'pending', TGZ);
 });
 test('参数 on、缺 tgz：失败，写明缺哪个', () => {
   expectFail(runPlugin({ product: 'staging', param: 'on', env: sdkDir({ tgz: false }), projectRoot: project(GOOD_TGZ_LINE) }),
