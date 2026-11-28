@@ -55,10 +55,16 @@
 #     App 只认它的 DeepLinkConfig 在 entry/src/staging）。--self-test 另要求 module.json 的 EntryAbility skills 真的声明了它
 #     （类名在开启混淆后可能被改名，所以每项都另配一个字符串字面量标记；字面量不会被裁掉，它们在逻辑里被用到）
 #   可调试标志（只在扫描模式判定）：module.json 的 app.debug 为 true，或 app.buildMode 为 debug
+# 另有「只禁 Release」的百川鸿蒙 SDK 标记（HM-17，D10-3742；plan §4.8「制品」）：HSP 包名 @ohos/alibc、授权回跳 scheme 前缀 taobaooauth、
+# 查询 scheme tbaccount34692017、诊断日志标签 TBAPPAUTH、真绑定类名 AlibcSdkPort，以及 module.json 的 module.dependencies 里出现 alibc。
+# Release 扫描命中即阻断；不进 --self-test 的「必须命中」（整轮的 Debug / Staging 是桩，不含这些；只有 tools/vendor/hm-baichuan-staging.sh
+# 的带包 staging 才有），--self-test 也不因它们失败。--self-test 另以 Release 为底手写合成制品，逐条注入、逐条要求 scan 拦下（见末尾
+# release_only_self_test；样本不从标记表生成，标记写错或被删会红）。
 #
 # 任何一步失败（参数、mktemp、unzip、python3、读文件、产物结构不对）都按出错退出 2，绝不当成「未命中」或「命中」。
 # 扫描只把 Python 打出的完成标记 + 约定退出码当成结果，其余一律视为出错（防 PATH 里被换成假工具）。
-# 解包目录：$COULI_SCAN_WORK_DIR（verify.sh 设在构建镜像下）；未设时用 mktemp -d。
+# 解包目录：$COULI_SCAN_WORK_DIR（verify.sh 设在构建镜像下）；未设时用 mktemp -d。--self-test 的合成样本也放在本次的临时目录里，
+# 逐个交给本脚本的 scan 模式（同一份脚本、同一条判定路径）。
 # 兼容 macOS bash 3.2；路径加引号。
 set -euo pipefail
 
@@ -68,6 +74,7 @@ die() {
 }
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)" || die "找不到仓库根"
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" || die "找不到脚本自身"
 ROUTES="$ROOT/contracts/snapshot/contracts/routes.json"
 
 MODE="scan"
@@ -179,6 +186,9 @@ test_only_markers = [
     "AgentVirtualTimer",
     '"model_label":"m","ai_label":"a"', '"finish_reason":"stop","quota_left":1}',
 ]
+# HM-17（D10-3742；plan §4.8「制品」）：百川鸿蒙 SDK 的标记「只禁 Release」——scan 命中即阻断；不进 --self-test 的「必须命中」，
+# --self-test 也不因它们失败（整轮的 Debug / Staging 是桩；带包 staging 才有）。会拦的证明在脚本末尾的 release_only_self_test。
+release_only_markers = ["@ohos/alibc", "taobaooauth", "tbaccount34692017", "TBAPPAUTH", "AlibcSdkPort"]
 debug_routes = sorted(name for name, r in routes.items() if r.get("debug_only") is True)
 if not debug_routes:
     fail("routes.json 里没有 debug_only 路由，快照不对")
@@ -189,6 +199,7 @@ for required in ("module.json", os.path.join("ets", "modules.abc")):
         fail("产物缺 %s，不像是 .hap" % required)
 
 found = {}
+release_only_found = {}
 files = 0
 for dirpath, _, names in os.walk(root, onerror=lambda e: fail("遍历失败：%r" % (e,))):
     for name in names:
@@ -209,6 +220,11 @@ for dirpath, _, names in os.walk(root, onerror=lambda e: fail("遍历失败：%r
             for enc in ("utf-8", "utf-16-le"):
                 if p.encode(enc) in data:
                     found.setdefault(p, []).append("%s（%s）" % (rel, enc))
+                    break
+        for p in release_only_markers:
+            for enc in ("utf-8", "utf-16-le"):
+                if p.encode(enc) in data:
+                    release_only_found.setdefault(p, []).append("%s（%s）" % (rel, enc))
                     break
 
 try:
@@ -237,6 +253,15 @@ for ability in module_obj.get("abilities", []) or []:
                 declared_schemes.add(uri["scheme"])
 if DEBUG_SCHEME in declared_schemes:
     flags.append("module.json: skills 声明了测试深链 scheme %s" % DEBUG_SCHEME)
+# HM-17：module.json 的 module.dependencies 里出现 alibc（带包构建的 HSP 依赖；只禁 Release）。字段在却不是数组按出错。
+release_only_flags = []
+dependencies = module_obj.get("dependencies")
+if dependencies is not None and not isinstance(dependencies, list):
+    fail("module.json 的 module.dependencies 不是数组：%s" % type(dependencies).__name__)
+for dep in dependencies or []:
+    dep_text = json.dumps(dep, ensure_ascii=False)
+    if "alibc" in dep_text.lower():
+        release_only_flags.append("module.json: module.dependencies 含 alibc（%s）" % dep_text[:120])
 
 for p in markers + test_only_markers:
     if p in found:
@@ -244,6 +269,11 @@ for p in markers + test_only_markers:
 test_only_found = [p for p in test_only_markers if p in found]
 for fl in flags:
     print("  命中 " + fl)
+for p in release_only_markers:
+    if p in release_only_found:
+        print("  命中 %r（只禁 Release）：%s" % (p, "、".join(release_only_found[p][:3])))
+for fl in release_only_flags:
+    print("  命中 %s（只禁 Release）" % fl)
 
 if mode == "self-test":
     missing = [p for p in markers if p not in found]
@@ -256,7 +286,7 @@ if mode == "self-test":
     print("RELEASE-SCAN-COMPLETE files=%d markers=%d found=%d" % (files, len(markers), len(markers) - len(missing)))
     sys.exit(12 if test_only_found else (11 if missing else 0))
 print("RELEASE-SCAN-COMPLETE files=%d markers=%d found=%d" % (files, len(markers), len(found)))
-sys.exit(10 if (found or flags) else 0)
+sys.exit(10 if (found or flags or release_only_found or release_only_flags) else 0)
 PY
 )"
 STATUS=$?
@@ -268,16 +298,81 @@ if ! printf '%s\n' "$OUTPUT" | grep -q '^RELEASE-SCAN-COMPLETE '; then
 fi
 NAME="$(basename "$HAP")"
 
+# HM-17（D10-3742；plan §4.8「制品」）：「只禁 Release」的标记不进上面的必中表，--self-test 另以 Release 为底合成制品逐条证明它们会拦。
+# 底包是 Release 的形状（app.debug false、buildMode release、不声明 couli-debug、不含任何标记），scan 必须退出 0；每个样本只在底包上
+# 加一条，scan 必须退出 1 并报出那一条。样本手写在这里，不从 release_only_markers 生成：标记拼错、漏项、被删时这里会红。
+# 每个样本交给本脚本的 scan 模式（bash "$SELF"），走的是和 Release 扫描同一条判定路径。返回 0 = 全部符合；1 = 有样本没拦住；出错 die。
+release_only_self_test() {
+    local dir="$TMP/release-only" name want expect code out total=0 failed=0
+    mkdir -p "$dir" || die "建不了 $dir"
+    python3 - "$dir" <<'SYNTH' || die "合成「只禁 Release」样本失败（python3）"
+import json, os, sys, zipfile
+
+out = sys.argv[1]
+
+
+def module_json(**extra):
+    module = {"name": "entry", "type": "entry",
+              "abilities": [{"name": "EntryAbility",
+                             "skills": [{"entities": ["entity.system.home"], "actions": ["ohos.want.action.home"]}]}]}
+    module.update(extra)
+    return json.dumps({"app": {"bundleName": "com.couli.hm", "debug": False, "buildMode": "release"}, "module": module})
+
+
+BASE_ABC = b"prod.couli.invalid\0EntryAbility\0"
+AUTH_BACK = [{"name": "EntryAbility", "skills": [{"actions": ["ohos.want.action.viewData"],
+                                                 "uris": [{"scheme": "taobaooauth12345678"}]}]}]
+# 名字、module.json、ets/modules.abc、期望 scan 退出码、scan 输出里必须有的一段
+cases = [
+    ("base", module_json(), BASE_ABC, 0, "未命中"),
+    ("hsp-name", module_json(), BASE_ABC + b"import('@ohos/alibc')\0", 1, "命中 '@ohos/alibc'"),
+    ("dependency", module_json(dependencies=[{"bundleName": "com.couli.hm", "moduleName": "alibc", "versionCode": 1000001}]),
+     BASE_ABC, 1, "命中 module.json: module.dependencies 含 alibc"),
+    ("auth-back-scheme", module_json(abilities=AUTH_BACK), BASE_ABC, 1, "命中 'taobaooauth'"),
+    ("query-scheme", module_json(querySchemes=["tbopen", "tbaccount34692017"]), BASE_ABC, 1, "命中 'tbaccount34692017'"),
+    ("log-tag-utf16", module_json(), BASE_ABC + "TBAPPAUTH".encode("utf-16-le"), 1, "命中 'TBAPPAUTH'"),
+    ("port-class", module_json(), BASE_ABC + b"class AlibcSdkPort\0", 1, "命中 'AlibcSdkPort'"),
+]
+with open(os.path.join(out, "cases.tsv"), "w", encoding="utf-8") as manifest:
+    for name, module, abc, want, expect in cases:
+        with zipfile.ZipFile(os.path.join(out, name + ".hap"), "w") as z:
+            z.writestr("module.json", module)
+            z.writestr("ets/modules.abc", abc)
+        manifest.write("%s\t%d\t%s\n" % (name, want, expect))
+SYNTH
+    [ -s "$dir/cases.tsv" ] || die "合成「只禁 Release」样本没有生成清单"
+    while IFS=$'\t' read -r name want expect; do
+        total=$((total + 1))
+        code=0
+        out="$(bash "$SELF" "$dir/$name.hap" 2>&1)" || code=$?
+        if [ "$code" -eq "$want" ] && printf '%s\n' "$out" | grep -qF -- "$expect"; then
+            echo "  只禁 Release 合成样本 ${name}：scan exit ${code}，报出「${expect}」"
+        else
+            echo "  只禁 Release 合成样本 ${name}：期望 scan exit ${want} 且报出「${expect}」，实际 exit ${code}" >&2
+            printf '%s\n' "$out" | sed 's/^/       /' >&2
+            failed=$((failed + 1))
+        fi
+    done <"$dir/cases.tsv"
+    [ "$total" -eq 7 ] || die "只禁 Release 合成样本应有 7 个（底包 + 6 条），实际 ${total}"
+    [ "$failed" -eq 0 ]
+}
+
 if [ "$MODE" = "self-test" ]; then
     case "$STATUS" in
-        0)  echo "release-scan --self-test：${NAME} 命中全部内容标记（扫描有效）"; exit 0 ;;
+        0)  if ! release_only_self_test; then
+                echo "release-scan --self-test：只禁 Release 的百川 SDK 标记有合成样本没拦住——扫描没有牙齿（HM-17）" >&2
+                exit 1
+            fi
+            echo "release-scan --self-test：${NAME} 命中全部内容标记（扫描有效）"
+            echo "release-scan --self-test：只禁 Release 的百川 SDK 标记 6 条合成样本逐条拦下，底包未命中（HM-17）"
+            exit 0 ;;
         11) echo "release-scan --self-test：${NAME} 有内容标记没命中——扫描没有牙齿或标记被裁掉" >&2; exit 1 ;;
         12) echo "release-scan --self-test：${NAME} 含只许在测试源码集的向量探针或帧数据（R1-04）" >&2; exit 1 ;;
         *)  die "python3 exit ${STATUS}" ;;
     esac
 fi
 case "$STATUS" in
-    0)  echo "release-scan：${NAME} 未命中（非 prod 地址、调试面板、debug_only 路由、环境切换实现、调试能力判断、组件目录页、版本检查假数据、桥一致性入口与回环源、桥测试专用实现、测试深链 scheme、可调试标志）"; exit 0 ;;
+    0)  echo "release-scan：${NAME} 未命中（非 prod 地址、调试面板、debug_only 路由、环境切换实现、调试能力判断、组件目录页、版本检查假数据、桥一致性入口与回环源、桥测试专用实现、测试深链 scheme、可调试标志、只禁 Release 的百川 SDK 标记）"; exit 0 ;;
     10) echo "release-scan：${NAME} 含调试能力或非 prod 残留，阻断发布" >&2; exit 1 ;;
     *)  die "python3 exit ${STATUS}" ;;
 esac

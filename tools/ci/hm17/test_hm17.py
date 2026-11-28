@@ -1,20 +1,34 @@
 #!/usr/bin/env python3
-"""HM-17（TB-APP-AUTH-HM）宿主测试。依据 NATIVE/TB-APP-AUTH-HM/plan.md §4.8、§5、§7.1；D10-3742。
+"""HM-17（TB-APP-AUTH-HM）宿主测试。依据 NATIVE/TB-APP-AUTH-HM/plan.md §4.5、§4.8、§5、§7.1；D10-3742（Q2）。
 只用 Python 3 标准库；不联网、不跑 hvigor。git 只用只读的 ls-files（没有 .git 时跳过那一条）。
+LintHmLint4 与 Wiring 两组另用 tools/ci/lint.py 的解析链（node + 鸿蒙 SDK 的 ohos-typescript，与 lint.py 同一条；找不到时这两组失败，不跳过）。
 
 - SourceScan：只开 staging 的源码与仓库保证（§4.8「源码」「仓库」两行）
   s01 产品源码集里只有 entry/src/baichuan_sdk/** 可以出现 @ohos/alibc 和 Alibc.（注释不算；测试源码集、tools/ 不算产品）
   s02 仓库内任何 oh-package*.json5 都不得出现 @ohos/alibc（SDK 依赖只在带包镜像里加，D10-3742 Q3）
   s03 .gitignore 有 *.hsp、*.har、alibc*.tgz、/vendor/、**/yw_1222*.jpg
-  s04 git ls-files 里没有 hsp / har / alibc tgz / 根 vendor/ / 安全图片
+  s04 git ls-files 里没有 hsp / har / alibc tgz / 根 vendor/ / 安全图片 yw_1222*（不分大小写；提交 6 起 yw_1222* 不限 .jpg）
   s05 entry/src/baichuan_sdk 里 hilog 的参数不含令牌与 msg 原文（只许 .length）
-  以上在现在的树上就该过（守卫）；ScannerSelfTest 用合成树证明这几条扫描有牙齿。
+  以上在现在的树上就该过（守卫）；ScannerSelfTest 用合成树证明这几条扫描有牙齿（提交 6 起 s01 按全文找、认空白与 ?.，s04 有反例）。
+- LintHmLint4（提交 6，D10-3742 Q2）：lint.py HM-LINT-4 补上 Alibc、只放行 entry/src/baichuan_sdk/ets/variant/BaichuanVariant.ets 一个完整路径。
+  lint-fixtures/HM-LINT-4 的报告逐条对文件与行号；放行样例单独成树以 0 退出；同名文件换目录、同目录换文件名、路径后缀相同都照报；
+  放行文件里别的 SDK 照报；新正则保住旧正则的全部命中（不放宽）；真实绑定文件只靠这条放行才不报（挪到桩目录就报第 153 行附近那一处）。
+- Wiring（提交 6，D10-3742 Q2 接线测试）：真绑定里的 Alibc.init 只在同意之后可达——
+  W1 Alibc.init 与 import('@ohos/alibc') 只在 AlibcSdkPort.load，load 只由 AlibcSdkPort.init 调，本文件不自己调端口 init，端口类不导出；
+  W2 core 适配层只在 startInit 调 port.init，startInit 只由 initialize / retryInitIfFailed 调，两处都先看撤回，重试只在失败过之后，
+     失败状态只在 startInit 里置位（所以重试不会是第一次初始化）；
+  W3 产品源码里 .initialize 只出现在 AppTrade.initializeUnionSdk 与 InitiatorBaichuan.initialize（照转）；
+  W4 initializeUnionSdk 只有一处引用：AppPrivacy 里 registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk())；
+  W5 PrivacyGate 的步骤表私有，只在 onConsented 里按名执行（设备注册另走 DEVICE_REGISTER），onConsented 第一句就是「没同意当前版本就返回」。
+  WiringSelfTest 把这 5 个真实文件抄进临时树，逐条做变异（提前 init、静态 import、别处调 load / startInit / port.init、去掉守卫、挂错步骤…），
+  每个变异都必须报出对应的 Wn；不变异时 0 条。
 - ModuleSurface：tools/ci/hm17/check_module_surface.py 的合成正例与反例（合成 .hap，只放 module.json）。
   先红：骨架只打印不判，反例（期望退出 1 并报 Mx）在骨架上由断言变红；正例与用法错误在骨架上就绿。
 插件判定逻辑另有 node 单测 tools/ci/hm17/baichuan-plugin-test.cjs（提交 1），不在这里重复。
 
 用法：python3 tools/ci/hm17/test_hm17.py [-v]
 """
+import importlib.util
 import json
 import os
 import re
@@ -31,9 +45,11 @@ SDK_DIR = 'entry/src/baichuan_sdk/'
 SKIP_DIRS = {'.git', 'build', 'oh_modules', 'node_modules', '.hvigor', '.preview', '.idea', '__pycache__'}
 NON_PRODUCT_SETS = {'test', 'ohosTest'}
 CODE_SUFFIXES = {'.ets', '.ts', '.js', '.json5', '.json'}
-SDK_MARK_RE = re.compile(r'@ohos/alibc|\bAlibc\.')
+# 提交 6 收紧：Alibc 与点之间的空白、可选链 Alibc?.、跨行写法也算（按全文找，不再逐行）。
+SDK_MARK_RE = re.compile(r'@ohos/alibc|\bAlibc\s*(?:\?\s*)?\.')
 GITIGNORE_LINES = ['*.hsp', '*.har', 'alibc*.tgz', '/vendor/', '**/yw_1222*.jpg']
-TRACKED_FORBIDDEN_RE = re.compile(r'(\.hsp$|\.har$|(^|/)alibc[^/]*\.tgz$|^vendor/|(^|/)yw_1222[^/]*\.jpg$)')
+# 提交 6 收紧：不分大小写；安全图片 yw_1222* 不限扩展名（任务书 c6 第 5 条）。tools/vendor/ 不是根 vendor/，不算。
+TRACKED_FORBIDDEN_RE = re.compile(r'(\.hsp$|\.har$|(^|/)alibc[^/]*\.tgz$|^vendor/|(^|/)yw_1222[^/]*$)', re.IGNORECASE)
 HILOG_RE = re.compile(r'\bhilog\s*\.\s*\w+\s*\(')
 SECRET_IDENT_RE = re.compile(r'\b([A-Za-z_$][\w$]*)\b(\s*\.\s*length\b)?')
 
@@ -114,9 +130,8 @@ def scan_sdk_marks(root):
             continue
         text = p.read_text(encoding='utf-8', errors='replace')
         code = strip_comments(text) if p.suffix in ('.ets', '.ts', '.js') else text
-        for no, line in enumerate(code.split('\n'), 1):
-            if SDK_MARK_RE.search(line):
-                hits.append('%s:%d' % (rel, no))
+        lines = sorted({code.count('\n', 0, m.start()) + 1 for m in SDK_MARK_RE.finditer(code)})
+        hits += ['%s:%d' % (rel, no) for no in lines]
     return hits
 
 
@@ -185,7 +200,11 @@ def tracked_forbidden(root):
     if not (root / '.git').exists():
         return None
     out = subprocess.run(['git', '-C', str(root), 'ls-files', '-z'], capture_output=True, check=True).stdout
-    names = [n for n in out.decode('utf-8', errors='replace').split('\0') if n]
+    return forbidden_names(n for n in out.decode('utf-8', errors='replace').split('\0') if n)
+
+
+def forbidden_names(names):
+    """s04 的判定：仓库相对路径里不许入库的 SDK 文件。"""
     return [n for n in names if TRACKED_FORBIDDEN_RE.search(n)]
 
 
@@ -255,6 +274,477 @@ class ScannerSelfTest(unittest.TestCase):
         found = scan_hilog_secrets(root)
         self.assertEqual([h.split(' ')[1] for h in found], ['accessToken', 'msg', 'token'])
         self.assertEqual([h.split(' ')[0].rsplit(':', 1)[1] for h in found], ['2', '3', '4'])
+
+    def test_t04_tracked_forbidden_names(self):
+        names = ['entry/libs/alibc.hsp', 'x/Foo.HAR', 'alibc-1.0.1.tgz', 'tools/vendor/alibc-harmony.tgz', 'vendor/README.md',
+                 'entry/src/main/resources/base/media/yw_1222_abc.jpg', 'AppScope/resources/yw_1222.PNG', 'YW_1222x.bin',
+                 # 不该报的
+                 'tools/vendor/hm-baichuan-staging.sh', 'tools/vendor/baichuan-harmony-1.0.1.sha256', 'docs/vendor/x.md',
+                 'entry/src/main/ets/har/Readme.ets', 'notalibc.tgz.md', 'myyw_1222.jpg', 'entry/oh-package.json5']
+        self.assertEqual(forbidden_names(names), names[:8])
+
+    def test_t05_sdk_marks_spacing_optional_chain_multiline(self):
+        root = self.tree({
+            'entry/src/main/ets/a/A.ets': "x.Alibc .logout({});\n",
+            'entry/src/main/ets/a/B.ets': "const a: number = 1;\nns.Alibc?.authorize({});\n",
+            'entry/src/main/ets/a/C.ets': "const a: number = 1;\n\nns.Alibc\n  .init({});\n",
+            'entry/src/main/ets/a/D.ets': "const s: string = 'Alibcx.y';\nconst t: number = AlibcSdkPortLike.z;\n",
+        })
+        self.assertEqual(scan_sdk_marks(root), ['entry/src/main/ets/a/A.ets:1', 'entry/src/main/ets/a/B.ets:2',
+                                                'entry/src/main/ets/a/C.ets:3'])
+
+
+# ---------------------------------------------------------------------------------------------------- 提交 6：HM-LINT-4
+
+LINT_PY = ROOT / 'tools/ci/lint.py'
+LINT_FIXTURE = ROOT / 'tools/ci/lint-fixtures/HM-LINT-4'
+ALLOWED_INIT_FILE = 'entry/src/baichuan_sdk/ets/variant/BaichuanVariant.ets'
+LINT_HIT_RE = re.compile(r'(?m)^(?P<path>[^\n:]+):(?P<line>\d+): (?P<rule>HM-LINT-\d+) ')
+# 改之前（600e553）的 SDK_INIT_RE，原样抄写：新正则必须保住它的每一处命中（同一位置、同一分组）——证明没有放宽。
+OLD_SDK_INIT_RE = re.compile(
+    r"\b(MobPush\w*|AGConnect\w*|WXApi\w*|AlibcTrade\w*|Alibc\w*Sdk|Sentry\w*|JPush\w*|UMConfigure|UMeng\w*)"
+    r"\s*\.\s*(init\w*|register\w*|setup\w*|start\w*|asyncInit\w*|configure\w*)\s*\(")
+_LINT_MODULE = []
+
+
+def lint_module():
+    """tools/ci/lint.py 当模块用（取 SDK_INIT_RE、lex_scan；同 system-controls/frozen_deps.py 的取法）。"""
+    if not _LINT_MODULE:
+        spec = importlib.util.spec_from_file_location('couli_lint_for_hm17', str(LINT_PY))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _LINT_MODULE.append(module)
+    return _LINT_MODULE[0]
+
+
+def run_lint(root):
+    r = subprocess.run([sys.executable, str(LINT_PY), '--root', str(root)], capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def lint_hits(out, rule=None):
+    return sorted((m.group('path'), int(m.group('line'))) for m in LINT_HIT_RE.finditer(out)
+                  if rule is None or m.group('rule') == rule)
+
+
+class LintHmLint4(unittest.TestCase):
+    """HM-LINT-4 补 Alibc + 单文件放行（D10-3742 Q2）。"""
+
+    def tree(self, files):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for rel, text in files.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding='utf-8')
+        return root
+
+    def fixture(self, rel):
+        return (LINT_FIXTURE / rel).read_text(encoding='utf-8')
+
+    def test_l01_fixture_reports_exact_files_and_lines(self):
+        # verify.sh 的 lint-fixtures 步只看「以 1 退出且含 HM-LINT-4」；这里逐条对文件与行号，并证明放行样例不在报告里。
+        code, out = run_lint(LINT_FIXTURE)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(lint_hits(out), [
+            ('common/core/src/main/ets/EarlyInit.ets', 7),                     # 原有样例（MobPush）
+            ('entry/src/baichuan_stub/ets/variant/BaichuanVariant.ets', 12),  # 反例 2：同名文件、别的目录
+            ('entry/src/main/ets/trade/EarlyAlibc.ets', 12),                  # 反例 1：别处裸写 Alibc.init(
+            ('entry/src/main/ets/trade/EarlyAlibc.ets', 16),                  # 反例 1：别处 ns.Alibc.init(
+        ], out)
+        for path, line in lint_hits(out):
+            text = (LINT_FIXTURE / path).read_text(encoding='utf-8').split('\n')[line - 1]
+            self.assertRegex(text, r'\.init\(', '%s:%d 不是 init 那一行' % (path, line))
+        self.assertTrue((LINT_FIXTURE / ALLOWED_INIT_FILE).is_file())
+        self.assertEqual(len(re.findall(r'Alibc\.init\(', self.fixture(ALLOWED_INIT_FILE))), 2)
+
+    def test_l02_allowed_sample_alone_passes(self):
+        root = self.tree({ALLOWED_INIT_FILE: self.fixture(ALLOWED_INIT_FILE)})
+        code, out = run_lint(root)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(lint_hits(out), [], out)
+
+    def test_l03_same_content_elsewhere_is_reported(self):
+        # 放行按完整仓库相对路径：同名换目录、同目录换名、上一级、路径后缀相同（嵌在别的目录下）都照报。
+        text = self.fixture(ALLOWED_INIT_FILE)
+        for rel in ['entry/src/baichuan_stub/ets/variant/BaichuanVariant.ets',
+                    'entry/src/main/ets/variant/BaichuanVariant.ets',
+                    'common/core/src/main/ets/variant/BaichuanVariant.ets',
+                    'entry/src/baichuan_sdk/ets/variant/Other.ets',
+                    'entry/src/baichuan_sdk/ets/BaichuanVariant.ets',
+                    'entry/src/baichuan_sdk/ets/variant/sub/BaichuanVariant.ets',
+                    'features/web/src/main/ets/entry/src/baichuan_sdk/ets/variant/BaichuanVariant.ets']:
+            with self.subTest(rel=rel):
+                code, out = run_lint(self.tree({rel: text}))
+                self.assertEqual(code, 1, out)
+                self.assertEqual(lint_hits(out), [(rel, 12), (rel, 16)], out)
+
+    def test_l04_other_sdks_in_allowed_file_still_reported(self):
+        # 放行只认 Alibc 这一个名字：同一文件里别的 SDK（含 AlibcTrade* / Alibc*Sdk）照旧报。
+        text = ("declare class MobPush {\n  static init(k: string): void;\n}\n"
+                "declare class AlibcTradeSdk {\n  static asyncInit(): void;\n}\n"
+                "declare class AlibcSdk {\n  static init(): void;\n}\n"
+                "export function f(): void {\n"
+                "  MobPush.init('k');\n"        # 11
+                "  AlibcTradeSdk.asyncInit();\n"  # 12
+                "  AlibcSdk.init();\n"          # 13
+                "}\n")
+        code, out = run_lint(self.tree({ALLOWED_INIT_FILE: text}))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(lint_hits(out), [(ALLOWED_INIT_FILE, 11), (ALLOWED_INIT_FILE, 12), (ALLOWED_INIT_FILE, 13)], out)
+
+    def test_l05_regex_alibc_whole_word(self):
+        rx = lint_module().SDK_INIT_RE
+        for src in ['Alibc.init({})', 'ns.Alibc.init({})', 'await ns.Alibc.init({', 'Alibc . init (', 'Alibc.asyncInit()',
+                    'Alibc.initialize()', 'Alibc.register(x)', 'Alibc.setup()', 'Alibc.start()', 'Alibc.configure()',
+                    'x.y.Alibc.init(', '$Alibc.init(']:
+            with self.subTest(hit=src):
+                m = rx.search(src)
+                self.assertIsNotNone(m, src)
+        for src in ['MyAlibc.init(', 'Alibcx.init(', 'my_Alibc.init(', 'Alibc.authorize({', 'Alibc.setAuthorizeWindowStage(w)',
+                    'Alibc.logout({', 'Alibc.onNewWant(want)', 'Alibc.init', 'AlibcCalls.init(']:
+            with self.subTest(miss=src):
+                self.assertIsNone(rx.search(src), src)
+        self.assertEqual(rx.search('ns.Alibc.init(').group(1), 'Alibc')
+        self.assertEqual(lint_module().SDK_INIT_FILE_ALLOW, {ALLOWED_INIT_FILE: frozenset({'Alibc'})})
+
+    def test_l06_new_regex_keeps_every_old_hit(self):
+        corpus = [
+            'MobPush.init(k); AGConnectInstance.start(); WXApi.registerApp(a); AlibcTradeSdk.asyncInit(); AlibcSdk.init();',
+            'SentryX.init(); JPushInterface.setup(); UMConfigure.init(); UMengAnalytics.configure(); Alibc.init(); x.Alibc.start()',
+            'AlibcTrade.init( ns.AlibcTradeX . register ( AlibcFooSdk.init(',
+        ]
+        for base in [ROOT / 'entry', ROOT / 'common', ROOT / 'features', ROOT / 'tools/ci/lint-fixtures']:
+            for p in walk(base):
+                if p.suffix in ('.ets', '.ts'):
+                    corpus.append(p.read_text(encoding='utf-8', errors='replace'))
+        new = lint_module().SDK_INIT_RE
+        old_total = 0
+        for text in corpus:
+            got = {(m.start(), m.end(), m.groups()) for m in new.finditer(text)}
+            for m in OLD_SDK_INIT_RE.finditer(text):
+                old_total += 1
+                self.assertIn((m.start(), m.end(), m.groups()), got, text[max(0, m.start() - 40):m.end() + 40])
+        self.assertGreaterEqual(old_total, 10)
+
+    def test_l07_real_binding_relies_on_the_allowance(self):
+        # 真实绑定文件：在放行路径上不报；原样挪到桩目录就报出它的那一处 Alibc.init（c4 交回预计第 153 行附近）。
+        real = (ROOT / ALLOWED_INIT_FILE).read_text(encoding='utf-8')
+        want = sorted({real.count('\n', 0, m.start()) + 1 for m in re.finditer(r'\bAlibc\s*\.\s*init\s*\(', real)})
+        self.assertEqual(len(want), 1, want)
+        code, out = run_lint(self.tree({ALLOWED_INIT_FILE: real}))
+        self.assertEqual(code, 0, out)
+        moved = 'entry/src/baichuan_stub/ets/variant/BaichuanVariant.ets'
+        code, out = run_lint(self.tree({moved: real}))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(lint_hits(out), [(moved, want[0])], out)
+
+
+# ---------------------------------------------------------------------------------------------------- 提交 6：接线（Q2）
+
+F_SDK = ALLOWED_INIT_FILE
+F_ADAPTER = 'common/core/src/main/ets/tradejump/SdkBaichuanAdapter.ets'
+F_TRADE = 'entry/src/main/ets/trade/AppTrade.ets'
+F_PRIVACY = 'entry/src/main/ets/privacy/AppPrivacy.ets'
+F_GATE = 'common/core/src/main/ets/privacy/PrivacyGate.ets'
+WIRING_FILES = [F_SDK, F_ADAPTER, F_TRADE, F_PRIVACY, F_GATE]
+_IDENT = r'[A-Za-z_$][\w$]*'
+CLASS_RE = re.compile(r'\bclass\s+(' + _IDENT + r')')
+METHOD_RE = re.compile(r'(?m)^[ \t]*(?:(?:export|private|public|protected|static|async|readonly|override|get|set)\s+)*'
+                       r'(' + _IDENT + r')\s*(?:<[^<>()]*>)?\s*\(')
+NOT_METHOD = {'if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'await', 'typeof', 'super', 'this', 'function', 'do',
+              'else', 'throw', 'void', 'delete', 'yield', 'import', 'export'}
+AFTER_PARAMS_RE = re.compile(r'\s*(?::\s*[^;{}()]*?)?\s*\{')
+# 产品源码里要按解析链细看的文件（先按原文粗筛，免得整仓库都过一遍解析器）。
+WIRING_PREFILTER_RE = re.compile(r'\.\s*initialize\b|\binitializeUnionSdk\b|\bport\s*\??\.\s*init\s*\(')
+UNION_REGISTRATION_RE = re.compile(r'registerInitStep\s*\(\s*PrivacyInitSteps\s*\.\s*UNION\s*,\s*\(\s*\)\s*:\s*void\s*=>\s*'
+                                   r'AppTrade\s*\.\s*shared\s*\.\s*initializeUnionSdk\s*\(\s*\)\s*\)')
+WITHDRAWN_GUARD = r'if\s*\(\s*this\.withdrawn\s*\)\s*\{\s*return\s+false\s*;\s*\}'
+FAILED_GUARD = (r'if\s*\(\s*this\.initState\s*!==\s*SdkBaichuanAdapter\.INIT_FAILED\s*\|\|\s*this\.retried\s*\)\s*\{\s*'
+                r'return\s+false\s*;\s*\}')
+CONSENT_GUARD = (r'\s*if\s*\(\s*this\.effectiveDecision\(\)\s*!==\s*PrivacyDecision\.CONSENTED\s*\|\|\s*'
+                 r'this\.stage\s*!==\s*PrivacyPromptStage\.NONE\s*\)\s*\{\s*return\s*;\s*\}')
+
+
+class Lexed:
+    """一个源码文件经 lint.lex_scan（解析器）后的代码与类 / 方法范围；位置都在 code 坐标里（注释已换成空格）。"""
+
+    def __init__(self, rel, result):
+        self.rel = rel
+        self.code = result['code']
+        self.imports = result['imports']
+        pairs, stack = {}, []
+        for pos, ch in result['braces']:
+            if ch == '{':
+                stack.append(pos)
+            elif not stack:
+                raise ValueError('%s: 花括号配不上' % rel)
+            else:
+                pairs[stack.pop()] = pos
+        if stack:
+            raise ValueError('%s: 花括号配不上' % rel)
+        self.scopes = []  # (kind, name, name_pos, open, close)
+        code = self.code
+        for m in CLASS_RE.finditer(code):
+            opens = [o for o in pairs if o > m.end()]
+            if opens:
+                o = min(opens)
+                self.scopes.append(('class', m.group(1), m.start(1), o, pairs[o]))
+        for m in METHOD_RE.finditer(code):
+            if m.group(1) in NOT_METHOD:
+                continue
+            close = self.close_paren(m.end() - 1)
+            if close is None:
+                continue
+            after = AFTER_PARAMS_RE.match(code, close + 1)
+            if after and (after.end() - 1) in pairs:
+                o = after.end() - 1
+                self.scopes.append(('method', m.group(1), m.start(1), o, pairs[o]))
+
+    def close_paren(self, i):
+        depth = 0
+        for j in range(i, len(self.code)):
+            c = self.code[j]
+            if c == '(':
+                depth += 1
+            elif c == ')':
+                depth -= 1
+                if depth == 0:
+                    return j
+        return None
+
+    def line(self, pos):
+        return self.code.count('\n', 0, pos) + 1
+
+    def where(self, pos):
+        """pos 所在的（最内层类名，最内层方法名）；不在任何类 / 方法里为 None。"""
+        inner = {'class': None, 'method': None}
+        for kind, name, _, o, c in self.scopes:
+            if o < pos < c and (inner[kind] is None or o > inner[kind][1]):
+                inner[kind] = (name, o)
+        return tuple(inner[k][0] if inner[k] else None for k in ('class', 'method'))
+
+    def bodies(self, cls, method):
+        out = []
+        for kind, name, _, o, c in self.scopes:
+            if kind == 'method' and name == method and self.where(o)[0] == cls:
+                out.append((o, c))
+        return out
+
+    def definition_starts(self, name):
+        return {p for kind, n, p, _, _ in self.scopes if kind == 'method' and n == name}
+
+
+def lex_files(root, rels):
+    rels = list(rels)
+    texts = [(root / rel).read_text(encoding='utf-8') for rel in rels]
+    results = lint_module().lex_scan(list(zip(rels, texts)))
+    out, bad = {}, []
+    for rel, res in zip(rels, results):
+        if res.get('incomplete'):
+            bad.append('W0 %s 解析不完整：%s' % (rel, res['incomplete']))
+            continue
+        try:
+            out[rel] = Lexed(rel, res)
+        except ValueError as e:
+            bad.append('W0 %s' % e)
+    return out, bad
+
+
+def wiring_violations(root):
+    """D10-3742 Q2：真绑定里的 Alibc.init 只在隐私同意之后、经「联盟」步骤可达。返回违规（空 = 接线成立）。"""
+    v = []
+    missing = [rel for rel in WIRING_FILES if not (root / rel).is_file()]
+    if missing:
+        return ['W0 缺文件 %s' % rel for rel in missing]
+    product = []
+    for p in product_source_files(root):
+        rel = p.relative_to(root).as_posix()
+        if p.suffix in ('.ets', '.ts') and rel not in WIRING_FILES \
+                and WIRING_PREFILTER_RE.search(p.read_text(encoding='utf-8', errors='replace')):
+            product.append(rel)
+    lexed, bad = lex_files(root, WIRING_FILES + product)
+    if bad:
+        return bad
+    sdk, adapter, trade, privacy, gate = (lexed[r] for r in WIRING_FILES)
+
+    def only_in(src, pattern, allowed, code, what, need=1):
+        n = 0
+        for m in re.finditer(pattern, src.code):
+            n += 1
+            at = src.where(m.start())
+            if at not in allowed:
+                v.append('%s %s:%d %s 出现在 %s（只许 %s）' % (code, src.rel, src.line(m.start()), what,
+                                                            '.'.join(x or '?' for x in at), allowed))
+        if n < need:
+            v.append('%s %s 找不到 %s（接线测试没东西可证）' % (code, src.rel, what))
+
+    load = {('AlibcSdkPort', 'load')}
+    # W1 真绑定
+    only_in(sdk, lint_module().SDK_INIT_RE.pattern, load, 'W1a', 'SDK 初始化调用')
+    alibc_imports = [imp for imp in sdk.imports if imp.get('module') == '@ohos/alibc']
+    load_bodies = sdk.bodies('AlibcSdkPort', 'load')
+    load_lines = [(sdk.line(o), sdk.line(c)) for o, c in load_bodies]
+    if not alibc_imports:
+        v.append('W1b %s 找不到 @ohos/alibc 的动态导入' % sdk.rel)
+    for imp in alibc_imports:
+        if imp.get('kind') != 'dynamic' or not any(lo <= imp['line'] <= hi for lo, hi in load_lines):
+            v.append('W1b %s:%d @ohos/alibc 是 %s 导入、不在 AlibcSdkPort.load 里（只许 load 里的动态导入）'
+                     % (sdk.rel, imp['line'], imp.get('kind')))
+    only_in(sdk, r'\.\s*load\s*\(', {('AlibcSdkPort', 'init')}, 'W1c', '对 load 的调用')
+    if not any(re.match(r'[ \t]*private\s+async\s+load\b', sdk.code[sdk.code.rfind('\n', 0, p) + 1:])
+               for p in sdk.definition_starts('load')):
+        v.append('W1c %s AlibcSdkPort.load 不是 private async' % sdk.rel)
+    only_in(sdk, r'\.\s*init\s*\(', load, 'W1d', '.init( 调用（本文件不得自己调端口 init）')
+    if re.search(r'\bexport\s+(?:default\s+)?class\s+AlibcSdkPort\b', sdk.code):
+        v.append('W1e %s 导出了 AlibcSdkPort（端口只许本文件 adapter() 交给 core 适配层）' % sdk.rel)
+    only_in(sdk, r'\bnew\s+AlibcSdkPort\s*\(', {('BaichuanVariant', 'adapter')}, 'W1e', 'new AlibcSdkPort')
+
+    # W2 core 适配层
+    start_init = {('SdkBaichuanAdapter', 'startInit')}
+    only_in(adapter, r'\bport\s*\??\.\s*init\s*\(', start_init, 'W2a', 'port.init 调用')
+    for rel in product:
+        only_in(lexed[rel], r'\bport\s*\??\.\s*init\s*\(', set(), 'W2a', 'port.init 调用', need=0)
+    for src in (sdk, trade, privacy, gate):
+        only_in(src, r'\bport\s*\??\.\s*init\s*\(', set(), 'W2a', 'port.init 调用', need=0)
+    only_in(adapter, r'\.\s*startInit\s*\(', {('SdkBaichuanAdapter', 'initialize'), ('SdkBaichuanAdapter', 'retryInitIfFailed')},
+            'W2b', '对 startInit 的调用', need=2)
+    if not any(re.match(r'[ \t]*private\s+startInit\b', adapter.code[adapter.code.rfind('\n', 0, p) + 1:])
+               for p in adapter.definition_starts('startInit')):
+        v.append('W2b %s startInit 不是 private' % adapter.rel)
+    for method, guards in (('initialize', [WITHDRAWN_GUARD]), ('retryInitIfFailed', [WITHDRAWN_GUARD, FAILED_GUARD])):
+        bodies = adapter.bodies('SdkBaichuanAdapter', method)
+        if len(bodies) != 1:
+            v.append('W2c %s SdkBaichuanAdapter.%s 有 %d 个定义' % (adapter.rel, method, len(bodies)))
+            continue
+        body = adapter.code[bodies[0][0]:bodies[0][1]]
+        call = re.search(r'\.\s*startInit\s*\(', body)
+        for guard in guards:
+            g = re.search(guard, body)
+            if call is None or g is None or g.start() > call.start():
+                v.append('W2c %s SdkBaichuanAdapter.%s 调 startInit 之前缺守卫 %s' % (adapter.rel, method, guard[:40]))
+    only_in(adapter, r'\binitState\s*=(?!=)\s*SdkBaichuanAdapter\s*\.\s*INIT_FAILED\b', start_init, 'W2d',
+            '置 INIT_FAILED')
+    if not re.search(r'private\s+initState\s*:\s*number\s*=\s*SdkBaichuanAdapter\.INIT_IDLE\s*;', adapter.code):
+        v.append('W2d %s initState 不是 private、初值不是 INIT_IDLE' % adapter.rel)
+
+    # W3 .initialize 只在两处
+    init_allowed = {('AppTrade', 'initializeUnionSdk'), ('InitiatorBaichuan', 'initialize')}
+    only_in(trade, r'\.\s*initialize\b', init_allowed, 'W3', '.initialize', need=2)
+    for src in [sdk, adapter, privacy, gate] + [lexed[r] for r in product]:
+        only_in(src, r'\.\s*initialize\b', set(), 'W3', '.initialize', need=0)
+    if not any(re.search(r'this\.baichuan\.initialize\(\)', trade.code[o:c]) for o, c in trade.bodies('AppTrade', 'initializeUnionSdk')):
+        v.append('W3 %s AppTrade.initializeUnionSdk 里没有 this.baichuan.initialize()' % trade.rel)
+
+    # W4 initializeUnionSdk 只挂在「联盟」步骤
+    defs = trade.definition_starts('initializeUnionSdk')
+    if len(defs) != 1 or trade.where(min(defs))[0] != 'AppTrade':
+        v.append('W4 %s AppTrade.initializeUnionSdk 应恰有 1 个定义' % trade.rel)
+    regs = [(m.start(), m.end()) for m in UNION_REGISTRATION_RE.finditer(privacy.code)]
+    if len(regs) != 1:
+        v.append('W4 %s 应恰有 1 处 registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk())，实有 %d'
+                 % (privacy.rel, len(regs)))
+    for src in [sdk, adapter, trade, privacy, gate] + [lexed[r] for r in product]:
+        for m in re.finditer(r'\binitializeUnionSdk\b', src.code):
+            if src is trade and m.start() in defs:
+                continue
+            if src is privacy and any(a <= m.start() < b for a, b in regs):
+                continue
+            v.append('W4 %s:%d initializeUnionSdk 的引用不在「联盟」步骤的登记里' % (src.rel, src.line(m.start())))
+
+    # W5 PrivacyGate：步骤只在 onConsented 里执行，onConsented 先看同意
+    if not re.search(r'private\s+readonly\s+steps\s*:', gate.code):
+        v.append('W5 %s steps 不是 private readonly' % gate.rel)
+    for m in re.finditer(r'\bthis\s*\.\s*steps\b', gate.code):
+        rest = gate.code[m.end():]
+        at = gate.where(m.start())
+        if re.match(r'\s*\.\s*set\s*\(', rest) and at == ('PrivacyGate', 'registerInitStep'):
+            continue
+        if re.match(r'\s*\.\s*get\s*\(', rest) and (at == ('PrivacyGate', 'onConsented')
+                                                   or re.match(r'\s*\.\s*get\s*\(\s*PrivacyInitSteps\s*\.\s*DEVICE_REGISTER\s*\)', rest)):
+            continue
+        v.append('W5 %s:%d 步骤表在 onConsented 以外被取用（%s）' % (gate.rel, gate.line(m.start()), '.'.join(x or '?' for x in at)))
+    bodies = gate.bodies('PrivacyGate', 'onConsented')
+    if len(bodies) != 1 or not re.match(CONSENT_GUARD, gate.code[bodies[0][0] + 1:bodies[0][1]]):
+        v.append('W5 %s PrivacyGate.onConsented 第一句不是「没同意当前版本或还有弹窗就返回」' % gate.rel)
+    elif not re.search(r'this\.steps\.get\(\s*name\s*\)', gate.code[bodies[0][0]:bodies[0][1]]):
+        v.append('W5 %s PrivacyGate.onConsented 里没有按名执行步骤' % gate.rel)
+    return v
+
+
+class Wiring(unittest.TestCase):
+    def test_w00_alibc_init_reachable_only_after_consent(self):
+        self.assertEqual(wiring_violations(ROOT), [])
+
+
+class WiringSelfTest(unittest.TestCase):
+    """把 5 个真实文件抄进临时树，逐条变异：每个变异都必须报出对应的 Wn（证明接线测试会拦）；不变异时 0 条。"""
+    NOOP2 = '(): void => {}, (_c: number, _m: string): void => {}'
+    MUTANTS = [
+        ('adapter() 里就 init', 'W1a', F_SDK, '    const port: AlibcSdkPort = new AlibcSdkPort(',
+         "    void import('@ohos/alibc').then((m) => m.Alibc.init({}));\n    const port: AlibcSdkPort = new AlibcSdkPort("),
+        ('模块顶层静态 import', 'W1b', F_SDK, "import { hilog } from '@kit.PerformanceAnalysisKit';\n",
+         "import { hilog } from '@kit.PerformanceAnalysisKit';\nimport { Alibc } from '@ohos/alibc';\n"),
+        ('别的方法也调 load', 'W1c', F_SDK, '  windowStageChanged(windowStage: window.WindowStage): void {\n',
+         '  windowStageChanged(windowStage: window.WindowStage): void {\n    void this.load(this.context()!, ' + NOOP2 + ');\n'),
+        ('入口直接调端口 init', 'W1d', F_SDK, '    BaichuanVariant.windowStage = windowStage;\n',
+         '    BaichuanVariant.windowStage = windowStage;\n    BaichuanVariant.port?.init(' + NOOP2 + ');\n'),
+        ('导出端口类', 'W1e', F_SDK, 'class AlibcSdkPort implements', 'export class AlibcSdkPort implements'),
+        ('适配层别处调 port.init', 'W2a', F_ADAPTER, '  supportsSdkToken(): boolean {\n',
+         '  supportsSdkToken(): boolean {\n    this.deps.port.init(' + NOOP2 + ');\n'),
+        ('别处起 startInit', 'W2b', F_ADAPTER, '  isReady(): boolean {\n', '  isReady(): boolean {\n    this.startInit(true);\n'),
+        ('重试不看失败状态', 'W2c', F_ADAPTER, 'this.initState !== SdkBaichuanAdapter.INIT_FAILED || this.retried', 'this.retried'),
+        ('initialize 不看撤回', 'W2c', F_ADAPTER, '  initialize(): boolean {\n    if (this.withdrawn) {\n      return false;\n    }\n',
+         '  initialize(): boolean {\n'),
+        ('失败状态在别处置位', 'W2d', F_ADAPTER, '    this.deps = deps;\n',
+         '    this.deps = deps;\n    this.initState = SdkBaichuanAdapter.INIT_FAILED;\n'),
+        ('start 里就 initialize', 'W3', F_TRADE, '    this.composeBaichuan();\n  }\n',
+         '    this.composeBaichuan();\n    this.baichuan.initialize();\n  }\n'),
+        ('别的文件调 initializeUnionSdk', 'W4', 'entry/src/main/ets/entryability/Early.ets', None,
+         "import { AppTrade } from '../trade/AppTrade';\n\nexport function early(): void {\n  AppTrade.shared.initializeUnionSdk();\n}\n"),
+        ('挂到推送步骤', 'W4', F_PRIVACY, 'registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk())',
+         'registerInitStep(PrivacyInitSteps.PUSH, (): void => AppTrade.shared.initializeUnionSdk())'),
+        ('组合时直接调', 'W4', F_PRIVACY,
+         'gate.registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk());',
+         'AppTrade.shared.initializeUnionSdk();'),
+        ('onConsented 不看同意', 'W5', F_GATE,
+         '    if (this.effectiveDecision() !== PrivacyDecision.CONSENTED || this.stage !== PrivacyPromptStage.NONE) {\n      return;\n    }\n'
+         '    // 撤回写入还没落盘', '    // 撤回写入还没落盘'),
+        ('别处执行联盟步骤', 'W5', F_GATE, '  now(): number {\n',
+         '  now(): number {\n    this.steps.get(PrivacyInitSteps.UNION)?.();\n'),
+        ('遍历步骤表', 'W5', F_GATE, '  now(): number {\n',
+         '  now(): number {\n    this.steps.forEach((a: () => void): void => a());\n'),
+    ]
+
+    def copy_tree(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for rel in WIRING_FILES:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text((ROOT / rel).read_text(encoding='utf-8'), encoding='utf-8')
+        return root
+
+    def test_x00_unmutated_copy_is_clean(self):
+        self.assertEqual(wiring_violations(self.copy_tree()), [])
+
+    def test_x01_each_mutant_is_caught(self):
+        for label, code, rel, old, new in self.MUTANTS:
+            with self.subTest(mutant=label):
+                root = self.copy_tree()
+                path = root / rel
+                if old is None:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(new, encoding='utf-8')
+                else:
+                    text = path.read_text(encoding='utf-8')
+                    self.assertEqual(text.count(old), 1, '变异锚点不唯一或不在了：%s' % old[:60])
+                    path.write_text(text.replace(old, new), encoding='utf-8')
+                found = wiring_violations(root)
+                codes = {f.split(' ', 1)[0] for f in found}
+                self.assertIn(code, codes, '%s 没报 %s：%s' % (label, code, found))
+                self.assertNotIn('W0', codes, found)
 
 
 ENTRY_HOME_SKILL = {'entities': ['entity.system.home'], 'actions': ['ohos.want.action.home']}

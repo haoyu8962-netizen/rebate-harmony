@@ -24,7 +24,10 @@
     HM-LINT-1 no-cjk-in-features   features/ 下 .ets 的字符串字面量含中日韩字符（BR-TEXT-12：文案经字典取键）
     HM-LINT-2 no-v1-decorators     出现 V1 状态管理装饰器（只用 V2：@ComponentV2、@Local、@Param、@ObservedV2、@Trace …）
     HM-LINT-3 no-router            import 了 @ohos.router，或从 @kit.ArkUI 导入 router（导航只用 Navigation + NavPathStack）
-    HM-LINT-4 sdk-init-in-privacy  第三方 SDK 初始化调用出现在 PrivacyGate.ets 以外（03 §4.1）
+    HM-LINT-4 sdk-init-in-privacy  第三方 SDK 初始化调用出现在 PrivacyGate.ets 以外（03 §4.1）。唯一的单文件放行（HM-17，
+                                   D10-3742 Q2）：百川 SDK 的 Alibc.<init…>( 可以写在 entry/src/baichuan_sdk/ets/variant/
+                                   BaichuanVariant.ets（按完整仓库相对路径，不按文件名、不按目录；只放行 Alibc 这一个名字，
+                                   同文件里别的 SDK 照报）；它只经「联盟」步骤调到，接线由 tools/ci/hm17/test_hm17.py 证明
     HM-LINT-5 no-feature-deps      feature 的 oh-package.json5 依赖或 import 了另一个 feature
     HM-LINT-6 webview-containers   CSB-10 / CSB-03：ExternalWebView.ets 出现注入脚本、样式或消息通道的调用；或在 features/web 的
                                    两个容器封装之外创建 Web 组件
@@ -80,9 +83,14 @@ V1_DECORATORS = [
     "StorageLink", "StorageProp", "LocalStorageLink", "LocalStorageProp", "Watch", "Track",
 ]
 V1_RE = re.compile(r"@(%s)(?![A-Za-z0-9_])" % "|".join(V1_DECORATORS))
+# HM-17（D10-3742 Q2）：末尾补上百川鸿蒙 SDK 的真实入口 Alibc（整词：Alibc.init(、ns.Alibc.init( 都中；MyAlibc. / Alibcx. 不中）。
+# 只在原有分支之后追加一个分支，原来能命中的写法照旧命中（同一位置、同一分组）。
 SDK_INIT_RE = re.compile(
-    r"\b(MobPush\w*|AGConnect\w*|WXApi\w*|AlibcTrade\w*|Alibc\w*Sdk|Sentry\w*|JPush\w*|UMConfigure|UMeng\w*)"
+    r"\b(MobPush\w*|AGConnect\w*|WXApi\w*|AlibcTrade\w*|Alibc\w*Sdk|Sentry\w*|JPush\w*|UMConfigure|UMeng\w*|Alibc)"
     r"\s*\.\s*(init\w*|register\w*|setup\w*|start\w*|asyncInit\w*|configure\w*)\s*\(")
+# HM-LINT-4 的单文件放行（HM-17，D10-3742 Q2）：完整仓库相对路径 → 该文件里允许的 SDK 名（SDK_INIT_RE 的第 1 组，整串相等）。
+# 不按文件名、不按目录；PrivacyGate.ets 的原放行（按文件名）照旧，不在这里。
+SDK_INIT_FILE_ALLOW = {"entry/src/baichuan_sdk/ets/variant/BaichuanVariant.ets": frozenset({"Alibc"})}
 EXTERNAL_INJECTION_RE = re.compile(
     r"\b(javaScriptProxy|registerJavaScriptProxy|javaScriptOnDocumentStart|javaScriptOnDocumentEnd|"
     r"runJavaScriptOnDocumentStart|runJavaScriptOnDocumentEnd|runJavaScriptOnHeadEnd|runJavaScript|runJavaScriptExt|"
@@ -1219,7 +1227,10 @@ def lint(root, warnings=None):
                 report("HM-LINT-3", path, imp["line"], "从 @kit.ArkUI 导入 router；导航只用 Navigation + NavPathStack")
 
         if os.path.basename(path) != "PrivacyGate.ets":
+            allowed_sdks = SDK_INIT_FILE_ALLOW.get(rel, frozenset())
             for m in SDK_INIT_RE.finditer(code):
+                if m.group(1) in allowed_sdks:
+                    continue  # HM-17 单文件放行：只有这个完整路径、只有 Alibc（D10-3742 Q2）
                 report("HM-LINT-4", path, line_of(code, m.start()),
                        "第三方 SDK 初始化 %s.%s 只能写在 PrivacyGate.onConsented()" % (m.group(1), m.group(2)))
 
