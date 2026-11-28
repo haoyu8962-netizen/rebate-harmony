@@ -30,6 +30,7 @@
    拿到后立刻按白名单校验成具体类型。不用 `as` 把 JSON 直接断言成业务类型（生成的运行时校验函数由 HM-02 提供）。
 4. **业务页面不硬编码中文**：`features/` 下字符串字面量不得含中文，文案经字典取键（BR-TEXT-12）。检查：HM-LINT-1。
 5. **第三方 SDK 只在 `PrivacyGate.onConsented()` 里初始化**（03 §4.1）。检查：HM-LINT-4。
+   供应商 SDK 不进仓库，构建时注入，只在 staging 带包构建里编译（见 `baichuan-alibc-sdk.md`）。
 6. **依赖方向** entry → features → core → generated；feature 之间不互相依赖。检查：HM-LINT-5。
 7. **调试能力编译期剔除**：只写在 `src/staging`（entry、core、generated 的 staging target），Release 只编译
    `src/release`；不靠运行时 if。core 的边界：`src/main` 只有环境枚举、prod 端点、只读的当前环境（`EnvironmentSource`）、
