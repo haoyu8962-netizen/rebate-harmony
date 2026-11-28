@@ -9,6 +9,10 @@
 //   bindings 失败走现有失败分支（50001：授权结果查不到 + trace6，【重试】重新查授权状态）；
 // - l06（D10-3745 ③）：返回键 / 遮罩关掉二选一之后到的：丢弃，也不存；
 // - l07（D10-3742 Q1）：页面已离开之后到的：丢弃；
+// - l08（D10-3772 (c)）：晚到令牌的 bindings 失败（l05 那条现有失败分支）后，用户点【重试】、查到已授权：和 l04 同口径——
+//   提示 auth.taobao.completed_tap_again，不自动再发 open，弹层收起；
+// - l09（对照）：同一条路径，【重试】没有查到已授权：照现有路径按授权失败给二选一，不出这个提示；
+// - l10（对照）：不是晚到令牌的普通 sdk_token 绑定失败，【重试】查到已授权：照现有路径以新键自动 open 一次，不出这个提示；
 // - m01（D10-3745 ④）：授权管理页判取消后晚到的：直接丢弃，不提交、不刷新、不提示，用户再点一次【去授权】。
 // 适配层那一侧（判取消、lateToken 返回 true 交出一次 / 返回 false 丢弃）见 SdkBaichuanAdapter.test 的 c05 / c06。
 import { describe, it, expect } from '@ohos/hypium';
@@ -30,6 +34,27 @@ function sdkBody(state: string, token: string, expiresIn: number): string {
 
 function bodyOf(call: HeldCall | undefined): string {
   return call === undefined ? '' : call.request.body ?? '';
+}
+
+/** listUnionBindings 的回答：淘宝为给定状态。 */
+function taobaoList(status: string): string {
+  return '{"items":[{"platform":"taobao","status":"' + status + '"}]}';
+}
+
+/** 购买页：晚到令牌接手后 bindings 失败（50001，现有失败分支），停在「授权结果查不到」等用户点【重试】。 */
+async function lateBindFailed(): Promise<SdkPurchaseFixture> {
+  const f: SdkPurchaseFixture = await cancelledToChoice();
+  expect(f.controller.onLateSdkToken(lateToken())).assertTrue();
+  await flush();
+  expect(f.binds().length).assertEqual(1);
+  f.binds()[0].fail(50001);
+  await flush();
+  // 前置照现有代码成立（d97c1a9 上也绿）：现有失败分支，还没有任何提示，没有再发 open
+  expect(f.controller.state.dialog?.kind).assertEqual(PurchaseDialogKind.AUTH_CHECK_FAILED);
+  expect(f.controller.state.dialog?.afterBind).assertTrue();
+  expect(f.controller.state.toast === null).assertTrue();
+  expect(f.opens().length).assertEqual(1);
+  return f;
 }
 
 /** 购买页：SDK 判取消，换成二选一。 */
@@ -176,6 +201,68 @@ export default function authSdkLateTokenTest() {
       expect(f.controller.onLateSdkToken(lateToken())).assertFalse();
       await flush();
       expect(f.binds().length).assertEqual(0);
+    });
+
+    it('l08_retry_after_late_bind_failure_finding_authorized_asks_to_tap_buy_again_and_opens_nothing', 0, async () => {
+      const f: SdkPurchaseFixture = await lateBindFailed();
+      // 【重试】照现有分支重新查授权状态，不再调 SDK、不再提交 bindings
+      f.controller.recheckAuth();
+      await flush();
+      const lists: HeldCall[] = f.port.ofOp('listUnionBindings');
+      expect(lists.length).assertEqual(1);
+      lists[0].ok(taobaoList('active'));
+      await flush();
+      await flush();
+      // D10-3772 (c)：和 l04 同口径——只提示授权完成、请再点一次购买（已有键，不新增），不自动再发 open，弹层收起
+      expect(f.controller.state.toast?.key).assertEqual(COMPLETED_TAP_AGAIN_KEY);
+      expect(f.opens().length).assertEqual(1);
+      expect(f.controller.state.dialog === null).assertTrue();
+      expect(f.baichuan.calls).assertEqual(1);
+      expect(f.binds().length).assertEqual(1);
+      // 用户再点一次购买：才发一次普通的 open（不是无返利）
+      f.controller.buy(f.env.card, null);
+      await flush();
+      expect(f.opens().length).assertEqual(2);
+      expect(bodyOf(f.opens()[1]).indexOf('no_rebate') < 0).assertTrue();
+    });
+
+    it('l09_retry_after_late_bind_failure_not_finding_authorized_keeps_existing_path_without_tap_again', 0, async () => {
+      const f: SdkPurchaseFixture = await lateBindFailed();
+      f.controller.recheckAuth();
+      await flush();
+      const lists: HeldCall[] = f.port.ofOp('listUnionBindings');
+      expect(lists.length).assertEqual(1);
+      lists[0].ok(taobaoList('unbound'));
+      await flush();
+      await flush();
+      // 现有路径：绑定之后查得没授权按授权失败，给二选一（failed）；不出「已完成请再点」提示，不发 open
+      expect(f.controller.state.dialog?.kind).assertEqual(PurchaseDialogKind.AUTH_DECLINED);
+      expect(f.controller.state.dialog?.failed).assertTrue();
+      expect(f.controller.state.toast === null).assertTrue();
+      expect(f.opens().length).assertEqual(1);
+      expect(f.baichuan.calls).assertEqual(1);
+    });
+
+    it('l10_retry_after_ordinary_sdk_bind_failure_finding_authorized_still_auto_opens_without_tap_again', 0, async () => {
+      const f: SdkPurchaseFixture = new SdkPurchaseFixture(new FakeSdkBaichuan(), new CountingWebCode());
+      f.baichuan.next = new BaichuanAuthResult(BaichuanAuthResult.TOKEN, NEW_TOKEN, 3600);
+      await f.buyAndAuthorize('st_01');
+      // 不是晚到令牌：SDK 当场给了令牌，照常提交 bindings
+      expect(f.baichuan.calls).assertEqual(1);
+      expect(f.binds().length).assertEqual(1);
+      expect(bodyOf(f.binds()[0])).assertEqual(sdkBody('st_01', NEW_TOKEN, 3600));
+      f.binds()[0].fail(50001);
+      await flush();
+      expect(f.controller.state.dialog?.kind).assertEqual(PurchaseDialogKind.AUTH_CHECK_FAILED);
+      f.controller.recheckAuth();
+      await flush();
+      f.port.ofOp('listUnionBindings')[0].ok(taobaoList('active'));
+      await flush();
+      await flush();
+      // 现有路径：待办还在，以新键自动 open 一次；不出「已完成请再点」提示
+      expect(f.opens().length).assertEqual(2);
+      expect(f.opens()[1].request.idempotencyKey === f.opens()[0].request.idempotencyKey).assertFalse();
+      expect(f.controller.state.toast === null).assertTrue();
     });
 
     it('m01_auth_manage_drops_a_late_token_after_cancel_and_user_taps_again', 0, async () => {
