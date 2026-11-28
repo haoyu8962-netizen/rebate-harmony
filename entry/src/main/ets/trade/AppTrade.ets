@@ -1,17 +1,18 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, AuthManageController, AuthSheetCounter, ConfigStore,
-  ConsentResume,
-  HelpLink, JumpPorts, JumpTipService, LinkJumpContractResult, LinkJumpEvents, LinkJumpSink, LoginService, OpenPurchaseController,
-  PlatformPurchase, PlatformStatusOverrides,
-  PURCHASE_PENDING_ACTION, PurchaseDeps, PurchaseEnv, PurchasePending, SearchApiPort, TradeJson, TradeJumpExecutor,
-  TransportFailure, UnavailableBaichuan
+  ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AuthManageController, AuthSheetCounter,
+  BaichuanAdapter, BaichuanAuthResult, ConfigStore, ConsentResume,
+  HelpLink, JumpPorts, JumpTipService, LinkJumpContractResult, LinkJumpEvents, LinkJumpSink, LocalDataCleaner, LoginService,
+  OpenPurchaseController, PlatformPurchase, PlatformStatusOverrides,
+  PURCHASE_PENDING_ACTION, PurchaseDeps, PurchaseEnv, PurchasePending, SdkBaichuanAdapter, SearchApiPort, TradeJson,
+  TradeJumpExecutor, TransportFailure
 } from 'core';
 import {
   ClientEvents, ClientEvent, EventLinkJumpInstalled, EventLinkJumpPhase, EventLinkJumpStep, EventLinkJumpUnionPlatform
 } from 'generated';
 import { BuildVariant } from 'entry/ets/variant/BuildVariant';
+import { BaichuanVariant } from 'entry/ets/variant/BaichuanVariant';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppLogin } from '../login/AppLogin';
 import { AppNetwork } from '../network/AppNetwork';
@@ -154,13 +155,87 @@ class RouterPurchasePending implements PurchasePending {
   }
 }
 
+/**
+ * 百川会话清理项（HM-17 plan §4.6）：切换环境 / 覆盖安装对账（cleanAll）时清账号标记并 logout。撤回同意不走这里（cleanOnly 只跑
+ * 撤回名单），撤回走 setOnWithdrawal 的 onConsentWithdrawn。
+ */
+class BaichuanSessionCleaner implements LocalDataCleaner {
+  static readonly NAME: string = 'baichuan_session';
+  readonly name: string = BaichuanSessionCleaner.NAME;
+  private readonly adapter: BaichuanAdapter;
+
+  constructor(adapter: BaichuanAdapter) {
+    this.adapter = adapter;
+  }
+
+  clean(): Promise<void> {
+    this.adapter.onSessionReset();
+    return Promise.resolve();
+  }
+}
+
+/**
+ * 发给一个发起页（购买页 / 授权管理页）的百川适配层：照原样转给本进程那一份，只多记一件事——是谁最后发起了 sdk_token 授权，
+ * 判了取消之后晚到的令牌只交给它（HM-17；D10-3742 Q1、D10-3745）。别的页面就算也开着二选一，也不接别人的令牌。
+ */
+class InitiatorBaichuan implements BaichuanAdapter {
+  private readonly inner: BaichuanAdapter;
+  private readonly started: (initiator: InitiatorBaichuan) => void;
+  /** 晚到令牌的接收方（发起页建好后接上；页面出栈后恢复成恒 false）。 */
+  lateSink: (token: BaichuanAuthResult) => boolean = (_t: BaichuanAuthResult): boolean => false;
+
+  constructor(inner: BaichuanAdapter, started: (initiator: InitiatorBaichuan) => void) {
+    this.inner = inner;
+    this.started = started;
+  }
+
+  release(): void {
+    this.lateSink = (_t: BaichuanAuthResult): boolean => false;
+  }
+
+  isReady(): boolean {
+    return this.inner.isReady();
+  }
+
+  initialize(): boolean {
+    return this.inner.initialize();
+  }
+
+  retryInitIfFailed(): boolean {
+    return this.inner.retryInitIfFailed();
+  }
+
+  open(value: string): Promise<string> {
+    return this.inner.open(value);
+  }
+
+  supportsSdkToken(): boolean {
+    return this.inner.supportsSdkToken();
+  }
+
+  authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult> {
+    this.started(this);
+    return this.inner.authorize(appKey, alive);
+  }
+
+  onSessionReset(): void {
+    this.inner.onSessionReset();
+  }
+
+  onConsentWithdrawn(): void {
+    this.inner.onConsentWithdrawn();
+  }
+}
+
 /** 一个活着的发起页执行器与它的页面可见状态。 */
 class LiveController {
   readonly controller: OpenPurchaseController;
+  readonly baichuan: InitiatorBaichuan;
   visible: boolean = true;
 
-  constructor(controller: OpenPurchaseController) {
+  constructor(controller: OpenPurchaseController, baichuan: InitiatorBaichuan) {
     this.controller = controller;
+    this.baichuan = baichuan;
   }
 }
 
@@ -190,7 +265,20 @@ export class AppTrade {
   private readonly harmonyPorts: HarmonyJumpPorts = new HarmonyJumpPorts();
   /** 执行器用的外跳端口：Release 就是 harmonyPorts；Debug / Staging 由 BuildVariant 包一层本机假服务的安装状态覆盖（共性第 42 条）。 */
   readonly ports: JumpPorts = BuildVariant.jumpPorts(this.harmonyPorts);
-  readonly baichuan: UnavailableBaichuan = new UnavailableBaichuan();
+  /** EntryAbility.onCreate 接上的 Ability 上下文（百川 Alibc.init 要 UIAbilityContext；init 在同意之后，那时已经有了）。 */
+  private abilityContext: common.UIAbilityContext | null = null;
+  /**
+   * 本进程的百川适配层（HM-17 plan §4.6）：由构建变体给——桩（Release、整轮的 Debug / Staging、测试包）是 UnavailableBaichuan，
+   * 带包 staging 是 core 的 SdkBaichuanAdapter + Alibc 端口。各发起页拿到的是 InitiatorBaichuan 包装（记下发起方，晚到令牌只交给它）。
+   */
+  readonly baichuan: BaichuanAdapter = BaichuanVariant.adapter((): common.UIAbilityContext | null => this.abilityContext,
+    (): string | null => AppNetwork.client?.sessionAccount() ?? null,
+    (): void => this.executor.reportStartupInitFailed(),
+    (token: BaichuanAuthResult): boolean => this.lateSdkToken(token));
+  /** 最近一次发起 sdk_token 授权的发起页（晚到令牌只交给它）。 */
+  private lateOwner: InitiatorBaichuan | null = null;
+  /** 授权管理页那一份包装。 */
+  private authManageBaichuan: InitiatorBaichuan | null = null;
   readonly counter: AuthSheetCounter = new AuthSheetCounter();
   readonly sink: LinkJumpSink = new TrackerLinkJumpSink();
   readonly api: SearchApiPort = new LiveTradePort();
@@ -212,9 +300,61 @@ export class AppTrade {
   /** EntryAbility.onCreate：接上 Ability 上下文（openLink / startAbility）。 */
   start(context: common.UIAbilityContext): void {
     this.harmonyPorts.attach(context);
+    this.abilityContext = context;
+    this.composeBaichuan();
   }
 
-  /** 百川初始化（只由 PrivacyGate.onConsented 的「联盟」步骤调用）：失败时 phase=startup 上报 sdk_init_failed（BR-ATTR-27）。 */
+  /** 已登记百川的清理项与会话结束通知（Ability 在同一进程里重建时 start 会再调，同名替换、不重复登记）。 */
+  private baichuanComposed: boolean = false;
+
+  /**
+   * 百川的清理与会话结束（HM-17 plan §4.6；不改 AppPrivacy / PrivacyGate）：
+   * - 撤回同意：AppConfig.cleaners.setOnWithdrawal → onConsentWithdrawn（logout、清账号标记，本进程之后不再用 SDK，D10-3762 (3)）；
+   * - 切换环境 / 覆盖安装对账：AppConfig.cleaners.register（cleanAll 才跑）→ onSessionReset；
+   * - 退出登录、本机清会话：AppLogin 的会话结束通知 → onSessionReset。没走到这里的换人路径由适配层的账号标记兜底（Q13）。
+   */
+  private composeBaichuan(): void {
+    if (this.baichuanComposed) {
+      return;
+    }
+    this.baichuanComposed = true;
+    AppConfig.cleaners.register(new BaichuanSessionCleaner(this.baichuan));
+    AppConfig.cleaners.setOnWithdrawal('baichuan_consent', (): void => this.baichuan.onConsentWithdrawn());
+    AppLogin.sessionEnded = (): void => this.baichuan.onSessionReset();
+  }
+
+  /** 发给一个发起页的百川包装：发起授权时记为晚到令牌的接收方。 */
+  private initiatorBaichuan(): InitiatorBaichuan {
+    return new InitiatorBaichuan(this.baichuan, (initiator: InitiatorBaichuan): void => {
+      this.lateOwner = initiator;
+    });
+  }
+
+  /** 适配层判了取消之后晚到的令牌（适配层已核过发起页还在）：只交给最近发起授权的那一页；它不接就丢弃。 */
+  private lateSdkToken(token: BaichuanAuthResult): boolean {
+    const owner: InitiatorBaichuan | null = this.lateOwner;
+    this.lateOwner = null;
+    return owner === null ? false : owner.lateSink(token);
+  }
+
+  /** 百川适配层的前后台信号（超时兜底只在授权期间进过后台时计时，plan §4.2.4）。桩不需要。 */
+  private baichuanForeground(foreground: boolean): void {
+    const core: BaichuanAdapter = this.baichuan;
+    if (!(core instanceof SdkBaichuanAdapter)) {
+      return;
+    }
+    const sdk: SdkBaichuanAdapter = core as SdkBaichuanAdapter;
+    if (foreground) {
+      sdk.onAppForeground();
+    } else {
+      sdk.onAppBackground();
+    }
+  }
+
+  /**
+   * 百川初始化（只由 PrivacyGate.onConsented 的「联盟」步骤调用）：失败时 phase=startup 上报 sdk_init_failed（BR-ATTR-27）。
+   * 同步失败（桩）在这里报；带包的初始化是异步的，异步失败经适配层的 onInitFailed 报同一个 reportStartupInitFailed。
+   */
   initializeUnionSdk(): void {
     if (!this.baichuan.initialize()) {
       this.executor.reportStartupInitFailed();
@@ -223,11 +363,13 @@ export class AppTrade {
 
   /** 一个发起页的购买执行器；页面出栈时调 release。 */
   purchaseController(env: PurchaseEnv): OpenPurchaseController {
+    const baichuan: InitiatorBaichuan = this.initiatorBaichuan();
     const deps: PurchaseDeps = new PurchaseDeps(this.api, this.executor, this.ports, env, this.pending, this.counter,
-      this.tips, BuildVariant.webCodeAuthorizer(), this.baichuan);
+      this.tips, BuildVariant.webCodeAuthorizer(), baichuan);
     deps.browserNoticeMillis = BuildVariant.browserNoticeMillis(OpenPurchaseController.BROWSER_NOTICE_MILLIS);
     const controller: OpenPurchaseController = new OpenPurchaseController(deps);
-    this.live.push(new LiveController(controller));
+    baichuan.lateSink = (token: BaichuanAuthResult): boolean => controller.onLateSdkToken(token);
+    this.live.push(new LiveController(controller, baichuan));
     this.hookHoldRelease();
     return controller;
   }
@@ -263,6 +405,11 @@ export class AppTrade {
   /** 页面出栈：作废执行器；补同意导致的清栈保留补同意待办（H01）。 */
   release(controller: OpenPurchaseController): void {
     controller.leave(this.consentInFlight);
+    for (const l of this.live) {
+      if (l.controller === controller) {
+        l.baichuan.release();
+      }
+    }
     this.live = this.live.filter((l: LiveController) => l.controller !== controller);
     // 出栈（含强更、补同意清栈）同步移除本页的模态弹层登记：leave 不再发状态通知，不能靠弹层关闭来清（F-HM-15）
     AppClipboard.shared.purchaseModalReleased(controller);
@@ -288,8 +435,13 @@ export class AppTrade {
 
   /** 授权管理页的执行器（页面出栈时调 releaseAuthManage）。 */
   authManageController(): AuthManageController {
+    const baichuan: InitiatorBaichuan = this.initiatorBaichuan();
     const c: AuthManageController = new AuthManageController(this.api, this.executor, this.ports,
-      BuildVariant.webCodeAuthorizer(), this.baichuan);
+      BuildVariant.webCodeAuthorizer(), baichuan);
+    // 授权管理页判取消后的晚到令牌一律丢弃（D10-3745 ④；onLateSdkToken 恒 false）
+    baichuan.lateSink = (token: BaichuanAuthResult): boolean => c.onLateSdkToken(token);
+    this.authManageBaichuan?.release();
+    this.authManageBaichuan = baichuan;
     this.authManage = c;
     return c;
   }
@@ -298,12 +450,15 @@ export class AppTrade {
     c.leave();
     if (this.authManage === c) {
       this.authManage = null;
+      this.authManageBaichuan?.release();
+      this.authManageBaichuan = null;
     }
   }
 
   /** App 回到前台 / 进入后台（AuthSheet 计数：后台 ≥ 1800 秒清零，BR-ID-18；发起页的续执行许可）。 */
   onAppForeground(): void {
     this.counter.onForeground();
+    this.baichuanForeground(true);
     this.authManage?.onForeground();
     for (const l of this.live.slice()) {
       if (l.visible) {
@@ -314,6 +469,7 @@ export class AppTrade {
 
   onAppBackground(): void {
     this.counter.onBackground();
+    this.baichuanForeground(false);
     // 授权管理页的授权外跳许可同样随进入后台作废（H-R1-03）
     this.authManage?.onBackground();
     for (const l of this.live.slice()) {

@@ -4,7 +4,7 @@ import {
   AppConfig, GuardDecisionKind, LastLoginMethodStore, PreferencesLastLoginMethodBackend, ApiClient, BindPhoneForm,
   BindPhoneHost, BindPhoneRecheck, BindPhoneService, ConfigStore, LoginOutcome, LoginService,
   OAuthLoginOutcome, OAuthLoginRoute, OAuthLoginService, OAuthProvider, PhoneBindingState, RouterLoginHost, RoutePolicy,
-  PrivacyDecision, QuickLoginDeps, QuickLoginFlow, SessionState, SessionTokens
+  PrivacyDecision, QuickLoginDeps, QuickLoginFlow, SessionState, SessionTokens, Router, StackNavigator, UpdateCheckStatus
 } from 'core';
 import { CouliDialog, CouliDialogOptions, CouliToast } from 'designsystem';
 import { BindPhonePageConfig, LoginPageConfig, LoginTexts } from 'auth';
@@ -28,6 +28,26 @@ const ME_ROUTE: string = 'Me';
 class AppBindPhoneHost implements BindPhoneHost {
   phoneBound(): void {
     AppLogin.shared.phoneBound();
+  }
+}
+
+/**
+ * Core RouterLoginHost 加一个会话结束通知（HM-17 plan §4.6）：登出、本机清会话时 Router 照旧清待办（super），之后通知
+ * AppLogin.sessionEnded（百川：清 SDK 里的淘宝登录态与账号标记）。其余出口与 RouterLoginHost 完全相同。
+ */
+class SessionEndNotifyingHost extends RouterLoginHost {
+  constructor(router: Router, navigator: StackNavigator, updateStatus: () => UpdateCheckStatus, markBelow: () => void,
+    stateChanged: (resumePending: boolean) => void) {
+    super(router, navigator, updateStatus, markBelow, stateChanged);
+  }
+
+  sessionEnded(): void {
+    super.sessionEnded();
+    try {
+      AppLogin.sessionEnded();
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '%{public}s', 'session ended listener failed');
+    }
   }
 }
 
@@ -104,7 +124,7 @@ export class AppLogin {
   private get host(): RouterLoginHost {
     if (this.hostInstance === null) {
       const routing: AppRouting = AppRouting.shared;
-      this.hostInstance = new RouterLoginHost(routing.router, routing.navigator, () => AppUpdate.shared.routerStatus(),
+      this.hostInstance = new SessionEndNotifyingHost(routing.router, routing.navigator, () => AppUpdate.shared.routerStatus(),
         () => AppUpdate.shared.on10405(null), (resumePending: boolean) => routing.stateChanged(resumePending));
     }
     return this.hostInstance;
@@ -140,6 +160,13 @@ export class AppLogin {
   static meLoaded: (account: string, me: Record<string, Object>, generation: number) => void =
     (_a: string, _m: Record<string, Object>, _g: number): void => {
     };
+
+  /**
+   * HM-17：会话结束（登出、本机清会话；RouterLoginHost.sessionEnded 之后）的接收方。AppTrade.start 接上百川的 onSessionReset；之前什么
+   * 都不做。
+   */
+  static sessionEnded: () => void = (): void => {
+  };
 
   /** APP-12：登录完成（会话世代）的接收方（AppMe 组合时接上；之前什么都不做）。 */
   static loginCompleted: (generation: number) => void = (_g: number) => {

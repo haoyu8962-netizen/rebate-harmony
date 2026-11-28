@@ -6,6 +6,7 @@ import {
   PrivacyWithdrawalCleaners, SessionState, ConfigStore
 } from 'core';
 import { BuildVariant } from 'entry/ets/variant/BuildVariant';
+import { BaichuanVariant } from 'entry/ets/variant/BaichuanVariant';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppLogin } from '../login/AppLogin';
 import { AppNetwork } from '../network/AppNetwork';
@@ -132,6 +133,11 @@ export default class EntryAbility extends UIAbility {
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    // HM-17（D10-3742 Q5、D10-3762 (5)）：热启动先问百川 SDK——只有 SDK 已就绪时的授权回跳才交给它（分流在 core BaichuanWant），
+    // SDK 认了就不再走下面的启动参数、深链与分享；桩与别的 want 一律 false，照原顺序处理。冷启动（onCreate）的回跳不交给 SDK。
+    if (BaichuanVariant.onNewWant(want)) {
+      return;
+    }
     // Debug / Staging：热启动同样认冒烟启动参数（如本机假服务开关，F-HM-13）；Release 什么都不做。
     BuildVariant.applyLaunchOptions(this.context.getApplicationContext(), want);
     AgentVariant.applyLaunch(want);
@@ -191,6 +197,8 @@ export default class EntryAbility extends UIAbility {
     } catch (e) {
       hilog.warn(DOMAIN, TAG, '%{public}s', 'windowStageEvent unavailable');
     }
+    // HM-17（D10-3742 Q5）：百川授权浮层要的 windowStage——只存引用，不碰 SDK；SDK 初始化成功后才交给它（桩什么都不做）。
+    BaichuanVariant.setWindowStage(windowStage);
     this.loadRoot(windowStage);
   }
 
