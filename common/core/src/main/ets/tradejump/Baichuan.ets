@@ -2,8 +2,10 @@
  * 外跳：联盟 SDK 适配层（03 §3.1、§4.5；BR-ATTR-27 淘宝行；鸿蒙走百川 HarmonyOS SDK，规划/09 CAP-X-04）。执行器与 apps.json
  * 判定在 core/trade（APP-06b）。
  *
- * 百川（淘宝）SDK 本任务不引入（任务书 §2.3、§3）：这里只有接口与「不可用」实现。AppKey、回跳 scheme 负责人未给，用
- * BAICHUAN_APP_KEY_PLACEHOLDER 占位（TODO(N-28)，rule-gaps）。
+ * 这里只有接口与「不可用」实现。百川 SDK 的逻辑层是 SdkBaichuanAdapter（同目录，只经端口 BaichuanSdkPort 和 SDK 打交道）；真绑定只在
+ * entry 的 baichuan_sdk 源码目录、带包 staging 构建里编译（HM-17，NATIVE/TB-APP-AUTH-HM/plan.md §4.1 / §4.2，D10-3742）。
+ * sdk_token 授权用的 appKey 由调用方从服务端下发的授权上下文（sdk_app_key）取，适配层不持有（对齐 D10-3717 Q11）；百川自己的
+ * AppKey 在安全图片里，不进代码。
  */
 
 /** 百川打开结果。 */
@@ -32,9 +34,6 @@ export class BaichuanAuthResult {
   }
 }
 
-/** 百川 AppKey 占位：负责人还没有提供（TODO(N-28)，任务书 §0「不臆造」）。 */
-export const BAICHUAN_APP_KEY_PLACEHOLDER: string = 'TODO_N28_BAICHUAN_APP_KEY';
-
 /**
  * 百川适配层（BR-ATTR-27 淘宝行、03 §4.5）：
  * - initialize 只由 PrivacyGate.onConsented 的「联盟」步骤调用（BR-ID-11，硬规则 5）；失败时记下；
@@ -57,24 +56,27 @@ export interface BaichuanAdapter {
   /** 能否执行 sdk_token 授权（AuthMethodPicker 的本端能力）。 */
   supportsSdkToken(): boolean;
 
-  /** sdk_token 授权（等到 SDK 回调）。 */
-  authorize(): Promise<BaichuanAuthResult>;
+  /**
+   * sdk_token 授权（等到 SDK 回调）。appKey 是授权上下文里服务端下发的 sdk_app_key，原样交给 SDK（不留无参重载，D10-3717 Q11）；
+   * alive 是发起页仍在（页面离开后不再拉起 SDK，之后到的回调丢弃）。
+   */
+  authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult>;
+
+  /** 会话结束（退出登录、切换账号）：清掉 SDK 里的淘宝登录态与本进程的账号标记（plan §4.2.6）。 */
+  onSessionReset(): void;
+
+  /** 撤回隐私同意：同 onSessionReset，并且本进程之后不再用 SDK（supportsSdkToken 恒为 false；对齐 D10-3738）。 */
+  onConsentWithdrawn(): void;
 }
 
 /**
- * 不可用实现（生产与本任务的唯一实现）：没有 SDK、没有 AppKey，初始化一律失败；sdk 步骤报 INIT_FAILED，执行器据此跳过 sdk 步骤、
- * 按下发的 fallbacks 继续，没有后续步骤时提示 jump.taobao_sdk_unavailable、不外跳（BR-ATTR-27）。sdk_token 授权不可用。
+ * 不可用实现（没有编进 SDK 的构建：Release、整轮的 Debug / Staging、测试包都用它）：初始化一律失败；sdk 步骤报 INIT_FAILED，执行器
+ * 据此跳过 sdk 步骤、按下发的 fallbacks 继续，没有后续步骤时提示 jump.taobao_sdk_unavailable、不外跳（BR-ATTR-27）。sdk_token 授权不可用。
  */
 export class UnavailableBaichuan implements BaichuanAdapter {
-  /** 占位：接入 SDK 时用（TODO(N-28)）。 */
-  readonly appKey: string;
   private initFailed: boolean = false;
   /** 初始化尝试次数（同意后 1 次 + 每次 sdk 步骤前的重试），只用于观察。 */
   initAttempts: number = 0;
-
-  constructor(appKey: string = BAICHUAN_APP_KEY_PLACEHOLDER) {
-    this.appKey = appKey;
-  }
 
   isReady(): boolean {
     return false;
@@ -102,7 +104,13 @@ export class UnavailableBaichuan implements BaichuanAdapter {
     return false;
   }
 
-  authorize(): Promise<BaichuanAuthResult> {
+  authorize(_appKey: string, _alive: () => boolean): Promise<BaichuanAuthResult> {
     return Promise.resolve(new BaichuanAuthResult(BaichuanAuthResult.FAILED));
+  }
+
+  onSessionReset(): void {
+  }
+
+  onConsentWithdrawn(): void {
   }
 }

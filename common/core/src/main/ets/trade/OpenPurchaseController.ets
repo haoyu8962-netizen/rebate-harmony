@@ -1,6 +1,6 @@
 import { ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
 import { SearchApiPort, disableMillisOf } from '../search/SearchController';
-import { BaichuanAdapter } from '../tradejump/Baichuan';
+import { BaichuanAdapter, BaichuanAuthResult } from '../tradejump/Baichuan';
 import { CardPatch } from './CardPatch';
 import {
   LateDecision, LateResponsePolicy, JumpTypes, OpenActions, OpenAttempt, OpenErrorAction, OpenErrorActions,
@@ -1307,6 +1307,19 @@ export class OpenPurchaseController {
         }
       }
     });
+  }
+
+  /**
+   * SDK 判了取消（超时兜底）之后晚到的 sdk_token 令牌（HM-17；D10-3742 Q1、D10-3738 Q1 乙、D10-3745；适配层的 lateToken 经 AppTrade
+   * 交到当前购买页，只在 UI 线程调）。返回 true 表示接手：
+   * - 判取消换成的二选一还显示、用户还没点任何一项：照常用那次授权上下文的 state 提交 bindings，二选一收起；提交期间 AuthSheet 为
+   *   busy（确认中，D10-3745 ②）；绑定成功后不自动再发 open，只提示 auth.taobao.completed_tap_again，用户再点一次购买（①）；
+   *   bindings 失败走现有失败分支（②）；
+   * - 用户已点【仍去购买（无返利）】或【重试】、已用返回键 / 遮罩关掉二选一（③）、页面已离开：一律丢弃，不存也不提交，返回 false。
+   * 先红骨架（HM-17 提交 2）：恒返回 true、什么都不做；提交 3 按上面实现。
+   */
+  onLateSdkToken(_token: BaichuanAuthResult): boolean {
+    return true;
   }
 
   /** 授权上下文仍是本次（当前尝试、没被新点击或放弃作废）：每次等待之后、消费之前都核对（共性第 20 条）。 */

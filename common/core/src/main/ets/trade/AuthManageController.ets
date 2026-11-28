@@ -1,6 +1,6 @@
 import { ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
 import { SearchApiPort, disableMillisOf } from '../search/SearchController';
-import { BaichuanAdapter } from '../tradejump/Baichuan';
+import { BaichuanAdapter, BaichuanAuthResult } from '../tradejump/Baichuan';
 import { JumpTypes, OpenErrorAction, OpenErrorOutcome } from './OpenTradeFlow';
 import { PurchaseDeps, PurchaseToast, SystemTradeTimers, TradeTimers } from './OpenPurchaseController';
 import { JumpOutcome, JumpPorts, TradeJumpExecutor } from './TradeJump';
@@ -300,6 +300,15 @@ export class AuthManageController {
         }
       }
     });
+  }
+
+  /**
+   * SDK 判了取消（超时兜底）之后晚到的 sdk_token 令牌（HM-17；D10-3745 ④）：授权管理页没有二选一，判了取消就直接丢弃——不提交
+   * bindings、不存、不刷新本页、不提示，返回 false，用户再点一次【去授权】。返回值与 SdkBaichuanDeps.lateToken 同口径。
+   * 先红骨架（HM-17 提交 2）：恒返回 true；提交 3 按上面实现。
+   */
+  onLateSdkToken(_token: BaichuanAuthResult): boolean {
+    return true;
   }
 
   private failed(platform: string, failure: ApiResult): void {

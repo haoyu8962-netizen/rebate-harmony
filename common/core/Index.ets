@@ -183,8 +183,13 @@ export {
   AuthManageRow, AuthManagePhase, AuthManageState, AuthManageController
 } from './src/main/ets/trade/AuthManageController';
 export {
-  BaichuanOpenResult, BaichuanAuthResult, BAICHUAN_APP_KEY_PLACEHOLDER, BaichuanAdapter, UnavailableBaichuan
+  BaichuanOpenResult, BaichuanAuthResult, BaichuanAdapter, UnavailableBaichuan
 } from './src/main/ets/tradejump/Baichuan';
+// HM-17（TB-APP-AUTH-HM，D10-3742）：百川鸿蒙 SDK 的逻辑层（只经端口和 SDK 打交道）与 EntryAbility 回跳的分流判断。
+export {
+  BAICHUAN_CANCEL_TIMEOUT_MILLIS, BAICHUAN_AUTHORIZE_INTERVAL_MILLIS, BaichuanSdkPort, SdkBaichuanDeps, SdkBaichuanAdapter
+} from './src/main/ets/tradejump/SdkBaichuanAdapter';
+export { BaichuanWant } from './src/main/ets/tradejump/BaichuanWant';
 // clipboard（APP-07）：剪贴板识别的纯逻辑（向量 specs/clipboard-vectors.json）与执行层（PasteButton 与页面在 entry / features）。
 export {
   ClipboardRules, ClipboardText, InviteCodeExtractor, ClipboardSensitive, ClipboardReadDecision, ClipboardReadPolicy,

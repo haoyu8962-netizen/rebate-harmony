@@ -167,6 +167,11 @@ import bridgeOriginsLiteralsTest from './BridgeOriginsLiterals.test';
 import bridgeOriginsCodecTest from './BridgeOriginsCodec.test';
 import configStoreBridgeOriginsTest from './ConfigStoreBridgeOrigins.test';
 import bridgeOriginsWiringTest from './BridgeOriginsWiring.test';
+import sdkBaichuanAdapterTest from './SdkBaichuanAdapter.test';
+import taobaoAuthFlowSdkAppKeyTest from './TaobaoAuthFlowSdkAppKey.test';
+import authSdkExclusionTest from './AuthSdkExclusion.test';
+import authSdkLateTokenTest from './AuthSdkLateToken.test';
+import baichuanWantTest from './BaichuanWant.test';
 
 export default function testsuite() {
   // APP-10b R1-04：向量接线的脚本端口与帧数据只在测试源码集，登记用例前注入生产的接线入口。
@@ -363,4 +368,11 @@ export default function testsuite() {
   bridgeOriginsCodecTest();
   configStoreBridgeOriginsTest();
   bridgeOriginsWiringTest();
+  // HM-17（TB-APP-AUTH-HM，#24 只加；D10-3742 / D10-3738 Q1 乙 / D10-3745）：百川 SDK 逻辑层（初始化、单飞与 1 秒间隔、码映射、
+  // 超时兜底与晚到令牌、换人先 logout）、sdk_app_key 与 excluded、控制器本会话排除 sdk_token、两个控制器的晚到令牌、want 分流。
+  sdkBaichuanAdapterTest();
+  taobaoAuthFlowSdkAppKeyTest();
+  authSdkExclusionTest();
+  authSdkLateTokenTest();
+  baichuanWantTest();
 }

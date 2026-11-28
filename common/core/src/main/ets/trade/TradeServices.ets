@@ -345,10 +345,16 @@ export class TaobaoAuthOutcome {
   static readonly INTERRUPTED: string = 'interrupted';
   readonly kind: string;
   readonly result: ApiResult | null;
+  /**
+   * FAILED 时最后执行的那种方式（web_code / sdk_token；没执行任何方式就失败的为 null）：控制器据此记「本会话 sdk_token 失败过」
+   * （HM-17 plan §4.3 / §4.4，对齐 D10-3717 Q4）。其余结局为 null。
+   */
+  readonly failedMethod: string | null;
 
-  constructor(kind: string, result: ApiResult | null = null) {
+  constructor(kind: string, result: ApiResult | null = null, failedMethod: string | null = null) {
     this.kind = kind;
     this.result = result;
+    this.failedMethod = failedMethod;
   }
 }
 
@@ -364,6 +370,11 @@ export class TaobaoAuthOutcome {
  */
 export class TaobaoAuthFlow {
   static readonly MAX_RECOVERIES: number = 3;
+  /**
+   * 授权上下文里服务端下发的联盟 appkey（HM-17 plan §4.3，D10-3711 / D10-3717 Q11）：sdk_token 要有它（非空字符串）才算本端能执行，
+   * 原样交给 BaichuanAdapter.authorize。写法同 web_code 要 auth_url。
+   */
+  static readonly SDK_APP_KEY_FIELD: string = 'sdk_app_key';
   static readonly STATE_OR_CREDENTIAL: number = 30104;
   private readonly api: SearchApiPort;
   private readonly webCode: WebCodeAuthorizer;
@@ -415,7 +426,11 @@ export class TaobaoAuthFlow {
     return ready ? method : null;
   }
 
-  async run(platform: string, initial: Record<string, Object>): Promise<TaobaoAuthOutcome> {
+  /**
+   * excluded：调用方（发起页的控制器实例）本会话已排除的方式，并入 30104 记下的失效方式（HM-17 plan §4.3 / §4.4）。
+   * 先红骨架（HM-17 提交 2）：还没并入；提交 3 实现。
+   */
+  async run(platform: string, initial: Record<string, Object>, excluded: string[] = []): Promise<TaobaoAuthOutcome> {
     let data: Record<string, Object> = initial;
     const invalid: string[] = [];
     let recoveries: number = 0;
@@ -478,7 +493,8 @@ export class TaobaoAuthFlow {
     if (method === AuthMethodPicker.WEB_CODE) {
       return this.webCode.authorize(authUrl, state);
     }
-    const r: BaichuanAuthResult = await this.baichuan.authorize();
+    // 先红骨架（HM-17 提交 2）：提交 3 改成原样传授权上下文里的 SDK_APP_KEY_FIELD
+    const r: BaichuanAuthResult = await this.baichuan.authorize('', this.alive);
     if (r.kind === BaichuanAuthResult.TOKEN) {
       return AuthStepResult.sdkToken(r.accessToken, r.expiresIn);
     }
