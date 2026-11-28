@@ -1,7 +1,7 @@
 import { ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
 import { SearchApiPort, disableMillisOf } from '../search/SearchController';
 import { BaichuanAdapter, BaichuanAuthResult } from '../tradejump/Baichuan';
-import { JumpTypes, OpenErrorAction, OpenErrorOutcome } from './OpenTradeFlow';
+import { AuthMethodPicker, JumpTypes, OpenErrorAction, OpenErrorOutcome } from './OpenTradeFlow';
 import { PurchaseDeps, PurchaseToast, SystemTradeTimers, TradeTimers } from './OpenPurchaseController';
 import { JumpOutcome, JumpPorts, TradeJumpExecutor } from './TradeJump';
 import { TradeJson } from './TradeJson';
@@ -108,6 +108,11 @@ export class AuthManageController {
    */
   private jumpInFlight: boolean = false;
   private leftDuringJump: boolean = false;
+  /**
+   * 本会话（本控制器实例）sdk_token 失败过（HM-17 plan §4.4，对齐 D10-3717 Q4）：上一次淘宝授权结局是 FAILED 且方式是 sdk_token 就置位，
+   * 之后每次 pick / run 都把 sdk_token 当 excluded。取消不置位；新实例不继承。
+   */
+  private sdkTokenFailed: boolean = false;
   onChange: (state: AuthManageState) => void = (_s: AuthManageState) => {
   };
 
@@ -261,12 +266,16 @@ export class AuthManageController {
     const flow: TaobaoAuthFlow = new TaobaoAuthFlow(this.api, this.webCode, this.baichuan, this.keyGenerator,
       (): (() => boolean) => this.owner(), (): boolean => !this.left, (p: string): string => this.ports.installed(p),
       (): boolean => this.jumpAllowed(permit));
-    if (flow.pick(platform, data) === null) {
+    const excluded: string[] = this.sdkTokenFailed ? [AuthMethodPicker.SDK_TOKEN] : [];
+    if (flow.pick(platform, data, excluded) === null) {
       // 本端执行不了下发的任何方式（TODO(N-28)：web_code 回跳未登记、百川不可用）
       this.done(AuthManageController.AUTH_FAILED_KEY);
       return;
     }
-    flow.run(platform, data).then((outcome: TaobaoAuthOutcome) => {
+    flow.run(platform, data, excluded).then((outcome: TaobaoAuthOutcome) => {
+      if (outcome.kind === TaobaoAuthOutcome.FAILED && outcome.failedMethod === AuthMethodPicker.SDK_TOKEN) {
+        this.sdkTokenFailed = true;
+      }
       if (outcome.kind === TaobaoAuthOutcome.BOUND) {
         // 绑定成功：刷新本页，不重放任何 open（BR-ID-17 细则）
         this.update((st: AuthManageState) => {
@@ -305,10 +314,9 @@ export class AuthManageController {
   /**
    * SDK 判了取消（超时兜底）之后晚到的 sdk_token 令牌（HM-17；D10-3745 ④）：授权管理页没有二选一，判了取消就直接丢弃——不提交
    * bindings、不存、不刷新本页、不提示，返回 false，用户再点一次【去授权】。返回值与 SdkBaichuanDeps.lateToken 同口径。
-   * 先红骨架（HM-17 提交 2）：恒返回 true；提交 3 按上面实现。
    */
   onLateSdkToken(_token: BaichuanAuthResult): boolean {
-    return true;
+    return false;
   }
 
   private failed(platform: string, failure: ApiResult): void {

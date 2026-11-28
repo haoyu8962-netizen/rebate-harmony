@@ -361,7 +361,7 @@ export class TaobaoAuthOutcome {
 /**
  * 淘宝授权的执行与 30104 恢复（BR-ID-17 细则「凭证无效」「幂等键」、契约 30104 action；A-R2-05，APP-06b 共性第 18 条）。购买流程的
  * AuthSheet 与授权管理页共用：
- * - 按下发的 auth_methods 取本端能执行的第一种（web_code 要有 auth_url；sdk_token 要百川支持换令牌），执行后用 state + 凭证调
+ * - 按下发的 auth_methods 取本端能执行的第一种（web_code 要有 auth_url；sdk_token 要百川支持换令牌、且下发了 sdk_app_key），执行后用 state + 凭证调
  *   bindings，每次绑定尝试一个新的幂等键；
  * - bindings 返回 30104：重新调 auth-url 取新的 state 与方式列表，这是一次新的绑定尝试（新 state、新凭证、新幂等键）：
  *   credential_invalid 记这种方式失效、改用新列表里下一种本端可执行且没失效过的方式；method_not_allowed 只按新下发的列表执行；
@@ -414,9 +414,14 @@ export class TaobaoAuthFlow {
     return out;
   }
 
-  /** data 里本端此刻能执行的第一种方式（排除 excluded）；state、auth_url 不全也算不能执行。 */
+  /**
+   * data 里本端此刻能执行的第一种方式（排除 excluded）；state、auth_url 不全也算不能执行。sdk_token 还要 data 里有非空的
+   * SDK_APP_KEY_FIELD（字符串、去掉首尾空格后不为空）：没有就当这一种本端不能执行，退到下发列表里的下一种（HM-17 plan §4.3）。
+   */
   pick(platform: string, data: Record<string, Object>, excluded: string[] = []): string | null {
-    const methods: string[] = TradeJson.texts(data, 'auth_methods').filter((m: string) => excluded.indexOf(m) < 0);
+    const hasKey: boolean = TaobaoAuthFlow.sdkAppKey(data) !== null;
+    const methods: string[] = TradeJson.texts(data, 'auth_methods').filter((m: string) => excluded.indexOf(m) < 0
+      && (m !== AuthMethodPicker.SDK_TOKEN || hasKey));
     const method: string | null = AuthMethodPicker.pick(platform, methods, this.supported());
     if (method === null) {
       return null;
@@ -426,15 +431,27 @@ export class TaobaoAuthFlow {
     return ready ? method : null;
   }
 
+  /** data 里服务端下发的联盟 appkey：字符串、去掉首尾空格后不为空才算有，原样返回（不 trim）；否则 null。 */
+  static sdkAppKey(data: Record<string, Object>): string | null {
+    const key: string | null = TradeJson.text(data, TaobaoAuthFlow.SDK_APP_KEY_FIELD);
+    return key !== null && key.trim().length > 0 ? key : null;
+  }
+
   /**
-   * excluded：调用方（发起页的控制器实例）本会话已排除的方式，并入 30104 记下的失效方式（HM-17 plan §4.3 / §4.4）。
-   * 先红骨架（HM-17 提交 2）：还没并入；提交 3 实现。
+   * excluded：调用方（发起页的控制器实例）本会话已排除的方式，并入 30104 记下的失效方式（HM-17 plan §4.3 / §4.4）。FAILED 的结局记下
+   * 最后执行的那种方式（failedMethod；一种都没执行就失败的为 null）。
    */
   async run(platform: string, initial: Record<string, Object>, excluded: string[] = []): Promise<TaobaoAuthOutcome> {
     let data: Record<string, Object> = initial;
     const invalid: string[] = [];
+    for (const m of excluded) {
+      if (invalid.indexOf(m) < 0) {
+        invalid.push(m);
+      }
+    }
     let recoveries: number = 0;
     let jumped: boolean = false;
+    let lastMethod: string | null = null;
     while (true) {
       if (!this.alive()) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.ABANDONED);
@@ -442,14 +459,15 @@ export class TaobaoAuthFlow {
       const method: string | null = this.pick(platform, data, invalid);
       const state: string | null = TradeJson.text(data, 'state');
       if (method === null || state === null) {
-        return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED);
+        return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED, null, lastMethod);
       }
       if (!this.canJump()) {
         // 许可只认用户那一下（共性第 31 条）：已拉起过授权（30104 恢复中）就交调用方回前台查询，不凭「此刻在前台」再拉起
         return new TaobaoAuthOutcome(jumped ? TaobaoAuthOutcome.INTERRUPTED : TaobaoAuthOutcome.ABANDONED);
       }
       jumped = true;
-      const step: AuthStepResult = await this.authorizeWith(method, TradeJson.text(data, 'auth_url') ?? '', state);
+      lastMethod = method;
+      const step: AuthStepResult = await this.authorizeWith(method, data, state);
       if (!this.alive()) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.ABANDONED);
       }
@@ -457,15 +475,14 @@ export class TaobaoAuthFlow {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.CANCELLED);
       }
       if (step.kind !== AuthStepResult.CREDENTIAL) {
-        return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED);
+        return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED, null, method);
       }
       const result: ApiResult = await this.bind(platform, state, step);
       if (!this.alive()) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.ABANDONED);
       }
       if (result.outcome === ApiOutcome.SUCCESS) {
-        return new TaobaoAuthOutcome(TradeJson.text(result.data, 'status') === 'active' ? TaobaoAuthOutcome.BOUND
-          : TaobaoAuthOutcome.FAILED);
+        return TaobaoAuthFlow.bound(result, method);
       }
       if (result.outcome !== ApiOutcome.BUSINESS_ERROR || result.code !== TaobaoAuthFlow.STATE_OR_CREDENTIAL) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.REQUEST_FAILED, result);
@@ -473,7 +490,7 @@ export class TaobaoAuthFlow {
       // 30104：重新取授权上下文，一次新的绑定尝试（BR-ID-17 细则、契约 30104 action）
       recoveries++;
       if (recoveries > TaobaoAuthFlow.MAX_RECOVERIES) {
-        return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED);
+        return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED, null, method);
       }
       if (TradeJson.text(result.data, 'reason') === 'credential_invalid' && invalid.indexOf(method) < 0) {
         invalid.push(method);
@@ -489,12 +506,41 @@ export class TaobaoAuthFlow {
     }
   }
 
-  private async authorizeWith(method: string, authUrl: string, state: string): Promise<AuthStepResult> {
-    if (method === AuthMethodPicker.WEB_CODE) {
-      return this.webCode.authorize(authUrl, state);
+  /**
+   * SDK 判了取消（超时兜底）之后晚到、发起页接手的 sdk_token 令牌（HM-17；D10-3738 Q1 乙、D10-3745）：用判取消那次授权上下文的 state
+   * 提交一次 bindings（新幂等键），不拉起任何授权。30104 也不恢复（恢复要再拉起授权，没有用户的那一下），原样交给调用方
+   * （REQUEST_FAILED）。令牌只进 bindings 请求体。
+   */
+  async submitLateToken(platform: string, data: Record<string, Object>, token: BaichuanAuthResult): Promise<TaobaoAuthOutcome> {
+    if (!this.alive()) {
+      return new TaobaoAuthOutcome(TaobaoAuthOutcome.ABANDONED);
     }
-    // 先红骨架（HM-17 提交 2）：提交 3 改成原样传授权上下文里的 SDK_APP_KEY_FIELD
-    const r: BaichuanAuthResult = await this.baichuan.authorize('', this.alive);
+    const state: string | null = TradeJson.text(data, 'state');
+    if (state === null || token.kind !== BaichuanAuthResult.TOKEN || token.accessToken.length === 0) {
+      return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED, null, AuthMethodPicker.SDK_TOKEN);
+    }
+    const result: ApiResult = await this.bind(platform, state, AuthStepResult.sdkToken(token.accessToken, token.expiresIn));
+    if (!this.alive()) {
+      return new TaobaoAuthOutcome(TaobaoAuthOutcome.ABANDONED);
+    }
+    if (result.outcome === ApiOutcome.SUCCESS) {
+      return TaobaoAuthFlow.bound(result, AuthMethodPicker.SDK_TOKEN);
+    }
+    return new TaobaoAuthOutcome(TaobaoAuthOutcome.REQUEST_FAILED, result);
+  }
+
+  /** bindings 成功：status 是 active 才是 BOUND，否则按授权失败（记下这次的方式）。 */
+  private static bound(result: ApiResult, method: string): TaobaoAuthOutcome {
+    return TradeJson.text(result.data, 'status') === 'active' ? new TaobaoAuthOutcome(TaobaoAuthOutcome.BOUND)
+      : new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED, null, method);
+  }
+
+  private async authorizeWith(method: string, data: Record<string, Object>, state: string): Promise<AuthStepResult> {
+    if (method === AuthMethodPicker.WEB_CODE) {
+      return this.webCode.authorize(TradeJson.text(data, 'auth_url') ?? '', state);
+    }
+    // 授权上下文里服务端下发的联盟 appkey 原样交给 SDK（30104 恢复后用刷新回来的 data，key 跟着新的 state 走）
+    const r: BaichuanAuthResult = await this.baichuan.authorize(TaobaoAuthFlow.sdkAppKey(data) ?? '', this.alive);
     if (r.kind === BaichuanAuthResult.TOKEN) {
       return AuthStepResult.sdkToken(r.accessToken, r.expiresIn);
     }

@@ -3,7 +3,7 @@ import { SearchApiPort, disableMillisOf } from '../search/SearchController';
 import { BaichuanAdapter, BaichuanAuthResult } from '../tradejump/Baichuan';
 import { CardPatch } from './CardPatch';
 import {
-  LateDecision, LateResponsePolicy, JumpTypes, OpenActions, OpenAttempt, OpenErrorAction, OpenErrorActions,
+  AuthMethodPicker, LateDecision, LateResponsePolicy, JumpTypes, OpenActions, OpenAttempt, OpenErrorAction, OpenErrorActions,
   OpenErrorOutcome, OpenResponseAction, OpenResponseOutcome
 } from './OpenTradeFlow';
 import { InstalledState, JumpOutcome, JumpPorts, PurchaseIdentity, TradeJumpExecutor } from './TradeJump';
@@ -492,6 +492,11 @@ export class OpenPurchaseController {
   static readonly CANCELLED_PRICE_KEY: string = 'trade.cancelled.price';
   static readonly CANCELLED_PRICE_REBATE_KEY: string = 'trade.cancelled.price_rebate';
   static readonly CANCELLED_REBATE_KEY: string = 'trade.cancelled.rebate';
+  /**
+   * 晚到的 sdk_token 令牌绑定成功后的提示：授权已完成、请再点一次购买（D10-3745 ①；couli#41 / BR-TEXT-14）。键以后从契约快照取
+   * （D10-3762 (1)），快照同步前界面取不到文案，走现有的缺键路径。
+   */
+  static readonly COMPLETED_TAP_AGAIN_KEY: string = 'auth.taobao.completed_tap_again';
   private static readonly TITLE_MAX: number = 60;
   private static readonly SPM_MAX: number = 128;
 
@@ -554,6 +559,17 @@ export class OpenPurchaseController {
   private resumeCard: Record<string, Object> | null = null;
   /** 授权外跳的续执行许可（H-R1-03）。 */
   private authPermit: AuthPermit | null = null;
+  /**
+   * 本会话（本控制器实例）sdk_token 失败过（HM-17 plan §4.4，对齐 D10-3717 Q4）：上一次授权结局是 FAILED 且方式是 sdk_token 就置位，
+   * 之后每次 pick / run 都把 sdk_token 当 excluded。取消不置位；新实例不继承。
+   */
+  private sdkTokenFailed: boolean = false;
+  /**
+   * 淘宝授权判取消后换成的那个二选一（还显示、用户还没点任何一项）与那次的授权上下文：晚到的 sdk_token 令牌只在这时接手（D10-3745）。
+   * 不拿 authContext 判（取消、关掉二选一都不清 authContext）：弹层一换（点了任何一项、返回键 / 遮罩关掉、新的点击）就清掉。
+   */
+  private lateChoice: PurchaseDialog | null = null;
+  private lateContext: AuthContext | null = null;
   /** 补齐请求的世代（H-R1-04，共性第 26 条）：每写入一次 open 结果换一个，旧补齐响应认出卡片已不是那一次的结果。 */
   private static fillSeq: number = 0;
 
@@ -1275,13 +1291,15 @@ export class OpenPurchaseController {
       return;
     }
     const flow: TaobaoAuthFlow = this.taobaoFlow(context, permit);
-    if (flow.pick(context.platform, context.data) === null) {
+    const excluded: string[] = this.excludedMethods();
+    if (flow.pick(context.platform, context.data, excluded) === null) {
       // 本端执行不了下发的任何授权方式（web_code 回跳未登记、百川不可用，TODO(N-28)）：按授权失败（BR-ID-17、BR-ID-18）
       this.authFailed(context.platform);
       return;
     }
     // 含 30104 按 reason 的恢复：重新取授权上下文、换方式、新凭证与新幂等键（共性第 18 条）
-    flow.run(context.platform, context.data).then((outcome: TaobaoAuthOutcome) => {
+    flow.run(context.platform, context.data, excluded).then((outcome: TaobaoAuthOutcome) => {
+      this.noteSdkFailure(outcome);
       if (!this.authLive(context)) {
         return;
       }
@@ -1289,7 +1307,11 @@ export class OpenPurchaseController {
         this.authorized(context);
       } else if (outcome.kind === TaobaoAuthOutcome.CANCELLED) {
         this.clearMine();
-        this.showDialog(OpenPurchaseController.declined(context.platform, false));
+        const choice: PurchaseDialog = OpenPurchaseController.declined(context.platform, false);
+        this.showDialog(choice);
+        // 判取消（含 SDK 超时兜底）之后晚到的令牌只在这个二选一还在、用户没点时接手
+        this.lateChoice = choice;
+        this.lateContext = context;
       } else if (outcome.kind === TaobaoAuthOutcome.FAILED) {
         this.authFailed(context.platform);
       } else if (outcome.kind === TaobaoAuthOutcome.REQUEST_FAILED && outcome.result !== null) {
@@ -1313,13 +1335,55 @@ export class OpenPurchaseController {
    * SDK 判了取消（超时兜底）之后晚到的 sdk_token 令牌（HM-17；D10-3742 Q1、D10-3738 Q1 乙、D10-3745；适配层的 lateToken 经 AppTrade
    * 交到当前购买页，只在 UI 线程调）。返回 true 表示接手：
    * - 判取消换成的二选一还显示、用户还没点任何一项：照常用那次授权上下文的 state 提交 bindings，二选一收起；提交期间 AuthSheet 为
-   *   busy（确认中，D10-3745 ②）；绑定成功后不自动再发 open，只提示 auth.taobao.completed_tap_again，用户再点一次购买（①）；
-   *   bindings 失败走现有失败分支（②）；
+   *   busy（确认中，D10-3745 ②；鸿蒙没有 auth.confirming 文案，等价的现有状态是 busy）；绑定成功后不自动再发 open，只提示
+   *   auth.taobao.completed_tap_again，用户再点一次购买（①）；bindings 失败走现有失败分支（②）；
    * - 用户已点【仍去购买（无返利）】或【重试】、已用返回键 / 遮罩关掉二选一（③）、页面已离开：一律丢弃，不存也不提交，返回 false。
-   * 先红骨架（HM-17 提交 2）：恒返回 true、什么都不做；提交 3 按上面实现。
+   * 只接一次：接手或丢弃之后，同一个二选一不再接第二个令牌。
    */
-  onLateSdkToken(_token: BaichuanAuthResult): boolean {
+  onLateSdkToken(token: BaichuanAuthResult): boolean {
+    const choice: PurchaseDialog | null = this.lateChoice;
+    const context: AuthContext | null = this.lateContext;
+    this.lateChoice = null;
+    this.lateContext = null;
+    if (choice === null || context === null || this.left || this.s.dialog !== choice || !this.authLive(context)
+      || token.kind !== BaichuanAuthResult.TOKEN || token.accessToken.length === 0) {
+      return false;
+    }
+    // 二选一收起，换成确认中的 AuthSheet（busy：不可关闭、不可再点【去授权】）
+    this.showDialog(new PurchaseDialog(PurchaseDialogKind.AUTH_SHEET, context.platform).copyBusy(true));
+    // 不拉起任何授权：canJump 恒 false
+    const flow: TaobaoAuthFlow = new TaobaoAuthFlow(this.d.api, this.d.webCode, this.d.baichuan, this.d.keyGenerator,
+      (): (() => boolean) => this.ownerFor(context), (): boolean => this.authLive(context),
+      (platform: string): string => this.d.ports.installed(platform), (): boolean => false);
+    flow.submitLateToken(context.platform, context.data, token).then((outcome: TaobaoAuthOutcome) => {
+      this.noteSdkFailure(outcome);
+      if (!this.authLive(context)) {
+        return;
+      }
+      if (outcome.kind === TaobaoAuthOutcome.BOUND) {
+        // 不自动再发 open（待办在判取消时已删）：只提示授权完成、请再点一次购买（D10-3745 ①）
+        this.hideDialog();
+        this.authContext = null;
+        this.toast(OpenPurchaseController.COMPLETED_TAP_AGAIN_KEY);
+      } else if (outcome.kind === TaobaoAuthOutcome.REQUEST_FAILED && outcome.result !== null) {
+        this.bindFailed(context, outcome.result);
+      } else if (outcome.kind === TaobaoAuthOutcome.FAILED) {
+        this.authFailed(context.platform);
+      }
+    });
     return true;
+  }
+
+  /** 本会话已排除的授权方式（HM-17 plan §4.4）。 */
+  private excludedMethods(): string[] {
+    return this.sdkTokenFailed ? [AuthMethodPicker.SDK_TOKEN] : [];
+  }
+
+  /** 结局是 FAILED 且方式是 sdk_token：本会话之后不再选 sdk_token（D10-3717 Q4）。 */
+  private noteSdkFailure(outcome: TaobaoAuthOutcome): void {
+    if (outcome.kind === TaobaoAuthOutcome.FAILED && outcome.failedMethod === AuthMethodPicker.SDK_TOKEN) {
+      this.sdkTokenFailed = true;
+    }
   }
 
   /** 授权上下文仍是本次（当前尝试、没被新点击或放弃作废）：每次等待之后、消费之前都核对（共性第 20 条）。 */
@@ -2001,12 +2065,16 @@ export class OpenPurchaseController {
   }
 
   private showDialog(dialog: PurchaseDialog): void {
+    this.lateChoice = null;
+    this.lateContext = null;
     this.update((st: PurchaseState) => {
       st.dialog = dialog;
     });
   }
 
   private hideDialog(): void {
+    this.lateChoice = null;
+    this.lateContext = null;
     if (this.s.dialog !== null) {
       this.update((st: PurchaseState) => {
         st.dialog = null;
