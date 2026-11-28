@@ -10,7 +10,9 @@
 #      （这个镜像里的锁文件会变，不回写仓库）；
 #   5. hvigorw -p product=staging -p buildMode=release -p couliBaichuan=on assembleHap（entry/hvigorfile.ts 的插件再核一遍并换源码目录）；
 #   6. 核产物：日志有 `COULI baichuan sdk: on (`、hap 的 module.json 依赖里有 alibc、modules.abc 里没有桩目录的记录、找到 alibc 的 HSP，
-#      打印 sha256。
+#      打印 sha256；
+#   7. tools/ci/hm17/check_module_surface.py --product staging --sdk 核 module.json 的入站 scheme、querySchemes、alibc 依赖
+#      正好等于基线 + 生成项（plan.md §5「怎么核漂移」第 3 条）；不符脚本失败。
 #
 # 用法：
 #   COULI_BAICHUAN_HM_DIR=<SDK 目录> tools/vendor/hm-baichuan-staging.sh [--head <提交>]   带包打 Staging
@@ -213,6 +215,12 @@ if 'entry/src/baichuan_sdk/' in abc:
 else:
     print('WARN modules.abc 里没有 baichuan_sdk / baichuan_stub 的记录（还没有文件 import BaichuanVariant，第 4 个提交接线前预期如此）')
 PY
+# 生成项（--skill-scheme / --query-scheme）现在为空：apps.json 还没有百川的项（plan.md §5 末段；生成器归契约线，D10-3742 Q7）。
+SURFACE_CHECK="$ROOT/tools/ci/hm17/check_module_surface.py"
+[ -f "$SURFACE_CHECK" ] || die "找不到 $SURFACE_CHECK"
+rc=0
+python3 -I "$SURFACE_CHECK" --hap "$OUT_DIR/Staging-bcsdk.hap" --product staging --sdk || rc=$?
+[ "$rc" -eq 0 ] || die "模组声明核对不过（check_module_surface.py 退出码 ${rc}）"
 HSPS="$(find "$BUILD_DIR" -path "$BUILD_DIR/oh_modules" -prune -o -path "$BUILD_DIR/vendor" -prune -o \
     -path '*/oh_modules' -prune -o -name '*alibc*.hsp' -type f -print)"
 if [ -z "$HSPS" ]; then
