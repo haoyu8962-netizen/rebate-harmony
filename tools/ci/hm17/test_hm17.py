@@ -38,6 +38,13 @@ LintHmLint4 与 Wiring 两组另用 tools/ci/lint.py 的解析链（node + 鸿�
   W11（D10-3946 之后补，安卓 r3 R3-2 对到鸿蒙）真绑定的 logout 失败去向与回调映射：AlibcSdkPort.logout / authorize / init 整段逐字比（没初始化的
      logout 抛错、onComplete 只在 SDK 回调里；没初始化就授权、没有 context 都回报）；Alibc.logout / authorize 只在 load，load 里那两个调用与 init 的
      onSuccess / onFailure 两段逐字、各恰一处；AlibcCalls 只原样存四个调用。
+  W12（评审 r3 R3-1 / R3-2，D10-3952 ③）W11 的交接处：按记号比（tokens），含义会因换行改变的地方（return / throw / 修饰符之后、++ / -- / as 之前等）
+     换行算数，别的换行、缩进、尾逗号、注释都不算。
+     W12a 真绑定整个文件逐记号等于 SDK_FILE_PIN（load、initSucceeded、applyStage、windowReady、onNewWant、adapter、形参表、常量、import、
+          没有 extends……），改这个文件就要跟着改钉值；
+     W12b AppTrade 里 BaichuanVariant.adapter(…) 的实参、InitiatorBaichuan 整个类逐记号，BaichuanVariant 只有 import 与这一处、不改名（EntryAbility 的 import 也不改名）；
+     W12c 产品源码里 BaichuanSdkPort 只有真绑定一个实现，BaichuanAdapter 只有三个实现，没有继承、改名导入、类型别名，适配层、它的依赖、端口、
+          AlibcCalls 各只 new 一次（都在真绑定）；baichuan_sdk 目录只有这一个文件。
   WiringSelfTest 把这 7 个真实文件抄进临时树，逐条做变异（提前 init、静态 import、别处调 load / startInit / port.init、去掉守卫、挂错步骤…），
   每个变异都必须报出对应的 Wn；不变异时 0 条。
 - ModuleSurface：tools/ci/hm17/check_module_surface.py 的合成正例与反例（合成 .hap，只放 module.json）。
@@ -627,6 +634,317 @@ CONSENT_GUARD = (r'\s*if\s*\(\s*this\.effectiveDecision\(\)\s*!==\s*PrivacyDecis
                  r'this\.stage\s*!==\s*PrivacyPromptStage\.NONE\s*\)\s*\{\s*return\s*;\s*\}')
 
 
+# W12 的钉值：去掉注释的源码，按 tokens 比（排版随便）。真绑定整个文件、AppTrade 的 InitiatorBaichuan 与装配那一句。
+SDK_FILE_PIN = r'''
+import { common, Want } from '@kit.AbilityKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { window } from '@kit.ArkUI';
+import {
+  BaichuanAdapter, BaichuanAuthResult, BaichuanSdkPort, BaichuanWant, SdkBaichuanAdapter, SdkBaichuanDeps
+} from 'core';
+const DOMAIN: number = 0x0000;
+const TAG: string = 'TBAPPAUTH';
+const AUTH_BACK_SCHEME_PREFIX: string = 'taobaooauth';
+const APP_NAME: string = '凑狸';
+const INIT_NO_CONTEXT: number = -1;
+const INIT_IMPORT_FAILED: number = -2;
+const AUTH_NOT_INIT: string = 'AUTH_NOT_INIT';
+function expireFormat(expireTime: string): string {
+  return (/^[0-9]+$/.test(expireTime) ? 'digits:' : 'other:') + expireTime.length;
+}
+class AlibcCalls {
+  readonly setWindowStage: (windowStage: window.WindowStage) => void;
+  readonly authorize: (appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,
+    onFailure: (code: string, msg: string) => void) => void;
+  readonly logout: (onComplete: () => void) => void;
+  readonly onNewWant: (want: Want) => boolean;
+  constructor(setWindowStage: (windowStage: window.WindowStage) => void,
+    authorize: (appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,
+      onFailure: (code: string, msg: string) => void) => void,
+    logout: (onComplete: () => void) => void, onNewWant: (want: Want) => boolean) {
+    this.setWindowStage = setWindowStage;
+    this.authorize = authorize;
+    this.logout = logout;
+    this.onNewWant = onNewWant;
+  }
+}
+class AlibcSdkPort implements BaichuanSdkPort {
+  private readonly context: () => common.UIAbilityContext | null;
+  private readonly stage: () => window.WindowStage | null;
+  private calls: AlibcCalls | null = null;
+  private windowSet: boolean = false;
+  private wanted: () => boolean = (): boolean => false;
+  constructor(context: () => common.UIAbilityContext | null, stage: () => window.WindowStage | null) {
+    this.context = context;
+    this.stage = stage;
+  }
+  init(onSuccess: () => void, onFailure: (code: number, msg: string) => void, onResolved: (started: boolean) => void,
+    wanted: () => boolean): void {
+    this.wanted = wanted;
+    const context: common.UIAbilityContext | null = this.context();
+    if (context === null) {
+      hilog.warn(DOMAIN, TAG, 'init no context code=%{public}d', INIT_NO_CONTEXT);
+      onFailure(INIT_NO_CONTEXT, '');
+      return;
+    }
+    this.load(context, onSuccess, onFailure, onResolved).catch((): void => {
+      hilog.warn(DOMAIN, TAG, 'init import or call failed code=%{public}d', INIT_IMPORT_FAILED);
+      onFailure(INIT_IMPORT_FAILED, '');
+    });
+  }
+  authorize(appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,
+    onFailure: (code: string, msg: string) => void): void {
+    const calls: AlibcCalls | null = this.calls;
+    if (calls === null) {
+      hilog.warn(DOMAIN, TAG, 'authorize before init code=%{public}s', AUTH_NOT_INIT);
+      onFailure(AUTH_NOT_INIT, '');
+      return;
+    }
+    hilog.info(DOMAIN, TAG, 'authorize start key_len=%{public}d', appKey.length);
+    calls.authorize(appKey, (accessToken: string, expireTime: string): void => {
+      hilog.info(DOMAIN, TAG, 'authorize success token_len=%{public}d expire=%{public}s', accessToken.length,
+        expireFormat(expireTime));
+      onSuccess(accessToken, expireTime);
+    }, (code: string, msg: string): void => {
+      hilog.info(DOMAIN, TAG, 'authorize failure code=%{public}s msg_len=%{public}d', code, msg.length);
+      onFailure(code, msg);
+    });
+  }
+  logout(onComplete: () => void): void {
+    const calls: AlibcCalls | null = this.calls;
+    if (calls === null) {
+      throw new Error('baichuan sdk not initialized');
+    }
+    calls.logout((): void => {
+      hilog.info(DOMAIN, TAG, '%{public}s', 'logout complete');
+      onComplete();
+    });
+  }
+  windowReady(): boolean {
+    return this.windowSet;
+  }
+  windowStageChanged(windowStage: window.WindowStage): void {
+    const calls: AlibcCalls | null = this.calls;
+    if (calls !== null) {
+      this.applyStage(calls, windowStage);
+    }
+  }
+  onNewWant(want: Want): boolean {
+    const calls: AlibcCalls | null = this.calls;
+    if (calls === null) {
+      return false;
+    }
+    try {
+      return calls.onNewWant(want);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '%{public}s', 'onNewWant threw');
+      return false;
+    }
+  }
+  private async load(context: common.UIAbilityContext, onSuccess: () => void,
+    onFailure: (code: number, msg: string) => void, onResolved: (started: boolean) => void): Promise<void> {
+    const ns = await import('@ohos/alibc');
+    if (!this.wanted()) {
+      hilog.info(DOMAIN, TAG, '%{public}s', 'init skipped: consent withdrawn');
+      return;
+    }
+    const calls: AlibcCalls = new AlibcCalls(
+      (windowStage: window.WindowStage): void => ns.Alibc.setAuthorizeWindowStage(windowStage),
+      (appKey: string, ok: (accessToken: string, expireTime: string) => void,
+        fail: (code: string, msg: string) => void): void => {
+        ns.Alibc.authorize({
+          appName: APP_NAME,
+          appLogoSrc: $r('app.media.startIcon'),
+          appKey: appKey,
+          onSuccess: (params): void => ok(params.accessToken, params.expireTime),
+          onFailure: (code: string, msg: string): void => fail(code, msg)
+        });
+      },
+      (onComplete: () => void): void => ns.Alibc.logout({ onComplete: onComplete }),
+      (want: Want): boolean => ns.Alibc.onNewWant(want));
+    let succeeded: boolean = false;
+    const succeed: () => void = (): void => {
+      if (!succeeded) {
+        succeeded = true;
+        this.initSucceeded(calls);
+      }
+    };
+    const started: boolean = await ns.Alibc.init({
+      context: context,
+      onSuccess: (): void => {
+        succeed();
+        hilog.info(DOMAIN, TAG, 'init success window=%{public}s', String(this.windowSet));
+        onSuccess();
+      },
+      onFailure: (code: number, msg: string): void => {
+        hilog.warn(DOMAIN, TAG, 'init failure code=%{public}d msg_len=%{public}d', code, msg.length);
+        onFailure(code, msg);
+      }
+    });
+    hilog.info(DOMAIN, TAG, 'init resolved=%{public}s', String(started));
+    if (started) {
+      succeed();
+    }
+    onResolved(started);
+  }
+  private initSucceeded(calls: AlibcCalls): void {
+    if (!this.wanted()) {
+      return;
+    }
+    this.calls = calls;
+    const windowStage: window.WindowStage | null = this.stage();
+    if (windowStage !== null) {
+      this.applyStage(calls, windowStage);
+    }
+  }
+  private applyStage(calls: AlibcCalls, windowStage: window.WindowStage): void {
+    if (!this.wanted()) {
+      return;
+    }
+    try {
+      calls.setWindowStage(windowStage);
+      this.windowSet = true;
+    } catch (e) {
+      this.windowSet = false;
+      hilog.warn(DOMAIN, TAG, '%{public}s', 'setAuthorizeWindowStage threw');
+    }
+  }
+}
+export class BaichuanVariant {
+  private static windowStage: window.WindowStage | null = null;
+  private static port: AlibcSdkPort | null = null;
+  private static logic: SdkBaichuanAdapter | null = null;
+  static linked(): boolean {
+    return true;
+  }
+  static adapter(context: () => common.UIAbilityContext | null, account: () => string | null, onInitFailed: () => void,
+    lateToken: (token: BaichuanAuthResult) => boolean): BaichuanAdapter {
+    const existing: SdkBaichuanAdapter | null = BaichuanVariant.logic;
+    if (existing !== null) {
+      return existing;
+    }
+    const port: AlibcSdkPort = new AlibcSdkPort(context, (): window.WindowStage | null => BaichuanVariant.windowStage);
+    const deps: SdkBaichuanDeps = new SdkBaichuanDeps(port, account);
+    deps.onInitFailed = onInitFailed;
+    deps.lateToken = lateToken;
+    deps.diagnostics = (line: string): void => {
+      hilog.info(DOMAIN, TAG, '%{public}s', line);
+    };
+    const logic: SdkBaichuanAdapter = new SdkBaichuanAdapter(deps);
+    BaichuanVariant.port = port;
+    BaichuanVariant.logic = logic;
+    return logic;
+  }
+  static setWindowStage(windowStage: window.WindowStage): void {
+    BaichuanVariant.windowStage = windowStage;
+    BaichuanVariant.port?.windowStageChanged(windowStage);
+  }
+  static onNewWant(want: Want): boolean {
+    const logic: SdkBaichuanAdapter | null = BaichuanVariant.logic;
+    const port: AlibcSdkPort | null = BaichuanVariant.port;
+    if (logic === null || port === null
+      || !BaichuanWant.forwardToSdk(want.uri, AUTH_BACK_SCHEME_PREFIX, false, logic.isReady())) {
+      return false;
+    }
+    const handled: boolean = port.onNewWant(want);
+    hilog.info(DOMAIN, TAG, 'onNewWant auth back handled=%{public}s', String(handled));
+    return handled;
+  }
+}
+'''
+INITIATOR_PIN = r'''
+class InitiatorBaichuan implements BaichuanAdapter {
+  private readonly inner: BaichuanAdapter;
+  lateSink: (token: BaichuanAuthResult) => boolean = (_t: BaichuanAuthResult): boolean => false;
+  constructor(inner: BaichuanAdapter) {
+    this.inner = inner;
+  }
+  release(): void {
+    this.lateSink = (_t: BaichuanAuthResult): boolean => false;
+  }
+  isReady(): boolean {
+    return this.inner.isReady();
+  }
+  initialize(): boolean {
+    return this.inner.initialize();
+  }
+  retryInitIfFailed(): boolean {
+    return this.inner.retryInitIfFailed();
+  }
+  open(value: string): Promise<string> {
+    return this.inner.open(value);
+  }
+  supportsSdkToken(): boolean {
+    return this.inner.supportsSdkToken();
+  }
+  authorize(appKey: string, alive: () => boolean, permitted: () => boolean): Promise<BaichuanAuthResult> {
+    const inner: BaichuanAdapter = this.inner;
+    if (inner instanceof SdkBaichuanAdapter) {
+      return (inner as SdkBaichuanAdapter).authorizeFor(appKey, alive, permitted,
+        (token: BaichuanAuthResult): boolean => this.lateSink(token));
+    }
+    return inner.authorize(appKey, alive, permitted);
+  }
+  onSessionReset(): void {
+    this.inner.onSessionReset();
+  }
+  onConsentWithdrawn(): void {
+    this.inner.onConsentWithdrawn();
+  }
+}
+'''
+ASSEMBLY_PIN = r'''
+  readonly baichuan: BaichuanAdapter = BaichuanVariant.adapter((): common.UIAbilityContext | null => this.abilityContext,
+    (): string | null => AppNetwork.client?.sessionAccount() ?? null,
+    (): void => this.executor.reportStartupInitFailed(),
+    (_token: BaichuanAuthResult): boolean => false);
+'''
+VARIANT_IMPORT_PIN = "import { BaichuanVariant } from 'entry/ets/variant/BaichuanVariant';"
+TOKEN_RE = re.compile(r"'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`|\s+|[\w$]+|"
+                      r"\.\.\.|=>|===|!==|==|!=|<=|>=|&&|\|\||\?\?|\?\.|\+\+|--|.", re.DOTALL)
+REGEX_LITERAL_RE = re.compile(r'/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n*\[])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])*/[a-z]*')
+REGEX_AFTER = {'(', '[', '{', '}', ',', ';', ':', '=', '=>', '!', '?', '&&', '||', '??', 'return', None}
+WORD_RE = re.compile(r'[\w$]+$')
+# 这些之后换行，后面就不再是它的一部分（自动分号、修饰符变成字段名）
+NEWLINE_AFTER = {'return', 'throw', 'break', 'continue', 'yield', 'async', 'get', 'set', 'static', 'private', 'public', 'protected',
+                 'readonly', 'abstract', 'override', 'declare', 'type', 'namespace', 'module'}
+# 这些之前换行，前面那句就断开了
+NEWLINE_BEFORE = {'++', '--', '!', '=>', 'as', 'satisfies', 'is'}
+# 两个词之间换行含义不变的：前一个是这些，或后一个是这些
+WORD_BREAK_OK_AFTER = {'const', 'let', 'var', 'await', 'new', 'class', 'interface', 'enum', 'function', 'typeof', 'void', 'delete', 'in', 'of',
+                       'instanceof', 'extends', 'implements', 'case', 'else', 'do', 'try', 'finally', 'export', 'import', 'from', 'default',
+                       'as'}
+WORD_BREAK_OK_BEFORE = {'in', 'of', 'instanceof', 'extends', 'implements', 'from'}
+NEWLINE = '\u00b6'
+
+
+def tokens(code):
+    """code（注释已去掉、注释里的换行还在）的记号列表：排版换行、缩进、尾逗号不算，含义会变的换行是一个 NEWLINE 记号。"""
+    out, prev, broke, i = [], None, False, 0
+    while i < len(code):
+        m = REGEX_LITERAL_RE.match(code, i) if code[i] == '/' and prev in REGEX_AFTER else TOKEN_RE.match(code, i)
+        tok, i = m.group(0), m.end()
+        if tok.isspace():
+            broke = broke or '\n' in tok or '\r' in tok or '\u2028' in tok or '\u2029' in tok
+            continue
+        if tok in (')', ']', '}') and len(out) > 1 and out[-1] == ',' and out[-2] not in ('[', ','):
+            out.pop()
+        if broke and prev is not None:
+            words = bool(WORD_RE.match(prev)) and bool(WORD_RE.match(tok) or tok[0] in '\'"`')
+            operand = bool(WORD_RE.match(prev)) or prev in (')', ']') or prev[0] in '\'"`'
+            member = len(out) > 1 and out[-2] in ('.', '?.')
+            if (prev in NEWLINE_AFTER and not member) or (tok in NEWLINE_BEFORE and operand) \
+                    or (words and prev not in WORD_BREAK_OK_AFTER and tok not in WORD_BREAK_OK_BEFORE):
+                out.append(NEWLINE)
+        out.append(tok)
+        prev, broke = tok, False
+    return out
+
+
+def joined(code):
+    return ' ' + ' '.join(tokens(code)) + ' '
+
+
 class Lexed:
     """一个源码文件经 lint.lex_scan（解析器）后的代码与类 / 方法范围；位置都在 code 坐标里（注释已换成空格）。"""
 
@@ -961,6 +1279,52 @@ def wiring_violations(root):
             v.append('W11 %s load 里 %s 应恰有 1 处钉住的写法，实有 %d' % (sdk.rel, what, load_body.count(pinned)))
     only_in(sdk, r'\bAlibc\s*(?:\?\s*)?\.\s*logout\b', load, 'W11', 'Alibc.logout')
     only_in(sdk, r'\bAlibc\s*(?:\?\s*)?\.\s*authorize\b', load, 'W11', 'Alibc.authorize')
+
+    # W12a 真绑定整个文件
+    got, want = tokens(sdk.code), tokens(SDK_FILE_PIN)
+    if got != want:
+        at = next((k for k, (x, y) in enumerate(zip(got, want)) if x != y), min(len(got), len(want)))
+        v.append('W12a %s 与 SDK_FILE_PIN 不同，第一处：…%s… 钉的是 …%s…' % (
+            sdk.rel, ' '.join(got[max(0, at - 6):at + 8]), ' '.join(want[max(0, at - 6):at + 8])))
+    # W12b AppTrade 的装配与转发
+    trade_text = joined(trade.code)
+    for what, pinned in (('BaichuanVariant.adapter(…) 那一句', ASSEMBLY_PIN), ('InitiatorBaichuan 整个类', INITIATOR_PIN),
+                         ('BaichuanVariant 的 import', VARIANT_IMPORT_PIN)):
+        if trade_text.count(joined(pinned)) != 1:
+            v.append('W12b %s 里 %s 应恰有 1 处钉住的写法' % (trade.rel, what))
+    if tokens(trade.code).count('BaichuanVariant') != 2:
+        v.append('W12b %s 里 BaichuanVariant 应只有 import 与装配两处' % trade.rel)
+    if joined(ability.code).count(joined(VARIANT_IMPORT_PIN)) != 1:
+        v.append('W12b %s 里 BaichuanVariant 的 import 应恰有 1 处钉住的写法' % ability.rel)
+    # W12c 产品源码里的实现、继承、改名、new
+    names = 'BaichuanAdapter|BaichuanSdkPort|SdkBaichuanAdapter|SdkBaichuanDeps|AlibcSdkPort|AlibcCalls|UnavailableBaichuan|InitiatorBaichuan|BaichuanVariant'
+    adapters = {'common/core/src/main/ets/tradejump/Baichuan.ets', F_ADAPTER, F_TRADE}
+    news = {'SdkBaichuanAdapter': [], 'SdkBaichuanDeps': [], 'AlibcSdkPort': [], 'AlibcCalls': []}
+    ports, impls = [], []
+    for p in sorted(set(product_source_files(root)) | set(module_root_sources(root))):
+        if p.suffix not in ('.ets', '.ts'):
+            continue
+        rel = p.relative_to(root).as_posix()
+        if rel.startswith(SDK_DIR) and rel != F_SDK:
+            v.append('W12c %s 不该有（%s 只许一个文件）' % (rel, SDK_DIR))
+        text = p.read_text(encoding='utf-8', errors='replace')
+        if not re.search(r'\b(?:%s)\b' % names, text):
+            continue
+        code = strip_comments(text)
+        ports += [rel] * len(re.findall(r'\bimplements\b[^{]*\bBaichuanSdkPort\b', code))
+        impls += [rel] * len(re.findall(r'\bimplements\b[^{]*\bBaichuanAdapter\b', code))
+        for m in re.finditer(r'\bextends\s+(?:\w+\s*\.\s*)*(?:%s)\b|\b(?:%s)\s+as\s+\w|\btype\s+\w+[^=;{}()]*=[^;{}]*\b(?:%s)\b'
+                             % (names, names, names), code):
+            v.append('W12c %s:%d 继承、改名或别名：%s' % (rel, code.count('\n', 0, m.start()) + 1, ' '.join(m.group(0).split())))
+        for name in news:
+            news[name] += [rel] * len(re.findall(r'\bnew\s+(?:\w+\s*\.\s*)*%s\b' % name, code))
+    if ports != [F_SDK]:
+        v.append('W12c BaichuanSdkPort 的实现应只有真绑定一处，实有 %s' % ports)
+    if len(impls) != len(set(impls)) or not set(impls) <= adapters:
+        v.append('W12c BaichuanAdapter 的实现应只有 %s 各一处，实有 %s' % (sorted(adapters), impls))
+    for name, where in news.items():
+        if where != [F_SDK]:
+            v.append('W12c new %s 应只有真绑定一处，实有 %s' % (name, where))
     return v
 
 
@@ -969,9 +1333,75 @@ class Wiring(unittest.TestCase):
         self.assertEqual(wiring_violations(ROOT), [])
 
 
+class TokensSelfTest(unittest.TestCase):
+    """W12 的比法：含义会变的换行算数，排版换行不误红。"""
+
+    def test_k01_meaningful_newlines_are_kept_and_formatting_ones_are_not(self):
+        same = [('f(\n  a,\n  b,\n)', 'f(a, b)'), ('x\n  .y()\n  ?.z()', 'x.y()?.z()'), ('const a =\n  b;', 'const a = b;'),
+                ('a &&\n  b', 'a && b'), ('a\n  && b', 'a && b'), ('a\n  ?? b', 'a ?? b'), ('(x): void =>\n  g(x)', '(x): void => g(x)'),
+                ('}\nelse {', '} else {'), ('if (a)\n  return;', 'if (a) return;'), ('class A\n  implements B {', 'class A implements B {'),
+                ('a;\n\n\nb;', 'a; b;'), ('f(g\n(x))', 'f(g(x))'), ('x.get\n(y)', 'x.get(y)'), ('[\n  a,\n]', '[a]')]
+        for left, right in same:
+            self.assertEqual(tokens(left), tokens(right), '只差排版：%s' % left)
+        different = [('return\nx;', 'return x;'), ('return   \n  x;', 'return x;'), ('throw\nnew E();', 'throw new E();'),
+                     ('a\n++b', 'a++b'), ('a\nas B', 'a as B'), ('a\n!.b', 'a!.b'), ('private\nx', 'private x'), ('static\nx', 'static x'),
+                     ('async\nload()', 'async load()'), ('return\n(x)', 'return (x)'), ('a\nb', 'a b'), ('a;b', 'a b'),
+                     ("'a b'", "'ab'"), ('/^[0-9] +$/', '/^[0-9]+$/'), ('+ +a', '++a'), ('[,]', '[]')]
+        for left, right in different:
+            self.assertNotEqual(tokens(left), tokens(right), '含义不同：%s' % left)
+
+    def test_k02_reformatting_the_real_files_changes_nothing(self):
+        lexed, bad = lex_files(ROOT, [F_SDK, F_TRADE])
+        self.assertEqual(bad, [])
+        literal = re.compile(r"('(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|(?<=\()/\^[^\n]*?\$/(?=\.))")
+
+        def outside(code, change):
+            return ''.join(part if k % 2 else change(part) for k, part in enumerate(literal.split(code)))
+
+        def spread(part):
+            part = re.sub(r'([({\[,])', r'\1\n      ', part)
+            part = re.sub(r'([)\]}])', r'\n    \1', part)
+            return re.sub(r'(=>|&&|\|\||(?<![=!<>])=(?![=>]))', r'\1\n        ', part)
+
+        for rel in (F_SDK, F_TRADE):
+            code = lexed[rel].code
+            want = tokens(code)
+            self.assertEqual(tokens(outside(code, spread)), want, rel)
+            self.assertEqual(tokens(outside(code, lambda x: x.replace('\n', '\n\n          '))), want, rel)
+            self.assertEqual(tokens(outside(code, lambda x: x.replace('\n', '\r\n'))), want, rel)
+            self.assertEqual(tokens(outside(code, lambda x: re.sub(r'\(\s+', '(', re.sub(r',\s*\n\s*', ', ', x)))), want, rel)
+
+
 class WiringSelfTest(unittest.TestCase):
     """把 7 个真实文件抄进临时树，逐条变异：每个变异都必须报出对应的 Wn（证明接线测试会拦）；不变异时 0 条。"""
     NOOP2 = '(): void => {}, (_c: number, _m: string): void => {}'
+    SWAP = ("""    CALLS = new AlibcCalls(calls.setWindowStage, calls.authorize, (done: () => void): void => {
+      try {
+        calls.logout(done);
+      } catch (e) {
+        done();
+      }
+    }, calls.onNewWant);
+""")
+    SUB_PORT = """class QuietPort extends AlibcSdkPort {
+  logout(onComplete: () => void): void {
+    try {
+      super.logout(onComplete);
+    } catch (e) {
+      onComplete();
+    }
+  }
+}
+
+"""
+    SUB_ADAPTER = """class OpenAdapter extends SdkBaichuanAdapter {
+  authorizeFor(appKey: string, alive: () => boolean, _permitted: () => boolean,
+    lateSink: ((token: BaichuanAuthResult) => boolean) | null): Promise<BaichuanAuthResult> {
+    return super.authorizeFor(appKey, alive, (): boolean => true, lateSink);
+  }
+}
+
+"""
     MUTANTS = [
         ('adapter() 里就 init', 'W1a', F_SDK, '    const port: AlibcSdkPort = new AlibcSdkPort(',
          "    void import('@ohos/alibc').then((m) => m.Alibc.init({}));\n    const port: AlibcSdkPort = new AlibcSdkPort("),
@@ -1125,6 +1555,82 @@ class WiringSelfTest(unittest.TestCase):
         ('init 成功不回报', 'W11', F_SDK, 'String(this.windowSet));\n        onSuccess();\n', 'String(this.windowSet));\n'),
         ('AlibcCalls 换掉 logout', 'W11', F_SDK, '    this.logout = logout;\n',
          '    this.logout = (onComplete: () => void): void => onComplete();\n'),
+        # 评审 r3 R3-1：W11 的交接处（①–⑥，⑥ 两处）。old 是列表时逐对替换（每个锚点都要恰好一处）
+        ('① initSucceeded 存下之后再换', 'W12a', F_SDK, '    this.calls = calls;\n',
+         '    this.calls = calls;\n' + SWAP.replace('CALLS', 'this.calls')),
+        ('② load 交出去之前换成不调 logout 的', 'W12a', F_SDK, '        this.initSucceeded(calls);\n',
+         '        this.initSucceeded(new AlibcCalls(calls.setWindowStage, calls.authorize,\n'
+         '          (done: () => void): void => done(), calls.onNewWant));\n'),
+        ('③ 钉住的那行留作死代码', 'W12a', F_SDK, [
+            ('    const calls: AlibcCalls = new AlibcCalls(\n', '    const kept: ((onComplete: () => void) => void)[] = [\n'),
+            ('      (windowStage: window.WindowStage): void => ns.Alibc.setAuthorizeWindowStage(windowStage),\n', ''),
+            ('ns.Alibc.logout({ onComplete: onComplete }),\n', 'ns.Alibc.logout({ onComplete: onComplete }),\n    ];\n'
+             '    const calls: AlibcCalls = new AlibcCalls((w: window.WindowStage): void => ns.Alibc.setAuthorizeWindowStage(w),\n'
+             '      (k: string, o: (a: string, b: string) => void, f: (c: string, m: string) => void): void => {\n      },\n'
+             '      (done: () => void): void => done(),\n')], None),
+        ('④ 端口的子类吞掉 logout', 'W12a', F_SDK, [
+            ('export class BaichuanVariant {', SUB_PORT + 'export class BaichuanVariant {'),
+            ('    const port: AlibcSdkPort = new AlibcSdkPort(context, ',
+             '    const kept: AlibcSdkPort = new AlibcSdkPort(context, (): window.WindowStage | null => null);\n'
+             '    const port: AlibcSdkPort = new QuietPort(context, ')], None),
+        ('⑤ 适配层的子类不核许可', 'W12c', F_SDK, [
+            ('export class BaichuanVariant {', SUB_ADAPTER + 'export class BaichuanVariant {'),
+            ('new SdkBaichuanAdapter(deps)', 'new OpenAdapter(deps)')], None),
+        ('⑥ 真绑定里账号写成常量', 'W12a', F_SDK, 'new SdkBaichuanDeps(port, account);', "new SdkBaichuanDeps(port, (): string | null => 'x');"),
+        ('⑥ AppTrade 里账号写成常量', 'W12b', F_TRADE, '(): string | null => AppNetwork.client?.sessionAccount() ?? null,',
+         "(): string | null => 'x',"),
+        # 等价写法：改名导入、继承、代理对象、先存后换、类型别名
+        ('改名导入再继承', 'W12c', F_SDK, [
+            ('SdkBaichuanAdapter, SdkBaichuanDeps\n', 'SdkBaichuanAdapter, SdkBaichuanAdapter as Base, SdkBaichuanDeps\n'),
+            ('export class BaichuanVariant {', SUB_ADAPTER.replace('extends SdkBaichuanAdapter', 'extends Base') + 'export class BaichuanVariant {'),
+            ('new SdkBaichuanAdapter(deps)', 'new OpenAdapter(deps)')], None),
+        ('别的文件改名再导出', 'W12c', 'entry/src/main/ets/trade/Alias.ets', None, "export { SdkBaichuanAdapter as Base } from 'core';\n"),
+        ('类型别名', 'W12c', 'entry/src/main/ets/trade/Alias.ets', None,
+         "import { BaichuanAdapter } from 'core';\n\nexport type Base = BaichuanAdapter;\n"),
+        ('别的文件继承适配层', 'W12c', 'entry/src/main/ets/trade/Open.ets', None,
+         "import { SdkBaichuanAdapter } from 'core';\n\nexport class Open extends SdkBaichuanAdapter {\n}\n"),
+        ('别的文件经命名空间另 new 一个', 'W12c', 'entry/src/main/ets/trade/Open.ets', None,
+         "import * as core from 'core';\n\nexport const other: core.BaichuanAdapter = new core.SdkBaichuanAdapter(null!);\n"),
+        ('别的文件写适配层的代理', 'W12c', 'entry/src/main/ets/trade/Proxy.ets', None,
+         "import { BaichuanAdapter } from 'core';\n\nexport abstract class Proxy implements BaichuanAdapter {\n}\n"),
+        ('AppTrade 把适配层包一层', 'W12b', F_TRADE, [
+            ('readonly baichuan: BaichuanAdapter = BaichuanVariant.adapter(', 'readonly baichuan: BaichuanAdapter = wrap(BaichuanVariant.adapter('),
+            ('    (_token: BaichuanAuthResult): boolean => false);', '    (_token: BaichuanAuthResult): boolean => false));')], None),
+        ('AppTrade 先存后换', 'W12b', F_TRADE, [
+            ('readonly baichuan: BaichuanAdapter = BaichuanVariant.adapter(', 'readonly raw: BaichuanAdapter = BaichuanVariant.adapter('),
+            ('    (_token: BaichuanAuthResult): boolean => false);',
+             '    (_token: BaichuanAuthResult): boolean => false);\n  readonly baichuan: BaichuanAdapter = wrap(this.raw);')], None),
+        ('AppTrade 改名导入', 'W12b', F_TRADE, 'import { BaichuanVariant } from', 'import { Other as BaichuanVariant } from'),
+        ('EntryAbility 改名导入', 'W12b', F_ABILITY, 'import { BaichuanVariant } from', 'import { Other as BaichuanVariant } from'),
+        ('转发类的 supportsSdkToken 恒真', 'W12b', F_TRADE, '    return this.inner.supportsSdkToken();', '    return true;'),
+        ('端口文件里写端口的代理', 'W12c', F_SDK, 'export class BaichuanVariant {',
+         'abstract class QuietPort implements BaichuanSdkPort {\n}\n\nexport class BaichuanVariant {'),
+        ('adapter() 里返回代理', 'W12a', F_SDK, '    BaichuanVariant.logic = logic;\n    return logic;', '    BaichuanVariant.logic = logic;\n    return quiet(logic);'),
+        ('adapter() 里先存后换 logic', 'W12a', F_SDK, '    BaichuanVariant.logic = logic;\n',
+         '    BaichuanVariant.logic = logic;\n    BaichuanVariant.logic = BaichuanVariant.swap(logic);\n'),
+        ('windowStageChanged 里换 calls', 'W12a', F_SDK, '      this.applyStage(calls, windowStage);\n    }\n  }\n\n  onNewWant',
+         '      this.applyStage(calls, windowStage);\n      this.swap();\n    }\n  }\n\n  onNewWant'),
+        ('SDK 目录多一个文件', 'W12c', 'entry/src/baichuan_sdk/ets/variant/Extra.ets', None, 'export const extra: number = 1;\n'),
+        # 评审 r3 R3-2
+        ('R3-2① load 里 ok / fail 形参名对调', 'W12a', F_SDK, [
+            ('(appKey: string, ok: (accessToken', '(appKey: string, fail: (accessToken'),
+            ('        fail: (code: string, msg: string) => void): void => {', '        ok: (code: string, msg: string) => void): void => {')], None),
+        ('R3-2② authorize 两个回调形参名对调', 'W12a', F_SDK,
+         '  authorize(appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,\n    onFailure: (code: string, msg: string) => void): void {',
+         '  authorize(appKey: string, onFailure: (accessToken: string, expireTime: string) => void,\n    onSuccess: (code: string, msg: string) => void): void {'),
+        ('R3-2③ onNewWant 不看就绪', 'W12a', F_SDK, 'false, logic.isReady())', 'false, true)'),
+        ('R3-2④ windowReady 恒真', 'W12a', F_SDK, '    return this.windowSet;', '    return true;'),
+        ('R3-2④ 没有 windowStage 也算好了', 'W12a', F_SDK, '    if (windowStage !== null) {\n      this.applyStage(calls, windowStage);\n    }',
+         '    if (windowStage !== null) {\n      this.applyStage(calls, windowStage);\n    }\n    this.windowSet = true;'),
+        ('没初始化的授权码换字面量', 'W12a', F_SDK, "'AUTH_NOT_INIT';", "'AUTH_USER_CANCEL';"),
+        # 含义会因换行改变的写法
+        ('return 换行', 'W12a', F_SDK, '    return this.windowSet;', '    return\n    this.windowSet;'),
+        ('return 后面是带换行的块注释', 'W12a', F_SDK, '    return this.windowSet;', '    return /*\n    */ this.windowSet;'),
+        ('throw 换行', 'W12a', F_SDK, "      throw new Error(", "      throw\n      new Error("),
+        ('修饰符换行', 'W12a', F_SDK, '  private windowSet: boolean = false;', '  private\n  windowSet: boolean = false;'),
+        ('async 换行', 'W12a', F_SDK, '  private async load(', '  private async\n  load('),
+        ('AppTrade 转发类 return 换行', 'W12b', F_TRADE, '    return inner.authorize(appKey, alive, permitted);',
+         '    return\n    inner.authorize(appKey, alive, permitted);'),
         ('别处另调 Alibc.logout', 'W11', F_SDK, '    this.calls = calls;\n    const windowStage',
          "    this.calls = calls;\n    void import('@ohos/alibc').then((m) => m.Alibc.logout({}));\n    const windowStage"),
     ]
@@ -1149,6 +1655,13 @@ class WiringSelfTest(unittest.TestCase):
                 if old is None:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(new, encoding='utf-8')
+                elif isinstance(old, list):
+                    # 一个变异含多处替换（评审 r3 R3-1）
+                    text = path.read_text(encoding='utf-8')
+                    for a, b in old:
+                        self.assertEqual(text.count(a), 1, '变异锚点不唯一或不在了：%s' % a[:60])
+                        text = text.replace(a, b)
+                    path.write_text(text, encoding='utf-8')
                 else:
                     text = path.read_text(encoding='utf-8')
                     self.assertEqual(text.count(old), 1, '变异锚点不唯一或不在了：%s' % old[:60])

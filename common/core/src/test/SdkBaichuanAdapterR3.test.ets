@@ -7,7 +7,8 @@
 // - v01–v04 发起页的许可（D10-3952）：只在拉起那一刻核、顺序、一直有效的照常拉起一次、拉起之后作废的不影响；
 // - a01 / a02 授权管理页离开之后：令牌到不调 bindings、适配层以本端原因结束不出授权失败提示；a03 购买页离开之后令牌到不调 bindings；
 // - l01–l04 端口 logout 已同步回过 onComplete 之后再抛错（安卓 r3 R3-4 的同形小缺口）：已往下走的授权不结掉、不拉起两次；会话结束 / 撤回
-//   同意的 logout 同样抛错不外泄、不影响之后的授权。
+//   同意的 logout 同样抛错不外泄、不影响之后的授权；
+// - w01 / w02（评审 r3 R3-3 / R3-4）换人先 logout 之前就清标记；上一次 logout 的晚到回调不吃掉这一次的结果。
 import { describe, it, expect } from '@ohos/hypium';
 import {
   AuthManageController, BaichuanAuthResult, BaichuanSdkPort, PurchaseDialogKind, SdkBaichuanAdapter, SdkBaichuanDeps, TaobaoAuthFlow,
@@ -905,6 +906,62 @@ export default function sdkBaichuanAdapterR3Test() {
         expect(c.h.port.count('logout')).assertEqual(how === 'reset' ? 3 : 2);
         expect(c.h.port.count('authorize')).assertEqual(how === 'reset' ? 2 : 1);
       }
+    });
+
+    // ---------------------------------------------------------------- 评审 r3 R3-3 / R3-4
+    it('w01_switching_back_after_another_account_was_opened_logs_out_again', 0, async () => {
+      const h: R1Harness = new R1Harness();
+      const a: SdkBaichuanAdapter = await h.ready();
+      const first: string | null = h.account;
+      // A 授权成功
+      const box: R1Box = await h.start(a);
+      h.lastAuth().onSuccess(TOKEN, '7200');
+      await flush();
+      expect(kindOf(box)).assertEqual(BaichuanAuthResult.TOKEN);
+      expect(h.port.count('logout')).assertEqual(1);
+      // 不经会话结束换成 B：先 logout、拉起，在浮层里取消
+      h.account = OTHER_ACCOUNT;
+      const other: R1Box = await h.start(a);
+      expect(h.port.count('logout')).assertEqual(2);
+      await h.advance(BAICHUAN_AUTHORIZE_INTERVAL_MILLIS);
+      expect(h.port.count('authorize')).assertEqual(2);
+      h.lastAuth().onFailure(SdkBaichuanAdapter.AUTH_USER_CANCEL, 'fixture');
+      await flush();
+      expect(kindOf(other)).assertEqual(BaichuanAuthResult.CANCELLED);
+      // 换回 A：浮层里可能是 B 的淘宝登录态，再 logout 一次才拉起
+      h.account = first;
+      await h.advance(BAICHUAN_AUTHORIZE_INTERVAL_MILLIS);
+      h.port.events.length = 0;
+      await h.start(a);
+      expect(h.port.events.join(',')).assertEqual('logout,authorize');
+    });
+
+    it('w02_a_late_complete_of_an_earlier_logout_does_not_consume_the_next_one', 0, async () => {
+      const h: R1Harness = new R1Harness();
+      h.port.holdLogout = true;
+      const a: SdkBaichuanAdapter = await h.ready();
+      const first: R1Box = await h.start(a);
+      await h.advance(BAICHUAN_LOGOUT_TIMEOUT_MILLIS);
+      expect(kindOf(first)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
+      // 再点：第二次 logout 已发出，先到第一次的晚到回调
+      const second: R1Box = await h.start(a);
+      expect(h.port.heldLogouts.length).assertEqual(2);
+      h.port.heldLogouts[0]();
+      await flush();
+      expect(h.port.count('authorize')).assertEqual(0);
+      expect(kindOf(second)).assertEqual('pending');
+      // 第二次自己的回来才拉起，恰一次
+      h.port.heldLogouts[1]();
+      await flush();
+      expect(h.port.count('authorize')).assertEqual(1);
+      h.port.heldLogouts[0]();
+      h.port.heldLogouts[1]();
+      await h.advance(BAICHUAN_LOGOUT_TIMEOUT_MILLIS * 2);
+      expect(h.port.count('authorize')).assertEqual(1);
+      h.lastAuth().onSuccess(TOKEN, '7200');
+      await flush();
+      expect(kindOf(second)).assertEqual(BaichuanAuthResult.TOKEN);
+      expect(kindOf(first)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
     });
   });
 }

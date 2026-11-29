@@ -1,10 +1,10 @@
-// HM-17（TB-APP-AUTH-HM）评审 r1 修复（D10-3882）：SdkBaichuanAdapter 与两个控制器补的用例。原 SdkBaichuanAdapter.test.ets 只按 #24
-// 改了 7 行（D10-3888 ① 六行 advance、D10-3890 一行单飞被拒的结局），这里另起假端口（多了 init 的 Promise 结果、logout 抛错）与带诊断行、
+// HM-17（TB-APP-AUTH-HM）评审 r1 修复（D10-3882）：SdkBaichuanAdapter 与两个控制器补的用例。原 SdkBaichuanAdapter.test.ets 的断言只按
+// #24 逐行改（D10-3888 ①、D10-3890、D10-3926 ②、D10-3927；D10-3952 起另给夹具补许可参数），这里另起假端口（多了 init 的 Promise 结果、logout 抛错）与带诊断行、
 // 可拨墙钟的夹具；夹具给 SdkBaichuanAdapterR2.test 共用。令牌、appKey、账号都是 fixture 假值。
 // - F1 初始化：Promise 给 true 或 onSuccess 谁先到就就绪；Promise 给 false、onFailure、15 秒没结论判失败，同意后那次只报一次、照常可重试
 //   1 次；失败（含超时）之后才到的成功照样就绪（D10-3888 ②）；
 // - F2 换人先 logout 最多等 10 秒：超时按 NOT_LAUNCHED，不拉起，诊断行 logout_ms=timeout；控制器按失败，但本会话不排除 sdk_token；
-// - F3 五条安全分支：等待期间进过后台按取消、等待期间换了账号不拉起、会话结束 / 撤回同意作废在途那次、发起页离开后下一次作废旧的、
+// - F3 五条安全分支：等待期间进过后台按许可作废（NOT_PERMITTED，D10-3946）、等待期间换了账号不拉起、会话结束 / 撤回同意作废在途那次、发起页离开后下一次作废旧的、
 //   logout 抛错不授权（每条都断言端口有没有被调到）；
 // - F4 SDK 成功回调到了再核账号（正常与晚到两条路）；
 // - F5 晚到令牌只交给被接受的那次授权自己的接收方，单飞拒绝不顶替；单飞被拒按 NOT_LAUNCHED，同页再点仍走 sdk_token（D10-3888 ③）；
@@ -457,7 +457,7 @@ export default function sdkBaichuanAdapterR1Test() {
     });
 
     // ---------------------------------------------------------------- F3 五条安全分支
-    it('f3_01_background_during_logout_is_cancelled_and_never_opens', 0, async () => {
+    it('f3_01_background_during_logout_is_not_permitted_and_never_opens', 0, async () => {
       for (const back of [true, false]) {
         const h: R1Harness = new R1Harness();
         h.port.holdLogout = true;

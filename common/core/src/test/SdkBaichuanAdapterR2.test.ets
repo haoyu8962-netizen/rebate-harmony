@@ -777,6 +777,29 @@ export default function sdkBaichuanAdapterR2Test() {
       }
     });
 
+    it('o05_taken_back_while_the_overlay_is_open_keeps_the_mark', 0, async () => {
+      for (const how of ['reset', 'withdraw']) {
+        const h: R1Harness = new R1Harness();
+        const a: SdkBaichuanAdapter = h.adapter();
+        expect(a.initialize()).assertTrue();
+        h.init(0).onResolved(true);
+        const box: R1Box = await h.start(a);
+        expect(h.port.count('authorize')).assertEqual(1);
+        // 浮层还开着时退回未就绪：会话结束 / 撤回照样 logout 一次
+        h.init(0).onFailure(1000, 'fixture init failure');
+        expect(a.isReady()).assertFalse();
+        h.port.events.length = 0;
+        if (how === 'reset') {
+          a.onSessionReset();
+        } else {
+          a.onConsentWithdrawn();
+        }
+        await flush();
+        expect(h.port.events.join(',')).assertEqual('logout');
+        expect(kindOf(box)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
+      }
+    });
+
     // ---------------------------------------------------------------- D10-3933 ② 退回未就绪时已开着的浮层不收
     it('b01_open_overlay_survives_taken_back_and_a_success_is_still_used', 0, async () => {
       for (const account of [ACCOUNT, OTHER_ACCOUNT]) {
@@ -841,6 +864,40 @@ export default function sdkBaichuanAdapterR2Test() {
         expect(h.port.count('authorize')).assertEqual(2);
         expect(web.calls).assertEqual(1);
       }
+    });
+
+    it('b05_unusable_success_after_taken_back_is_still_failed_and_excludes_sdk_token', 0, async () => {
+      for (const expire of ['soon', '0', '']) {
+        const h: R1Harness = new R1Harness();
+        const a: SdkBaichuanAdapter = h.adapter();
+        expect(a.initialize()).assertTrue();
+        h.init(0).onResolved(true);
+        const box: R1Box = await h.start(a);
+        h.init(0).onFailure(1000, 'fixture init failure');
+        expect(a.isReady()).assertFalse();
+        h.lastAuth().onSuccess(TOKEN, expire);
+        await flush();
+        // SDK 回了成功但令牌不能用：是这种方式的失败，不归本端原因
+        expect(kindOf(box)).assertEqual(BaichuanAuthResult.FAILED);
+        expect(box.result?.accessToken).assertEqual('');
+      }
+      const g: R1Harness = new R1Harness();
+      const b: SdkBaichuanAdapter = g.adapter();
+      expect(b.initialize()).assertTrue();
+      g.init(0).onResolved(true);
+      const web: CountingWebCode = new CountingWebCode();
+      const f: SdkPurchaseFixture = new SdkPurchaseFixture(new LateBackedSdk(b), web);
+      await f.buyAndAuthorize('st_01');
+      g.init(0).onFailure(1000, 'fixture init failure');
+      g.lastAuth().onSuccess(TOKEN, 'soon');
+      await flush();
+      expect(f.controller.state.dialog?.failed).assertTrue();
+      b.retryInitIfFailed();
+      g.init(1).onSuccess();
+      await retryAndAuthorize(f, 'st_02');
+      await g.advance(BAICHUAN_AUTHORIZE_INTERVAL_MILLIS);
+      expect(g.port.count('authorize')).assertEqual(1);
+      expect(web.calls).assertEqual(1);
     });
 
     it('b03_cancel_timeout_and_late_token_after_taken_back_are_unchanged', 0, async () => {
