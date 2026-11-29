@@ -78,6 +78,12 @@
 
 成功回调的 `expireTime` 是字符串：令牌非空、`expireTime` 是正整数秒的十进制串才算拿到令牌，否则按 FAILED。码比的是字符串字面量（类型不导出）。
 
+没调到 `authorize` 就结束的不是 SDK 的码，由适配层给结局：空 key、没就绪、没有 windowStage、游客、单飞被拒、换人先 logout 抛错或超时、等待期间
+换了账号或 SDK 不可用、会话结束或撤回同意 → NOT_LAUNCHED（按授权失败、不排除 sdk_token）；换人先 logout 或等间隔期间应用进过后台、拉起时在
+后台，或拉起那一刻发起页的外跳许可已作废（应用没进后台、只是发起页被盖住也算，再露出来不恢复）→ NOT_PERMITTED（许可作废：第一轮按钮回到可点，
+30104 恢复中回前台查询授权状态；不算失败也不算取消，D10-3946、D10-3952）。许可由流程层把各页的 canJump 原样交给适配层（`authorize` 的第三参
+`permitted`），只在调 `authorize` 之前那一刻核；调起之后许可作废的不影响这次，进后台再回来、静默 8 秒判 CANCELLED 的口径不变。
+
 ## 四、要求的声明、权限、安全图片
 
 - **module.json5 声明**（BC:121845:100-124）：EntryAbility 的 skills 要有授权回跳 scheme `taobaooauth<appKey>`；模块级 querySchemes 要有 `tbopen`、

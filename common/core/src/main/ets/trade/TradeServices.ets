@@ -269,6 +269,8 @@ export class AuthStepResult {
   static readonly FAILED: string = 'failed';
   /** 百川因本端原因没授权成（BaichuanAuthResult.NOT_LAUNCHED，D10-3926 ②）：按失败处理，但不算这种方式失败（不记 failedMethod）。 */
   static readonly NOT_LAUNCHED: string = 'not_launched';
+  /** 百川许可作废、没有拉起（BaichuanAuthResult.NOT_PERMITTED，D10-3946）：不算失败也不算取消，不记 failedMethod。 */
+  static readonly NOT_PERMITTED: string = 'not_permitted';
   readonly kind: string;
   /** web_code / sdk_token。 */
   readonly method: string;
@@ -338,11 +340,14 @@ export class TaobaoAuthOutcome {
   static readonly FAILED: string = 'failed';
   /** 请求失败（bindings、auth-url 的其它业务码、42901、5xxxx、传输失败）：调用方按码处理，不能当成用户没授权（A-R2-06）。 */
   static readonly REQUEST_FAILED: string = 'request_failed';
-  /** 页面已离开，或第一次拉起授权前就不在前台（没有外跳过）：什么都不做 / 按钮复原。 */
+  /**
+   * 页面已离开，或第一次拉起授权前授权许可已不在（不在前台，没有外跳过；含适配层真正拉起之前才发现的 BaichuanAuthResult.NOT_PERMITTED，
+   * D10-3946）：什么都不做 / 按钮复原。
+   */
   static readonly ABANDONED: string = 'abandoned';
   /**
-   * 已拉起过授权、30104 恢复后要再次拉起时，用户点击发出的授权许可已撤销（进过后台、被覆盖；H-R2-01，共性第 31 条）：不再自动拉起，
-   * 调用方回到前台后向服务端查询授权状态，没授权就交用户再点。
+   * 已拉起过授权、30104 恢复后要再次拉起时，用户点击发出的授权许可已撤销（进过后台、被覆盖；H-R2-01，共性第 31 条；含适配层真正
+   * 拉起之前才发现的 BaichuanAuthResult.NOT_PERMITTED，D10-3946）：不再自动拉起，调用方回到前台后向服务端查询授权状态，没授权就交用户再点。
    */
   static readonly INTERRUPTED: string = 'interrupted';
   readonly kind: string;
@@ -395,7 +400,7 @@ export class TaobaoAuthFlow {
   private readonly installed: (platform: string) => string;
   /**
    * 每次拉起授权（外跳）之前复核：用户点击发出的授权许可仍有效（进过后台即撤销，回前台也不恢复）、页面在前台（共性第 25、31 条）；
-   * 不满足就不拉起：还没拉起过返回 ABANDONED，30104 恢复中返回 INTERRUPTED。
+   * 不满足就不拉起：还没拉起过返回 ABANDONED，30104 恢复中返回 INTERRUPTED。sdk_token 另原样交给适配层，真正拉起之前那一刻再核（D10-3952）。
    */
   private readonly canJump: () => boolean;
 
@@ -484,6 +489,11 @@ export class TaobaoAuthFlow {
       if (!this.alive()) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.ABANDONED);
       }
+      if (step.kind === AuthStepResult.NOT_PERMITTED) {
+        // 许可作废，没有拉起（D10-3946，同安卓 D10-3929 / D10-3935）：第一轮按钮回到可点，用户在前台再点；30104 恢复中照上面 canJump 的口径
+        // 交调用方回前台查询。不记方式、不带 attemptData（没有晚到令牌可接）
+        return new TaobaoAuthOutcome(recoveries > 0 ? TaobaoAuthOutcome.INTERRUPTED : TaobaoAuthOutcome.ABANDONED);
+      }
       if (step.kind === AuthStepResult.CANCELLED) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.CANCELLED, null, null, attemptData);
       }
@@ -556,13 +566,18 @@ export class TaobaoAuthFlow {
     if (method === AuthMethodPicker.WEB_CODE) {
       return this.webCode.authorize(TradeJson.text(data, 'auth_url') ?? '', state);
     }
-    // 授权上下文里服务端下发的联盟 appkey 原样交给 SDK（30104 恢复后用刷新回来的 data，key 跟着新的 state 走）
-    const r: BaichuanAuthResult = await this.baichuan.authorize(TaobaoAuthFlow.sdkAppKey(data) ?? '', this.alive);
+    // 授权上下文里服务端下发的联盟 appkey 原样交给 SDK（30104 恢复后用刷新回来的 data，key 跟着新的 state 走）；适配层可能要等 logout / 等
+    // 间隔，真正拉起之前再按 canJump 核一次许可（共性第 31 条，D10-3952，同安卓 D10-3917）
+    const r: BaichuanAuthResult = await this.baichuan.authorize(TaobaoAuthFlow.sdkAppKey(data) ?? '', this.alive,
+      this.canJump);
     if (r.kind === BaichuanAuthResult.TOKEN) {
       return AuthStepResult.sdkToken(r.accessToken, r.expiresIn);
     }
     if (r.kind === BaichuanAuthResult.NOT_LAUNCHED) {
       return new AuthStepResult(AuthStepResult.NOT_LAUNCHED);
+    }
+    if (r.kind === BaichuanAuthResult.NOT_PERMITTED) {
+      return new AuthStepResult(AuthStepResult.NOT_PERMITTED);
     }
     return new AuthStepResult(r.kind === BaichuanAuthResult.CANCELLED ? AuthStepResult.CANCELLED : AuthStepResult.FAILED);
   }

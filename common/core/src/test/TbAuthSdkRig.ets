@@ -53,7 +53,7 @@ export class FakeSdkBaichuan implements BaichuanAdapter {
     return this.supports;
   }
 
-  authorize(appKey: string, _alive: () => boolean): Promise<BaichuanAuthResult> {
+  authorize(appKey: string, _alive: () => boolean, _permitted: () => boolean): Promise<BaichuanAuthResult> {
     this.appKeys.push(appKey);
     return Promise.resolve(this.next);
   }

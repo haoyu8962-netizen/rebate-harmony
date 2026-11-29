@@ -126,6 +126,8 @@ export class R1Harness {
   account: string | null = ACCOUNT;
   initFailures: number = 0;
   alive: boolean = true;
+  /** 发起页的外跳许可仍有效（D10-3952）。 */
+  permitted: boolean = true;
   /** 墙钟相对手动计时器的偏移（模拟系统时间被调）。 */
   skew: number = 0;
 
@@ -168,7 +170,7 @@ export class R1Harness {
     // ArkTS 方法默认参数里的箭头函数拿不到实例的 this（锁内 hvigor 报 Cannot read property alive of undefined），在方法体里再取
     const live: () => boolean = alive !== null ? alive : (): boolean => this.alive;
     const box: R1Box = new R1Box();
-    a.authorizeFor(APP_KEY, live, sink).then((r: BaichuanAuthResult) => {
+    a.authorizeFor(APP_KEY, live, (): boolean => this.permitted, sink).then((r: BaichuanAuthResult) => {
       box.result = r;
     });
     await flush();
@@ -220,9 +222,9 @@ class AdapterBackedSdk extends FakeSdkBaichuan {
     return this.real.supportsSdkToken();
   }
 
-  authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult> {
+  authorize(appKey: string, alive: () => boolean, permitted: () => boolean): Promise<BaichuanAuthResult> {
     this.appKeys.push(appKey);
-    return this.real.authorize(appKey, alive);
+    return this.real.authorize(appKey, alive, permitted);
   }
 }
 
@@ -467,7 +469,7 @@ export default function sdkBaichuanAdapterR1Test() {
         }
         h.port.heldLogouts[0]();
         await flush();
-        expect(kindOf(box)).assertEqual(BaichuanAuthResult.CANCELLED);
+        expect(kindOf(box)).assertEqual(BaichuanAuthResult.NOT_PERMITTED);
         expect(h.port.count('authorize')).assertEqual(0);
       }
     });

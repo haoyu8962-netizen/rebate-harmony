@@ -30,6 +30,12 @@ export class BaichuanAuthResult {
    * 不排除 sdk_token。
    */
   static readonly NOT_LAUNCHED: string = 'not_launched';
+  /**
+   * 许可作废、没有拉起（D10-3946、D10-3952，同安卓 NotPermitted / D10-3929 / D10-3935）：换人先 logout 或等间隔期间应用进过后台，真正拉起时
+   * 应用在后台，或真正拉起时发起页交来的许可已作废（进过后台、被盖住；共性第 31 条，回前台、再露出来也不恢复）。不是授权失败，也不是用户取消：调用方第一轮按 ABANDONED、30104 恢复中按 INTERRUPTED，本会话不排除
+   * sdk_token，之后没有晚到令牌。
+   */
+  static readonly NOT_PERMITTED: string = 'not_permitted';
   readonly kind: string;
   readonly accessToken: string;
   readonly expiresIn: number;
@@ -65,9 +71,11 @@ export interface BaichuanAdapter {
 
   /**
    * sdk_token 授权（等到 SDK 回调）。appKey 是授权上下文里服务端下发的 sdk_app_key，原样交给 SDK（不留无参重载，D10-3717 Q11）；
-   * alive 是发起页仍在（页面离开后不再拉起 SDK，之后到的回调丢弃）。
+   * alive 是发起页仍在（页面离开后不再拉起 SDK，之后到的回调丢弃）。permitted 是发起页那一下点击的外跳许可此刻仍有效（调用方的 canJump 原样
+   * 交来，D10-3952，同安卓 BaichuanLaunchPermit）：真正拉起之前那一刻核，已作废按 NOT_PERMITTED 交回、不拉起；拉起之后作废的不影响这次。
+   * 必填、没有缺省：缺省恒真会让漏传的调用方悄悄跳过核对，不如编译不过。
    */
-  authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult>;
+  authorize(appKey: string, alive: () => boolean, permitted: () => boolean): Promise<BaichuanAuthResult>;
 
   /** 会话结束（退出登录、切换账号）：清掉本进程的账号标记；本进程调起过授权才 logout（D10-3927）；撤回过同意之后不再碰 SDK。 */
   onSessionReset(): void;
@@ -111,7 +119,7 @@ export class UnavailableBaichuan implements BaichuanAdapter {
     return false;
   }
 
-  authorize(_appKey: string, _alive: () => boolean): Promise<BaichuanAuthResult> {
+  authorize(_appKey: string, _alive: () => boolean, _permitted: () => boolean): Promise<BaichuanAuthResult> {
     return Promise.resolve(new BaichuanAuthResult(BaichuanAuthResult.FAILED));
   }
 

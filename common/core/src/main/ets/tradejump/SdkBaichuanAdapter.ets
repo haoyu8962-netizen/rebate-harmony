@@ -95,6 +95,8 @@ class InitRun {
 /** 一次 sdk_token 授权（从 authorize 调用到结局，以及判取消之后可能晚到的那一次回调）。 */
 class AuthAttempt {
   readonly alive: () => boolean;
+  /** 发起页交来的外跳许可：只在真正拉起之前那一刻核（D10-3952）。 */
+  readonly permitted: () => boolean;
   /** 发起时的会话账号短标识（OrderStaleCache.accountTag，不放账号原文）。 */
   readonly accountTag: string;
   private readonly resolveFn: (r: BaichuanAuthResult) => void;
@@ -121,9 +123,10 @@ class AuthAttempt {
   waitTimer: number = -1;
   logoutTimer: number = -1;
 
-  constructor(alive: () => boolean, accountTag: string, resolveFn: (r: BaichuanAuthResult) => void,
+  constructor(alive: () => boolean, permitted: () => boolean, accountTag: string, resolveFn: (r: BaichuanAuthResult) => void,
     lateSink: ((token: BaichuanAuthResult) => boolean) | null) {
     this.alive = alive;
+    this.permitted = permitted;
     this.accountTag = accountTag;
     this.resolveFn = resolveFn;
     this.lateSink = lateSink;
@@ -141,9 +144,10 @@ class AuthAttempt {
  *   成功照样就绪（D10-3882 F1、D10-3888 ②），但 onFailure 之后只有 onSuccess 能翻回（D10-3933 ②）；只有 Promise true、之后又来 onFailure
  *   的退回未就绪（D10-3926 ③），已开着的浮层不收；retryInitIfFailed 只重试 1 次（BR-ATTR-27）；
  * - supportsSdkToken：初始化成功、windowStage 已交给 SDK、本进程没撤回过同意；
- * - authorize(appKey, alive)：appKey 为空、没就绪、没有 windowStage、没有会话账号的不调 SDK；同一时刻只允许一次。这些拒绝，连同 logout
+ * - authorize(appKey, alive, permitted)：appKey 为空、没就绪、没有 windowStage、没有会话账号的不调 SDK；同一时刻只允许一次。这些拒绝，连同 logout
  *   抛错或超时、等待期间换了账号或 SDK 不可用、在途时会话结束或撤回，都是本端原因，按 NOT_LAUNCHED 交回，不排除 sdk_token（D10-3888 ③、
- *   D10-3926 ②，同安卓 D10-3889 F6 / D10-3897）；SDK 回的失败码、expire 不合法、authorize 抛错才是 FAILED；两次调用
+ *   D10-3926 ②，同安卓 D10-3889 F6 / D10-3897）；logout / 等间隔期间应用进过后台、拉起时在后台，或拉起那一刻发起页交来的许可
+ *   （permitted）已作废的，按 NOT_PERMITTED 交回、不拉起（D10-3946、D10-3952）；SDK 回的失败码、expire 不合法、authorize 抛错才是 FAILED；两次调用
  *   间隔不少于 1100 毫秒（不足就等满，最多等 1100 毫秒；等的时候页面离开就放弃）；页面离开之后到的回调丢弃；SDK 成功回调到了再核一次
  *   会话账号，变了就丢弃令牌（F4）；
  * - 码映射：AUTH_USER_CANCEL → CANCELLED，其余 → FAILED（浮层开着时初始化退回了未就绪的按 NOT_LAUNCHED，D10-3933 ②）；expireTime 能解析成正整数秒才是 TOKEN，否则 FAILED；
@@ -237,15 +241,15 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
     }
   }
 
-  authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult> {
-    return this.authorizeFor(appKey, alive, null);
+  authorize(appKey: string, alive: () => boolean, permitted: () => boolean): Promise<BaichuanAuthResult> {
+    return this.authorizeFor(appKey, alive, permitted, null);
   }
 
   /**
    * 同 authorize，另带这次授权自己的晚到令牌接收方（D10-3882 F5；AppTrade 的发起页包装用）。接收方只在这次被接受时才挂到这次授权上：
    * 前置检查不过的、单飞被拒的都直接 NOT_LAUNCHED，不碰在途那次的接收方；判了取消之后晚到的令牌只交给发起那次的接收方。
    */
-  authorizeFor(appKey: string, alive: () => boolean,
+  authorizeFor(appKey: string, alive: () => boolean, permitted: () => boolean,
     lateSink: ((token: BaichuanAuthResult) => boolean) | null): Promise<BaichuanAuthResult> {
     if (!alive()) {
       return Promise.resolve(SdkBaichuanAdapter.failed());
@@ -270,7 +274,7 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
     }
     const tag: string = OrderStaleCache.accountTag(account);
     return new Promise<BaichuanAuthResult>((resolve: (r: BaichuanAuthResult) => void) => {
-      const attempt: AuthAttempt = new AuthAttempt(alive, tag, resolve, lateSink);
+      const attempt: AuthAttempt = new AuthAttempt(alive, permitted, tag, resolve, lateSink);
       this.current = attempt;
       this.latest = attempt;
       if (this.successTag !== null && this.successTag === tag) {
@@ -511,7 +515,12 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
         this.afterLogout(attempt, appKey);
       });
     } catch (e) {
-      // 没能确认清掉旧的淘宝登录态：不授权；本端原因，没拉起（D10-3926 ②）
+      if (completed && (attempt.called || attempt.waitTimer !== -1)) {
+        // 端口先同步回了 onComplete、再抛错：旧登录态已确认清掉，这次已往下走（调起了授权，或在等间隔），不结掉它
+        this.deps.diagnostics('auth logout threw after complete: ignored');
+        return;
+      }
+      // 没能确认清掉旧的淘宝登录态（或回来之后没能往下走）：不授权；本端原因，没拉起（D10-3926 ②）
       completed = true;
       this.clearLogoutTimer(attempt);
       this.deps.diagnostics('auth logout threw: not opening');
@@ -555,9 +564,10 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
       this.settle(attempt, SdkBaichuanAdapter.notLaunched());
       return;
     }
-    if (this.background || attempt.backgroundBeforeCall) {
-      // logout / 等间隔期间应用进过后台：用户点击发出的许可已撤销（共性第 31 条），不拉起授权浮层；没拉起过，按取消交回
-      this.settle(attempt, new BaichuanAuthResult(BaichuanAuthResult.CANCELLED));
+    if (this.background || attempt.backgroundBeforeCall || !attempt.permitted()) {
+      // logout / 等间隔期间应用进过后台，或发起页的许可已作废（进过后台、被盖住，再露出来也不恢复）：用户点击发出的许可已撤销（共性第 31
+      // 条），不拉起授权浮层；按许可作废交回（D10-3946、D10-3952）
+      this.settle(attempt, new BaichuanAuthResult(BaichuanAuthResult.NOT_PERMITTED));
       return;
     }
     attempt.called = true;

@@ -70,7 +70,7 @@ async function runInitSteps(h: R1Harness, a: SdkBaichuanAdapter, steps: string):
 }
 
 /** 购买夹具用的百川：授权交给真的 SdkBaichuanAdapter，晚到令牌的接收方随每次授权带上（同 AppTrade 的 InitiatorBaichuan）。 */
-class LateBackedSdk extends FakeSdkBaichuan {
+export class LateBackedSdk extends FakeSdkBaichuan {
   private readonly real: SdkBaichuanAdapter;
   lateSink: (token: BaichuanAuthResult) => boolean = (_t: BaichuanAuthResult): boolean => false;
 
@@ -83,9 +83,9 @@ class LateBackedSdk extends FakeSdkBaichuan {
     return this.real.supportsSdkToken();
   }
 
-  authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult> {
+  authorize(appKey: string, alive: () => boolean, permitted: () => boolean): Promise<BaichuanAuthResult> {
     this.appKeys.push(appKey);
-    return this.real.authorizeFor(appKey, alive, (token: BaichuanAuthResult): boolean => this.lateSink(token));
+    return this.real.authorizeFor(appKey, alive, permitted, (token: BaichuanAuthResult): boolean => this.lateSink(token));
   }
 }
 
@@ -272,7 +272,7 @@ export default function sdkBaichuanAdapterR2Test() {
       const a: SdkBaichuanAdapter = await h.ready();
       a.onAppBackground();
       const box: R1Box = await h.start(a);
-      expect(kindOf(box)).assertEqual(BaichuanAuthResult.CANCELLED);
+      expect(kindOf(box)).assertEqual(BaichuanAuthResult.NOT_PERMITTED);
       expect(h.port.count('authorize')).assertEqual(0);
       // 回到前台也不会补拉起；用户在前台再点才拉起
       a.onAppForeground();
@@ -404,7 +404,7 @@ export default function sdkBaichuanAdapterR2Test() {
       const h: R1Harness = new R1Harness();
       const a: SdkBaichuanAdapter = await h.ready();
       for (const key of ['', '   ']) {
-        const r: BaichuanAuthResult = await a.authorize(key, (): boolean => true);
+        const r: BaichuanAuthResult = await a.authorize(key, (): boolean => true, (): boolean => true);
         expect(r.kind).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       }
       h.port.window = false;

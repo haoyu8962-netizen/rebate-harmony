@@ -145,7 +145,7 @@ class Harness {
 
   async start(a: SdkBaichuanAdapter, appKey: string = APP_KEY): Promise<Box> {
     const box: Box = new Box();
-    a.authorize(appKey, (): boolean => this.alive).then((r: BaichuanAuthResult) => {
+    a.authorize(appKey, (): boolean => this.alive, (): boolean => true).then((r: BaichuanAuthResult) => {
       box.result = r;
     });
     await flush();

@@ -174,6 +174,7 @@ import authSdkLateTokenTest from './AuthSdkLateToken.test';
 import baichuanWantTest from './BaichuanWant.test';
 import sdkBaichuanAdapterR1Test from './SdkBaichuanAdapterR1.test';
 import sdkBaichuanAdapterR2Test from './SdkBaichuanAdapterR2.test';
+import sdkBaichuanAdapterR3Test from './SdkBaichuanAdapterR3.test';
 
 export default function testsuite() {
   // APP-10b R1-04：向量接线的脚本端口与帧数据只在测试源码集，登记用例前注入生产的接线入口。
@@ -381,4 +382,6 @@ export default function testsuite() {
   sdkBaichuanAdapterR1Test();
   // HM-17 评审 r2 修复（NATIVE/TB-APP-AUTH-HM/review-r2.md）：30104 恢复后的晚到令牌、撤回后不碰 SDK、补的不等价变异用例
   sdkBaichuanAdapterR2Test();
+  // HM-17 许可作废口径（#24 只加；D10-3946）：等待期间进过后台第一轮 ABANDONED、第二轮 INTERRUPTED；页面离开之后的 alive 复核（安卓 r3 R3-1）
+  sdkBaichuanAdapterR3Test();
 }

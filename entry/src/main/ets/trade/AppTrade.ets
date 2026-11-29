@@ -212,14 +212,14 @@ class InitiatorBaichuan implements BaichuanAdapter {
     return this.inner.supportsSdkToken();
   }
 
-  authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult> {
+  authorize(appKey: string, alive: () => boolean, permitted: () => boolean): Promise<BaichuanAuthResult> {
     const inner: BaichuanAdapter = this.inner;
     if (inner instanceof SdkBaichuanAdapter) {
       // 读的是此刻的 lateSink：页面出栈 release 之后，挂在在途那次上的接收方也跟着变成恒 false
-      return (inner as SdkBaichuanAdapter).authorizeFor(appKey, alive,
+      return (inner as SdkBaichuanAdapter).authorizeFor(appKey, alive, permitted,
         (token: BaichuanAuthResult): boolean => this.lateSink(token));
     }
-    return inner.authorize(appKey, alive);
+    return inner.authorize(appKey, alive, permitted);
   }
 
   onSessionReset(): void {

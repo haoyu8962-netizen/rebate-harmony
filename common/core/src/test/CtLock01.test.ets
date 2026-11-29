@@ -47,7 +47,7 @@ class RecordingBaichuan implements BaichuanAdapter {
     return false;
   }
 
-  authorize(_appKey: string, _alive: () => boolean): Promise<BaichuanAuthResult> {
+  authorize(_appKey: string, _alive: () => boolean, _permitted: () => boolean): Promise<BaichuanAuthResult> {
     return Promise.resolve(new BaichuanAuthResult(BaichuanAuthResult.FAILED));
   }
 

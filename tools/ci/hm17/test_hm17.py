@@ -25,7 +25,7 @@ LintHmLint4 与 Wiring 两组另用 tools/ci/lint.py 的解析链（node + 鸿�
   W3 产品源码里 .initialize 只出现在 AppTrade.initializeUnionSdk 与 InitiatorBaichuan.initialize（照转）；
   W4 initializeUnionSdk 只有一处引用：AppPrivacy 里 registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk())；
   W5 PrivacyGate 的步骤表私有，只在 onConsented 里按名执行（设备注册另走 DEVICE_REGISTER），onConsented 第一句就是「没同意当前版本就返回」。
-  W6（评审 r2 N5，D10-3738 Q1 乙）AppTrade 的晚到令牌转发：InitiatorBaichuan.authorize 整段必须把 this.lateSink 交给 authorizeFor；接收方缺省与
+  W6（评审 r2 N5，D10-3738 Q1 乙）AppTrade 的晚到令牌转发：InitiatorBaichuan.authorize 整段必须把 this.lateSink 交给 authorizeFor（D10-3952 起连同发起页的许可 permitted，原样转、不另造）；接收方缺省与
      release 后恒 false；购买页的包装必须交给 PurchaseDeps、接到 controller.onLateSdkToken，页面出栈时 release；
   W7（评审 r2 N2）真绑定在撤回同意之后不碰 SDK：wanted 只由 init 存下、缺省 false；动态导入回来先问再 Alibc.init；initSucceeded、applyStage
      第一句先问；setWindowStage 只在 applyStage 调。
@@ -35,6 +35,9 @@ LintHmLint4 与 Wiring 两组另用 tools/ci/lint.py 的解析链（node + 鸿�
      BaichuanSessionCleaner.clean → onSessionReset，AppLogin 的 SessionEndNotifyingHost 真的在用、会转给 AppLogin.sessionEnded；
   W10（D10-3927）EntryAbility：onNewWant 第一句先问 BaichuanVariant.onNewWant、别处不调（冷启动回跳不交 SDK，D10-3742 Q5）；
      onWindowStageCreate 无条件先把 windowStage 交给 BaichuanVariant 再装首页。
+  W11（D10-3946 之后补，安卓 r3 R3-2 对到鸿蒙）真绑定的 logout 失败去向与回调映射：AlibcSdkPort.logout / authorize / init 整段逐字比（没初始化的
+     logout 抛错、onComplete 只在 SDK 回调里；没初始化就授权、没有 context 都回报）；Alibc.logout / authorize 只在 load，load 里那两个调用与 init 的
+     onSuccess / onFailure 两段逐字、各恰一处；AlibcCalls 只原样存四个调用。
   WiringSelfTest 把这 7 个真实文件抄进临时树，逐条做变异（提前 init、静态 import、别处调 load / startInit / port.init、去掉守卫、挂错步骤…），
   每个变异都必须报出对应的 Wn；不变异时 0 条。
 - ModuleSurface：tools/ci/hm17/check_module_surface.py 的合成正例与反例（合成 .hap，只放 module.json）。
@@ -577,10 +580,10 @@ UNION_REGISTRATION_RE = re.compile(r'registerInitStep\s*\(\s*PrivacyInitSteps\s*
 WITHDRAWN_GUARD = r'if\s*\(\s*this\.withdrawn\s*\)\s*\{\s*return\s+false\s*;\s*\}'
 FAILED_GUARD = (r'if\s*\(\s*this\.initState\s*!==\s*SdkBaichuanAdapter\.INIT_FAILED\s*\|\|\s*this\.retried\s*\)\s*\{\s*'
                 r'return\s+false\s*;\s*\}')
-# W6 / W7 / W8 / W9 的整段钉值（去空白后逐字比；注释不算）。
+# W6 / W7 / W8 / W9 / W11 的整段钉值（去空白后逐字比；注释不算）。
 LATE_FORWARD_BODY = ('constinner:BaichuanAdapter=this.inner;if(innerinstanceofSdkBaichuanAdapter){'
-                     'return(innerasSdkBaichuanAdapter).authorizeFor(appKey,alive,'
-                     '(token:BaichuanAuthResult):boolean=>this.lateSink(token));}returninner.authorize(appKey,alive);')
+                     'return(innerasSdkBaichuanAdapter).authorizeFor(appKey,alive,permitted,'
+                     '(token:BaichuanAuthResult):boolean=>this.lateSink(token));}returninner.authorize(appKey,alive,permitted);')
 NO_SINK = '(_t:BaichuanAuthResult):boolean=>false;'
 APPLY_STAGE_HEAD = 'if(!this.wanted()){return;}try{calls.setWindowStage(windowStage);this.windowSet=true;}catch(e){'
 INIT_SUCCEEDED_HEAD = 'if(!this.wanted()){return;}this.calls=calls;'
@@ -594,6 +597,32 @@ COMPOSE_BODY = ('if(this.baichuanComposed){return;}this.baichuanComposed=true;'
 SESSION_ENDED_HEAD = 'super.sessionEnded();try{AppLogin.sessionEnded();}catch(e){'
 LOAD_HEAD = ("constns=awaitimport('@ohos/alibc');if(!this.wanted()){"
              "hilog.info(DOMAIN,TAG,'%{public}s','initskipped:consentwithdrawn');return;}")
+PORT_LOGOUT_BODY = ("constcalls:AlibcCalls|null=this.calls;if(calls===null){thrownewError('baichuansdknotinitialized');}"
+                    "calls.logout(():void=>{hilog.info(DOMAIN,TAG,'%{public}s','logoutcomplete');onComplete();});")
+PORT_AUTHORIZE_BODY = (
+    "constcalls:AlibcCalls|null=this.calls;if(calls===null){"
+    "hilog.warn(DOMAIN,TAG,'authorizebeforeinitcode=%{public}s',AUTH_NOT_INIT);onFailure(AUTH_NOT_INIT,'');return;}"
+    "hilog.info(DOMAIN,TAG,'authorizestartkey_len=%{public}d',appKey.length);"
+    "calls.authorize(appKey,(accessToken:string,expireTime:string):void=>{"
+    "hilog.info(DOMAIN,TAG,'authorizesuccesstoken_len=%{public}dexpire=%{public}s',accessToken.length,expireFormat(expireTime));"
+    "onSuccess(accessToken,expireTime);},(code:string,msg:string):void=>{"
+    "hilog.info(DOMAIN,TAG,'authorizefailurecode=%{public}smsg_len=%{public}d',code,msg.length);onFailure(code,msg);});")
+PORT_INIT_BODY = (
+    "this.wanted=wanted;constcontext:common.UIAbilityContext|null=this.context();if(context===null){"
+    "hilog.warn(DOMAIN,TAG,'initnocontextcode=%{public}d',INIT_NO_CONTEXT);onFailure(INIT_NO_CONTEXT,'');return;}"
+    "this.load(context,onSuccess,onFailure,onResolved).catch(():void=>{"
+    "hilog.warn(DOMAIN,TAG,'initimportorcallfailedcode=%{public}d',INIT_IMPORT_FAILED);onFailure(INIT_IMPORT_FAILED,'');});")
+CALLS_CTOR_BODY = 'this.setWindowStage=setWindowStage;this.authorize=authorize;this.logout=logout;this.onNewWant=onNewWant;'
+LOAD_SEGMENTS = [
+    ('logout 的调用', '(onComplete:()=>void):void=>ns.Alibc.logout({onComplete:onComplete}),'),
+    ('授权的 onSuccess / onFailure 映射', "appKey:appKey,onSuccess:(params):void=>ok(params.accessToken,params.expireTime),"
+                                "onFailure:(code:string,msg:string):void=>fail(code,msg)});},"),
+    ('init 的 onSuccess / onFailure', "context:context,onSuccess:():void=>{succeed();"
+                                    "hilog.info(DOMAIN,TAG,'initsuccesswindow=%{public}s',String(this.windowSet));onSuccess();},"
+                                    "onFailure:(code:number,msg:string):void=>{"
+                                    "hilog.warn(DOMAIN,TAG,'initfailurecode=%{public}dmsg_len=%{public}d',code,msg.length);"
+                                    "onFailure(code,msg);}});"),
+]
 CONSENT_GUARD = (r'\s*if\s*\(\s*this\.effectiveDecision\(\)\s*!==\s*PrivacyDecision\.CONSENTED\s*\|\|\s*'
                  r'this\.stage\s*!==\s*PrivacyPromptStage\.NONE\s*\)\s*\{\s*return\s*;\s*\}')
 
@@ -832,6 +861,9 @@ def wiring_violations(root):
     # W6 晚到令牌转发（AppTrade）
     if body_of(trade, 'InitiatorBaichuan', 'authorize', 'W6') != LATE_FORWARD_BODY:
         v.append('W6 %s InitiatorBaichuan.authorize 不是「把 this.lateSink 交给 authorizeFor」那一段' % trade.rel)
+    if squeeze(trade.code).count('authorize(appKey:string,alive:()=>boolean,permitted:()=>boolean):Promise<BaichuanAuthResult>{'
+                                 + LATE_FORWARD_BODY + '}') != 1:
+        v.append('W6 %s InitiatorBaichuan.authorize 的参数不是 (appKey, alive, permitted)' % trade.rel)
     if body_of(trade, 'InitiatorBaichuan', 'constructor', 'W6') != 'this.inner=inner;':
         v.append('W6 %s InitiatorBaichuan 的构造函数不只是存 inner' % trade.rel)
     if body_of(trade, 'InitiatorBaichuan', 'release', 'W6') != 'this.lateSink=' + NO_SINK:
@@ -916,6 +948,19 @@ def wiring_violations(root):
     always(ability, 'EntryAbility', 'onWindowStageCreate', r'BaichuanVariant\.setWindowStage\(windowStage\);(?=\s*this\.loadRoot\(windowStage\);)',
            'W10', 'BaichuanVariant.setWindowStage(windowStage)（后面紧跟 loadRoot）')
     only_in(ability, r'\bBaichuanVariant\s*\.\s*setWindowStage\b', {('EntryAbility', 'onWindowStageCreate')}, 'W10', 'BaichuanVariant.setWindowStage')
+
+    # W11 真绑定的 logout 失败去向与回调映射
+    for method, pinned in (('logout', PORT_LOGOUT_BODY), ('authorize', PORT_AUTHORIZE_BODY), ('init', PORT_INIT_BODY)):
+        if body_of(sdk, 'AlibcSdkPort', method, 'W11') != pinned:
+            v.append('W11 %s AlibcSdkPort.%s 不是钉住的那一段' % (sdk.rel, method))
+    if body_of(sdk, 'AlibcCalls', 'constructor', 'W11') != CALLS_CTOR_BODY:
+        v.append('W11 %s AlibcCalls 的构造函数不只是原样存四个调用' % sdk.rel)
+    load_body = body_of(sdk, 'AlibcSdkPort', 'load', 'W11')
+    for what, pinned in LOAD_SEGMENTS:
+        if load_body.count(pinned) != 1:
+            v.append('W11 %s load 里 %s 应恰有 1 处钉住的写法，实有 %d' % (sdk.rel, what, load_body.count(pinned)))
+    only_in(sdk, r'\bAlibc\s*(?:\?\s*)?\.\s*logout\b', load, 'W11', 'Alibc.logout')
+    only_in(sdk, r'\bAlibc\s*(?:\?\s*)?\.\s*authorize\b', load, 'W11', 'Alibc.authorize')
     return v
 
 
@@ -962,8 +1007,15 @@ class WiringSelfTest(unittest.TestCase):
         ('遍历步骤表', 'W5', F_GATE, '  now(): number {\n',
          '  now(): number {\n    this.steps.forEach((a: () => void): void => a());\n'),
         # 评审 r2 N5：晚到令牌转发
-        ('不带接收方授权', 'W6', F_TRADE, """      return (inner as SdkBaichuanAdapter).authorizeFor(appKey, alive,
-        (token: BaichuanAuthResult): boolean => this.lateSink(token));""", '      return inner.authorize(appKey, alive);'),
+        ('不带接收方授权', 'W6', F_TRADE, """      return (inner as SdkBaichuanAdapter).authorizeFor(appKey, alive, permitted,
+        (token: BaichuanAuthResult): boolean => this.lateSink(token));""", '      return inner.authorize(appKey, alive, permitted);'),
+        # D10-3952：发起页的外跳许可原样转给适配层
+        ('许可漏转', 'W6', F_TRADE, 'authorizeFor(appKey, alive, permitted,', 'authorizeFor(appKey, alive,'),
+        ('许可转成恒真', 'W6', F_TRADE, 'authorizeFor(appKey, alive, permitted,', 'authorizeFor(appKey, alive, (): boolean => true,'),
+        ('许可转成 alive', 'W6', F_TRADE, 'authorizeFor(appKey, alive, permitted,', 'authorizeFor(appKey, alive, alive,'),
+        ('桩那一路漏转许可', 'W6', F_TRADE, 'return inner.authorize(appKey, alive, permitted);', 'return inner.authorize(appKey, alive);'),
+        ('转发不收许可', 'W6', F_TRADE, 'authorize(appKey: string, alive: () => boolean, permitted: () => boolean)',
+         'authorize(appKey: string, alive: () => boolean, _p: () => boolean, permitted: () => boolean = (): boolean => true)'),
         ('接收方写成恒 false', 'W6', F_TRADE, 'boolean => this.lateSink(token));', 'boolean => false);'),
         ('接收方传 null', 'W6', F_TRADE, '(token: BaichuanAuthResult): boolean => this.lateSink(token));', 'null);'),
         ('条件反写', 'W6', F_TRADE, 'if (inner instanceof SdkBaichuanAdapter) {', 'if (!(inner instanceof SdkBaichuanAdapter)) {'),
@@ -1038,6 +1090,43 @@ class WiringSelfTest(unittest.TestCase):
          '    this.loadRoot(windowStage);\n    BaichuanVariant.setWindowStage(windowStage);\n'),
         ('有条件才交 windowStage', 'W10', F_ABILITY, '    BaichuanVariant.setWindowStage(windowStage);\n',
          '    if (BaichuanVariant.linked()) {\n      BaichuanVariant.setWindowStage(windowStage);\n    }\n'),
+        # 安卓 r3 R3-2 对到鸿蒙：真绑定的 logout 失败去向与回调映射（L1–L8 是 fix-r3-handback.md 里实测没人拦的 8 处）
+        ('L1 没初始化的 logout 回 onComplete', 'W11', F_SDK, "      throw new Error('baichuan sdk not initialized');",
+         '      onComplete();\n      return;'),
+        ('L2 logout 抛错吞掉并回 onComplete', 'W11', F_SDK, """    calls.logout((): void => {
+      hilog.info(DOMAIN, TAG, '%{public}s', 'logout complete');
+      onComplete();
+    });
+""", """    try {
+      calls.logout((): void => {
+        hilog.info(DOMAIN, TAG, '%{public}s', 'logout complete');
+        onComplete();
+      });
+    } catch (e) {
+      onComplete();
+    }
+"""),
+        ('L3 不等 SDK 就回 onComplete', 'W11', F_SDK, """'logout complete');
+      onComplete();
+    });
+""", """'logout complete');
+    });
+    onComplete();
+"""),
+        ('L4 不调 Alibc.logout', 'W11', F_SDK, 'ns.Alibc.logout({ onComplete: onComplete }),', 'onComplete(),'),
+        ('L5 授权失败交成成功', 'W11', F_SDK, '      onFailure(code, msg);\n    });\n  }\n\n  logout',
+         "      onSuccess('x', '7200');\n    });\n  }\n\n  logout"),
+        ('L6 没初始化时授权不回报', 'W11', F_SDK, "      onFailure(AUTH_NOT_INIT, '');\n", ''),
+        ('L7 没有 context 不回报', 'W11', F_SDK, "      onFailure(INIT_NO_CONTEXT, '');\n", ''),
+        ('L8 init 失败不回报', 'W11', F_SDK, '        onFailure(code, msg);\n      }\n    });\n    // Promise',
+         '      }\n    });\n    // Promise'),
+        ('load 里的授权失败映射成成功', 'W11', F_SDK, 'onFailure: (code: string, msg: string): void => fail(code, msg)',
+         'onFailure: (code: string, msg: string): void => ok(code, msg)'),
+        ('init 成功不回报', 'W11', F_SDK, 'String(this.windowSet));\n        onSuccess();\n', 'String(this.windowSet));\n'),
+        ('AlibcCalls 换掉 logout', 'W11', F_SDK, '    this.logout = logout;\n',
+         '    this.logout = (onComplete: () => void): void => onComplete();\n'),
+        ('别处另调 Alibc.logout', 'W11', F_SDK, '    this.calls = calls;\n    const windowStage',
+         "    this.calls = calls;\n    void import('@ohos/alibc').then((m) => m.Alibc.logout({}));\n    const windowStage"),
     ]
 
     def copy_tree(self):
