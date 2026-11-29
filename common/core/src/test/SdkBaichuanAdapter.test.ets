@@ -243,16 +243,16 @@ export default function sdkBaichuanAdapterTest() {
       expect(a.supportsSdkToken()).assertTrue();
     });
 
-    it('i07_consent_withdrawal_logs_out_and_stops_using_sdk_in_this_process', 0, async () => {
+    it('i07_consent_withdrawal_without_opening_never_logs_out_and_stops_using_sdk_in_this_process', 0, async () => {
       const h: Harness = new Harness();
       const a: SdkBaichuanAdapter = await h.ready();
       expect(a.supportsSdkToken()).assertTrue();
       a.onConsentWithdrawn();
       await flush();
-      expect(h.port.count('logout')).assertEqual(1);
+      expect(h.port.count('logout')).assertEqual(0);
       expect(a.supportsSdkToken()).assertFalse();
       const box: Box = await h.start(a);
-      expect(kindOf(box)).assertEqual(BaichuanAuthResult.FAILED);
+      expect(kindOf(box)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       expect(h.port.count('authorize:')).assertEqual(0);
       // 本进程不再初始化（再同意要等下次冷启动）
       a.initialize();
@@ -272,19 +272,19 @@ export default function sdkBaichuanAdapterTest() {
     it('a01_preconditions_fail_without_calling_the_sdk', 0, async () => {
       const h: Harness = new Harness();
       const a: SdkBaichuanAdapter = await h.ready();
-      expect(kindOf(await h.start(a, ''))).assertEqual(BaichuanAuthResult.FAILED);
-      expect(kindOf(await h.start(a, '   '))).assertEqual(BaichuanAuthResult.FAILED);
+      expect(kindOf(await h.start(a, ''))).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
+      expect(kindOf(await h.start(a, '   '))).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       h.port.window = false;
-      expect(kindOf(await h.start(a))).assertEqual(BaichuanAuthResult.FAILED);
+      expect(kindOf(await h.start(a))).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       h.port.window = true;
       h.account = null;
-      expect(kindOf(await h.start(a))).assertEqual(BaichuanAuthResult.FAILED);
+      expect(kindOf(await h.start(a))).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       expect(h.port.count('authorize:')).assertEqual(0);
       expect(h.port.count('logout')).assertEqual(0);
       // 没就绪
       const other: Harness = new Harness();
       const notReady: SdkBaichuanAdapter = other.adapter();
-      expect(kindOf(await other.start(notReady))).assertEqual(BaichuanAuthResult.FAILED);
+      expect(kindOf(await other.start(notReady))).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       expect(other.port.events.length).assertEqual(0);
       // 对照：条件都满足时调 SDK（证明上面不是恒 FAILED 才绿）
       h.account = ACCOUNT;

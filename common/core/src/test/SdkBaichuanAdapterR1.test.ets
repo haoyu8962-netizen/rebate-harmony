@@ -1,5 +1,6 @@
-// HM-17（TB-APP-AUTH-HM）评审 r1 修复（D10-3882）：SdkBaichuanAdapter 与两个控制器补的用例。只加不改：原 SdkBaichuanAdapter.test.ets 一字
-// 未动，这里另起假端口（多了 init 的 Promise 结果、logout 抛错）与带诊断行、可拨墙钟的夹具。令牌、appKey、账号都是 fixture 假值。
+// HM-17（TB-APP-AUTH-HM）评审 r1 修复（D10-3882）：SdkBaichuanAdapter 与两个控制器补的用例。原 SdkBaichuanAdapter.test.ets 只按 #24
+// 改了 7 行（D10-3888 ① 六行 advance、D10-3890 一行单飞被拒的结局），这里另起假端口（多了 init 的 Promise 结果、logout 抛错）与带诊断行、
+// 可拨墙钟的夹具；夹具给 SdkBaichuanAdapterR2.test 共用。令牌、appKey、账号都是 fixture 假值。
 // - F1 初始化：Promise 给 true 或 onSuccess 谁先到就就绪；Promise 给 false、onFailure、15 秒没结论判失败，同意后那次只报一次、照常可重试
 //   1 次；失败（含超时）之后才到的成功照样就绪（D10-3888 ②）；
 // - F2 换人先 logout 最多等 10 秒：超时按 NOT_LAUNCHED，不拉起，诊断行 logout_ms=timeout；控制器按失败，但本会话不排除 sdk_token；
@@ -27,19 +28,22 @@ const OTHER_ACCOUNT: string = 'fixture-account-2002';
 /** 诊断行只许固定的小写英文、数字、空格和 :=_ （不含令牌、appKey、账号）。 */
 const DIAG_LINE: RegExp = /^[a-z0-9 :=_]+$/;
 
-class R1Init {
+export class R1Init {
   readonly onSuccess: () => void;
   readonly onFailure: (code: number, msg: string) => void;
   readonly onResolved: (started: boolean) => void;
+  readonly wanted: () => boolean;
 
-  constructor(onSuccess: () => void, onFailure: (code: number, msg: string) => void, onResolved: (started: boolean) => void) {
+  constructor(onSuccess: () => void, onFailure: (code: number, msg: string) => void, onResolved: (started: boolean) => void,
+    wanted: () => boolean) {
     this.onSuccess = onSuccess;
     this.onFailure = onFailure;
     this.onResolved = onResolved;
+    this.wanted = wanted;
   }
 }
 
-class R1Auth {
+export class R1Auth {
   readonly onSuccess: (accessToken: string, expireTime: string) => void;
   readonly onFailure: (code: string, msg: string) => void;
 
@@ -52,31 +56,41 @@ class R1Auth {
 const NO_INIT: R1Init = new R1Init((): void => {
 }, (_c: number, _m: string): void => {
 }, (_s: boolean): void => {
-});
+}, (): boolean => true);
 const NO_AUTH: R1Auth = new R1Auth((_t: string, _e: string): void => {
 }, (_c: string, _m: string): void => {
 });
 
-/** 假端口：记下每次调用，回调由测试触发。logout 默认当场完成；holdLogout 时挂起；throwLogout 时抛错。 */
-class R1Port implements BaichuanSdkPort {
+/** 假端口：记下每次调用，回调由测试触发。logout 默认当场完成；holdLogout 时挂起；throw* 时抛错。 */
+export class R1Port implements BaichuanSdkPort {
   readonly events: string[] = [];
   readonly inits: R1Init[] = [];
   readonly auths: R1Auth[] = [];
   readonly heldLogouts: (() => void)[] = [];
   holdLogout: boolean = false;
   throwLogout: boolean = false;
+  throwInit: boolean = false;
+  throwAuthorize: boolean = false;
+  readonly appKeys: string[] = [];
   window: boolean = true;
 
-  init(onSuccess: () => void, onFailure: (code: number, msg: string) => void, onResolved?: (started: boolean) => void): void {
+  init(onSuccess: () => void, onFailure: (code: number, msg: string) => void, onResolved: (started: boolean) => void,
+    wanted: () => boolean): void {
     this.events.push('init');
-    this.inits.push(new R1Init(onSuccess, onFailure, onResolved ?? ((_s: boolean): void => {
-    })));
+    this.inits.push(new R1Init(onSuccess, onFailure, onResolved, wanted));
+    if (this.throwInit) {
+      throw new Error('fixture init failure');
+    }
   }
 
-  authorize(_appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,
+  authorize(appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,
     onFailure: (code: string, msg: string) => void): void {
     this.events.push('authorize');
+    this.appKeys.push(appKey);
     this.auths.push(new R1Auth(onSuccess, onFailure));
+    if (this.throwAuthorize) {
+      throw new Error('fixture authorize failure');
+    }
   }
 
   logout(onComplete: () => void): void {
@@ -100,11 +114,11 @@ class R1Port implements BaichuanSdkPort {
   }
 }
 
-class R1Box {
+export class R1Box {
   result: BaichuanAuthResult | null = null;
 }
 
-class R1Harness {
+export class R1Harness {
   readonly port: R1Port = new R1Port();
   readonly timers: ManualTimers = new ManualTimers();
   readonly diag: string[] = [];
@@ -177,12 +191,12 @@ class R1Harness {
   }
 }
 
-function kindOf(box: R1Box): string {
+export function kindOf(box: R1Box): string {
   return box.result === null ? 'pending' : box.result.kind;
 }
 
 /** 授权失败的二选一里点【重试】→ 新的 open → 30101 → AuthSheet →【去授权】。 */
-async function retryAndAuthorize(f: SdkPurchaseFixture, state: string): Promise<void> {
+export async function retryAndAuthorize(f: SdkPurchaseFixture, state: string): Promise<void> {
   f.controller.retryPurchase();
   await flush();
   const opens: HeldCall[] = f.opens();
@@ -466,7 +480,7 @@ export default function sdkBaichuanAdapterR1Test() {
       h.account = OTHER_ACCOUNT;
       h.port.heldLogouts[0]();
       await flush();
-      expect(kindOf(box)).assertEqual(BaichuanAuthResult.FAILED);
+      expect(kindOf(box)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       expect(h.port.count('authorize')).assertEqual(0);
     });
 
@@ -482,11 +496,11 @@ export default function sdkBaichuanAdapterR1Test() {
           a.onConsentWithdrawn();
         }
         await flush();
-        expect(kindOf(box)).assertEqual(BaichuanAuthResult.FAILED);
+        expect(kindOf(box)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
         // 之后到的成功回调不交令牌：结局不改、不当晚到
         h.lastAuth().onSuccess(TOKEN, '7200');
         await flush();
-        expect(kindOf(box)).assertEqual(BaichuanAuthResult.FAILED);
+        expect(kindOf(box)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
         expect(box.result?.accessToken).assertEqual('');
         expect(h.late.length).assertEqual(0);
       }
@@ -520,7 +534,7 @@ export default function sdkBaichuanAdapterR1Test() {
       const a: SdkBaichuanAdapter = await h.ready();
       const box: R1Box = await h.start(a);
       await h.advance(BAICHUAN_LOGOUT_TIMEOUT_MILLIS * 2);
-      expect(kindOf(box)).assertEqual(BaichuanAuthResult.FAILED);
+      expect(kindOf(box)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       expect(h.port.count('logout')).assertEqual(1);
       expect(h.port.count('authorize')).assertEqual(0);
     });

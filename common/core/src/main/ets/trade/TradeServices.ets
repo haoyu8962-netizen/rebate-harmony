@@ -267,7 +267,7 @@ export class AuthStepResult {
   static readonly CREDENTIAL: string = 'credential';
   static readonly CANCELLED: string = 'cancelled';
   static readonly FAILED: string = 'failed';
-  /** 本端没能拉起授权（百川换人先 logout 超时 D10-3882 F2、单飞被拒 D10-3888 ③）：按失败处理，但不算这种方式失败（不记 failedMethod）。 */
+  /** 百川因本端原因没授权成（BaichuanAuthResult.NOT_LAUNCHED，D10-3926 ②）：按失败处理，但不算这种方式失败（不记 failedMethod）。 */
   static readonly NOT_LAUNCHED: string = 'not_launched';
   readonly kind: string;
   /** web_code / sdk_token。 */
@@ -349,15 +349,22 @@ export class TaobaoAuthOutcome {
   readonly result: ApiResult | null;
   /**
    * FAILED 时最后执行的那种方式（web_code / sdk_token；没执行任何方式就失败的为 null）：控制器据此记「本会话 sdk_token 失败过」
-   * （HM-17 plan §4.3 / §4.4，对齐 D10-3717 Q4）。其余结局为 null；百川没能拉起（AuthStepResult.NOT_LAUNCHED，D10-3882 F2）的 FAILED
+   * （HM-17 plan §4.3 / §4.4，对齐 D10-3717 Q4）。其余结局为 null；百川因本端原因没授权成（AuthStepResult.NOT_LAUNCHED）的 FAILED
    * 也是 null（不排除 sdk_token）。
    */
   readonly failedMethod: string | null;
+  /**
+   * CANCELLED 时最近一次拉起授权所用的授权上下文（30104 恢复过的是刷新回来的那份，不是 run 的 initial）：判取消之后晚到的令牌只能配这份的
+   * state（HM-17 评审 r2 N1，对齐安卓 D10-3889 F2）。其余结局为 null。
+   */
+  readonly attemptData: Record<string, Object> | null;
 
-  constructor(kind: string, result: ApiResult | null = null, failedMethod: string | null = null) {
+  constructor(kind: string, result: ApiResult | null = null, failedMethod: string | null = null,
+    attemptData: Record<string, Object> | null = null) {
     this.kind = kind;
     this.result = result;
     this.failedMethod = failedMethod;
+    this.attemptData = attemptData;
   }
 }
 
@@ -455,6 +462,8 @@ export class TaobaoAuthFlow {
     let recoveries: number = 0;
     let jumped: boolean = false;
     let lastMethod: string | null = null;
+    // 最近一次拉起授权所用的授权上下文（每次拉起前记；CANCELLED 的结局带上它，N1）
+    let attemptData: Record<string, Object> = data;
     while (true) {
       if (!this.alive()) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.ABANDONED);
@@ -470,15 +479,16 @@ export class TaobaoAuthFlow {
       }
       jumped = true;
       lastMethod = method;
+      attemptData = data;
       const step: AuthStepResult = await this.authorizeWith(method, data, state);
       if (!this.alive()) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.ABANDONED);
       }
       if (step.kind === AuthStepResult.CANCELLED) {
-        return new TaobaoAuthOutcome(TaobaoAuthOutcome.CANCELLED);
+        return new TaobaoAuthOutcome(TaobaoAuthOutcome.CANCELLED, null, null, attemptData);
       }
       if (step.kind === AuthStepResult.NOT_LAUNCHED) {
-        // 本端没能拉起（换人先 logout 超时、单飞被拒）：按授权失败，但不记这种方式，本会话不排除 sdk_token（D10-3882 F2、D10-3888 ③）
+        // 本端原因没授权成：按授权失败，但不记这种方式，本会话不排除 sdk_token（D10-3882 F2、D10-3888 ③、D10-3926 ②）
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED);
       }
       if (step.kind !== AuthStepResult.CREDENTIAL) {
@@ -514,9 +524,9 @@ export class TaobaoAuthFlow {
   }
 
   /**
-   * SDK 判了取消（超时兜底）之后晚到、发起页接手的 sdk_token 令牌（HM-17；D10-3738 Q1 乙、D10-3745）：用判取消那次授权上下文的 state
-   * 提交一次 bindings（新幂等键），不拉起任何授权。30104 也不恢复（恢复要再拉起授权，没有用户的那一下），原样交给调用方
-   * （REQUEST_FAILED）。令牌只进 bindings 请求体。
+   * SDK 判了取消（超时兜底）之后晚到、发起页接手的 sdk_token 令牌（HM-17；D10-3738 Q1 乙、D10-3745）：data 是判取消那次拉起所用的授权上下文
+   * （TaobaoAuthOutcome.attemptData；30104 恢复过的是刷新回来的那份，N1），用它的 state 提交一次 bindings（新幂等键），不拉起任何授权。
+   * 30104 也不恢复（恢复要再拉起授权，没有用户的那一下），原样交给调用方（REQUEST_FAILED）。令牌只进 bindings 请求体。
    */
   async submitLateToken(platform: string, data: Record<string, Object>, token: BaichuanAuthResult): Promise<TaobaoAuthOutcome> {
     if (!this.alive()) {

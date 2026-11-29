@@ -18,10 +18,12 @@ const TAG: string = 'TBAPPAUTH';
 const AUTH_BACK_SCHEME_PREFIX: string = 'taobaooauth';
 /** 授权浮层上显示的应用名（D10-3742 Q10）。 */
 const APP_NAME: string = '凑狸';
-/** 本端的初始化失败码（SDK 自己的是 1000 / 2000 / 3000 / 4000）：没有 UIAbilityContext、动态导入失败、init 的 Promise 给了 false。 */
+/**
+ * 本端的初始化失败码（SDK 自己的是 1000 / 2000 / 3000 / 4000）：没有 UIAbilityContext、动态导入或 init 调用失败。init 的 Promise 给 false
+ * 不用码，经 onResolved(false) 交适配层判失败。
+ */
 const INIT_NO_CONTEXT: number = -1;
 const INIT_IMPORT_FAILED: number = -2;
-const INIT_RESOLVED_FALSE: number = -3;
 /** SDK 没初始化就要授权时交回的码（与 SDK 的 AUTH_NOT_INIT 同义，适配层按 FAILED）。 */
 const AUTH_NOT_INIT: string = 'AUTH_NOT_INIT';
 
@@ -56,13 +58,17 @@ class AlibcSdkPort implements BaichuanSdkPort {
   private calls: AlibcCalls | null = null;
   /** 已把 windowStage 交给 SDK（Alibc.setAuthorizeWindowStage）。 */
   private windowSet: boolean = false;
+  /** 此刻还要不要用 SDK（init 时由适配层交来；撤回同意后恒 false，之后不再碰 SDK：评审 r2 N2）。没 init 过就是不用。 */
+  private wanted: () => boolean = (): boolean => false;
 
   constructor(context: () => common.UIAbilityContext | null, stage: () => window.WindowStage | null) {
     this.context = context;
     this.stage = stage;
   }
 
-  init(onSuccess: () => void, onFailure: (code: number, msg: string) => void, onResolved?: (started: boolean) => void): void {
+  init(onSuccess: () => void, onFailure: (code: number, msg: string) => void, onResolved: (started: boolean) => void,
+    wanted: () => boolean): void {
+    this.wanted = wanted;
     const context: common.UIAbilityContext | null = this.context();
     if (context === null) {
       hilog.warn(DOMAIN, TAG, 'init no context code=%{public}d', INIT_NO_CONTEXT);
@@ -132,9 +138,14 @@ class AlibcSdkPort implements BaichuanSdkPort {
   }
 
   private async load(context: common.UIAbilityContext, onSuccess: () => void,
-    onFailure: (code: number, msg: string) => void, onResolved?: (started: boolean) => void): Promise<void> {
+    onFailure: (code: number, msg: string) => void, onResolved: (started: boolean) => void): Promise<void> {
     // 动态导入：同意隐私、走到「联盟」初始化步骤时才加载 HSP（集成态 HSP 能否动态导入，锁内核）
     const ns = await import('@ohos/alibc');
+    if (!this.wanted()) {
+      // 导入期间撤回了同意：不再初始化（适配层那边已不可用，没有结论要交）
+      hilog.info(DOMAIN, TAG, '%{public}s', 'init skipped: consent withdrawn');
+      return;
+    }
     const calls: AlibcCalls = new AlibcCalls(
       (windowStage: window.WindowStage): void => ns.Alibc.setAuthorizeWindowStage(windowStage),
       (appKey: string, ok: (accessToken: string, expireTime: string) => void,
@@ -170,20 +181,19 @@ class AlibcSdkPort implements BaichuanSdkPort {
         onFailure(code, msg);
       }
     });
-    // Promise 的结果也交适配层：true 与 onSuccess 谁先到就就绪，false 判失败；都不来由适配层按 15 秒判失败（D10-3882 F1）
+    // Promise 的结果交适配层：true 与 onSuccess 谁先到就就绪，false 判失败；都不来由适配层按 15 秒判失败（D10-3882 F1）
     hilog.info(DOMAIN, TAG, 'init resolved=%{public}s', String(started));
     if (started) {
       succeed();
     }
-    if (onResolved !== undefined) {
-      onResolved(started);
-    } else if (!started) {
-      onFailure(INIT_RESOLVED_FALSE, '');
-    }
+    onResolved(started);
   }
 
-  /** 初始化成功：先把已存的 windowStage 交给 SDK，再由调用方置就绪（plan §4.5）。 */
+  /** 初始化成功：先把已存的 windowStage 交给 SDK，再由调用方置就绪（plan §4.5）。撤回同意之后才成功的：什么都不留、不交（N2）。 */
   private initSucceeded(calls: AlibcCalls): void {
+    if (!this.wanted()) {
+      return;
+    }
     this.calls = calls;
     const windowStage: window.WindowStage | null = this.stage();
     if (windowStage !== null) {
@@ -191,7 +201,11 @@ class AlibcSdkPort implements BaichuanSdkPort {
     }
   }
 
+  /** 把 windowStage 交给 SDK（只此一处）：撤回同意之后不再交（Ability 重建来的新 windowStage 也不交，N2）。 */
   private applyStage(calls: AlibcCalls, windowStage: window.WindowStage): void {
+    if (!this.wanted()) {
+      return;
+    }
     try {
       calls.setWindowStage(windowStage);
       this.windowSet = true;

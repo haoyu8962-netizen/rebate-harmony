@@ -570,6 +570,8 @@ export class OpenPurchaseController {
    */
   private lateChoice: PurchaseDialog | null = null;
   private lateContext: AuthContext | null = null;
+  /** 判取消那次拉起所用的授权上下文（30104 恢复过的是刷新回来的那份，不是 lateContext.data）：晚到令牌只配它的 state（评审 r2 N1）。 */
+  private lateData: Record<string, Object> | null = null;
   /**
    * 晚到令牌的 bindings 提交失败后给出的那个「授权结果查不到」弹层（D10-3772 (c)、D10-3794）：只在 onLateSdkToken 的失败分支置位，
    * 用户点它的【重试】时读一次即清；弹层一换（showDialog / hideDialog）也清。其它路径（普通 SDK 令牌、web_code、回前台查询）从不置位。
@@ -1317,6 +1319,7 @@ export class OpenPurchaseController {
         // 判取消（含 SDK 超时兜底）之后晚到的令牌只在这个二选一还在、用户没点时接手
         this.lateChoice = choice;
         this.lateContext = context;
+        this.lateData = outcome.attemptData;
       } else if (outcome.kind === TaobaoAuthOutcome.FAILED) {
         this.authFailed(context.platform);
       } else if (outcome.kind === TaobaoAuthOutcome.REQUEST_FAILED && outcome.result !== null) {
@@ -1339,8 +1342,8 @@ export class OpenPurchaseController {
   /**
    * SDK 判了取消（超时兜底）之后晚到的 sdk_token 令牌（HM-17；D10-3742 Q1、D10-3738 Q1 乙、D10-3745；适配层的 lateToken 经 AppTrade
    * 交到当前购买页，只在 UI 线程调）。返回 true 表示接手：
-   * - 判取消换成的二选一还显示、用户还没点任何一项：照常用那次授权上下文的 state 提交 bindings，二选一收起；提交期间 AuthSheet 为
-   *   busy（确认中，D10-3745 ②；鸿蒙没有 auth.confirming 文案，等价的现有状态是 busy）；绑定成功后不自动再发 open，只提示
+   * - 判取消换成的二选一还显示、用户还没点任何一项：照常用判取消那次拉起的授权上下文（30104 恢复过的是刷新回来的那份）
+   *   的 state 提交 bindings，二选一收起；提交期间 AuthSheet 为 busy（确认中，D10-3745 ②；鸿蒙没有 auth.confirming 文案，等价的现有状态是 busy）；绑定成功后不自动再发 open，只提示
    *   auth.taobao.completed_tap_again，用户再点一次购买（①）；bindings 失败走现有失败分支（②）；
    * - 用户已点【仍去购买（无返利）】或【重试】、已用返回键 / 遮罩关掉二选一（③）、页面已离开：一律丢弃，不存也不提交，返回 false。
    * 只接一次：接手或丢弃之后，同一个二选一不再接第二个令牌。
@@ -1348,9 +1351,11 @@ export class OpenPurchaseController {
   onLateSdkToken(token: BaichuanAuthResult): boolean {
     const choice: PurchaseDialog | null = this.lateChoice;
     const context: AuthContext | null = this.lateContext;
+    const data: Record<string, Object> | null = this.lateData;
     this.lateChoice = null;
     this.lateContext = null;
-    if (choice === null || context === null || this.left || this.s.dialog !== choice || !this.authLive(context)
+    this.lateData = null;
+    if (choice === null || context === null || data === null || this.left || this.s.dialog !== choice || !this.authLive(context)
       || token.kind !== BaichuanAuthResult.TOKEN || token.accessToken.length === 0) {
       return false;
     }
@@ -1360,7 +1365,7 @@ export class OpenPurchaseController {
     const flow: TaobaoAuthFlow = new TaobaoAuthFlow(this.d.api, this.d.webCode, this.d.baichuan, this.d.keyGenerator,
       (): (() => boolean) => this.ownerFor(context), (): boolean => this.authLive(context),
       (platform: string): string => this.d.ports.installed(platform), (): boolean => false);
-    flow.submitLateToken(context.platform, context.data, token).then((outcome: TaobaoAuthOutcome) => {
+    flow.submitLateToken(context.platform, data, token).then((outcome: TaobaoAuthOutcome) => {
       this.noteSdkFailure(outcome);
       if (!this.authLive(context)) {
         return;
@@ -2096,6 +2101,7 @@ export class OpenPurchaseController {
   private showDialog(dialog: PurchaseDialog): void {
     this.lateChoice = null;
     this.lateContext = null;
+    this.lateData = null;
     this.lateBindRetry = null;
     this.update((st: PurchaseState) => {
       st.dialog = dialog;
@@ -2105,6 +2111,7 @@ export class OpenPurchaseController {
   private hideDialog(): void {
     this.lateChoice = null;
     this.lateContext = null;
+    this.lateData = null;
     this.lateBindRetry = null;
     if (this.s.dialog !== null) {
       this.update((st: PurchaseState) => {

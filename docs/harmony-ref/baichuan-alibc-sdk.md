@@ -15,7 +15,7 @@
 
 ## 一、导入方式
 
-- 只在真绑定一个文件里用，**动态导入**：`AlibcSdkPort` 的私有方法 `load()` 里 `await import('@ohos/alibc')`（真绑定:137）。
+- 只在真绑定一个文件里用，**动态导入**：`AlibcSdkPort` 的私有方法 `load()` 里 `await import('@ohos/alibc')`（真绑定:143）。
   模块顶层没有 `import` / `import type`，同意隐私之前 HSP 的模块代码不会执行（硬规则 5）。导入结果的 `Alibc.*` 包成闭包存在文件内的 `AlibcCalls`，
   本文件不写 SDK 的任何类型名。
 - `load()` 由 `init` 调；`init` 只经 `AppTrade.initializeUnionSdk()` → `PrivacyGate.onConsented()` 的「联盟」步骤调到（`AppPrivacy.ets` 登记该步骤）。
@@ -24,7 +24,10 @@
   「product=staging、`-p couliBaichuan=on`、SDK 目录摘要核对通过」三条都满足时，把 staging target 的 `src/baichuan_stub` 换成 `src/baichuan_sdk`；
   依赖 `"@ohos/alibc": "file:…tgz"` 只写进该脚本自己镜像里的 `entry/oh-package.json5`，仓库内任何 `oh-package*.json5` 都不出现它（D10-3742 Q3 / Q4）。
   Release（product=default）和整轮的 Debug / Staging 一律编桩 `src/baichuan_stub`（Q8）。
-- 导入失败、`init` 抛错或 Promise 被拒：真绑定按本端码 -2 交回初始化失败；没有 UIAbilityContext 为 -1；`init` 的 Promise 给 `false` 为 -3。
+- 导入失败、`init` 抛错或 Promise 被拒：真绑定按本端码 -2 交回初始化失败；没有 UIAbilityContext 为 -1；`init` 的 Promise 给 `false` 不用码，
+  经 `onResolved(false)` 交适配层判失败。
+- **撤回同意之后不再碰 SDK**（本进程内）：适配层把 `wanted()` 随 `init` 交给真绑定，撤回后恒 false。导入期间撤回的不再调 `Alibc.init`；`init` 已经
+  发出、撤回后才成功的不置就绪、不交 windowStage；之后 Ability 重建来的新 windowStage 也不交。已发出的 `init` 取消不了。接线由 test_hm17 的 W7 钉。
 
 ## 二、用到的接口（6 个）
 
@@ -32,10 +35,10 @@
 
 | 接口 | 签名（改写） | 本 App 的用法 | 出处 |
 | --- | --- | --- | --- |
-| `Alibc.init` | `static init(option: { context: UIAbilityContext; onSuccess?: () => void; onFailure?: (code: number, msg: string) => void }): Promise<boolean>` | 异步初始化。**必须是 UIAbilityContext**（AppTrade.start 存下的那一个），不是 ApplicationContext。Promise 给 `true` 或 `onSuccess` 谁先到就就绪；Promise 给 `false`、`onFailure`、15 秒都没结论判失败；失败（含超时）之后才到的成功照样就绪（D10-3882、D10-3888） | HAR `src/main/ets/alibcnbtrade/Alibc.d.ets`:16；参数 HAR `src/main/ets/alibccommon/base/model/AlibcInitOption.d.ets`:2-6 |
-| `Alibc.setAuthorizeWindowStage` | `static setAuthorizeWindowStage(windowStage: window.WindowStage): void` | 授权浮层画在这个 windowStage 的子窗口里，`authorize` 之前必须交过。`EntryAbility.onWindowStageCreate` 只存引用（`BaichuanVariant.setWindowStage`），**初始化成功后**才交给 SDK；之后 Ability 重建来了新的 windowStage，SDK 已初始化就马上再交。抛错时记「窗口没就绪」，适配层不走 SDK 授权 | Alibc.d.ets:50（要求先调的说明 :46-49）；BC:121845:248-257 |
+| `Alibc.init` | `static init(option: { context: UIAbilityContext; onSuccess?: () => void; onFailure?: (code: number, msg: string) => void }): Promise<boolean>` | 异步初始化。**必须是 UIAbilityContext**（AppTrade.start 存下的那一个），不是 ApplicationContext。Promise 给 `true` 或 `onSuccess` 谁先到就就绪；Promise 给 `false`、`onFailure`、15 秒都没结论判失败；超时之后才到的成功照样就绪；`onFailure` 之后只有 `onSuccess` 能翻回就绪，Promise `true` 不能；只有 Promise `true`、之后又来 `onFailure` 的退回未就绪（D10-3882、D10-3888、D10-3926、D10-3933） | HAR `src/main/ets/alibcnbtrade/Alibc.d.ets`:16；参数 HAR `src/main/ets/alibccommon/base/model/AlibcInitOption.d.ets`:2-6 |
+| `Alibc.setAuthorizeWindowStage` | `static setAuthorizeWindowStage(windowStage: window.WindowStage): void` | 授权浮层画在这个 windowStage 的子窗口里，`authorize` 之前必须交过。`EntryAbility.onWindowStageCreate` 只存引用（`BaichuanVariant.setWindowStage`），**初始化成功后**才交给 SDK；之后 Ability 重建来了新的 windowStage，SDK 已初始化就马上再交；撤回同意之后都不交。抛错时记「窗口没就绪」，适配层不走 SDK 授权 | Alibc.d.ets:50（要求先调的说明 :46-49）；BC:121845:248-257 |
 | `Alibc.authorize` | `static authorize(option: { appName: string; appLogoSrc: Resource; appKey: string; onSuccess?: (p: { accessToken: string; expireTime: string }) => void; onFailure?: (code: string, msg: string) => void }): void` | appName 用常量「凑狸」（D10-3742 Q10），图标 `$r('app.media.startIcon')`（PNG，分层图标是 json，SDK 未必画得了），每次授权时现取。appKey 由调用方传入（服务端下发的 `sdk_app_key`），**不用** `Alibc.getAppKey()`。onSuccess 的形参不标类型，靠上下文推断 | Alibc.d.ets:55；参数 HAR `src/main/ets/alibccommon/base/model/AlibcAuthOption.d.ets`:1-11 |
-| `Alibc.logout` | `static logout(option: { onComplete?: () => void }): void` | 清 SDK 里的淘宝登录态。账号标记只放内存（Q13）：冷启动后第一次授权、账号变了、会话结束、撤回同意都先 logout。换人先 logout 最多等 10 秒（`BAICHUAN_LOGOUT_TIMEOUT_MILLIS`，与安卓 D10-3815 同值），超时不拉起浮层、也不排除 sdk_token，诊断日志记 `logout_ms=timeout`，回来的记 `logout_ms=<毫秒>`。SDK 没初始化过时真绑定不调它，直接抛错交适配层按「没能确认清掉」处理 | Alibc.d.ets:44；参数 HAR `src/main/ets/alibccommon/base/model/AlibcLoginOption.d.ets`:12-14 |
+| `Alibc.logout` | `static logout(option: { onComplete?: () => void }): void` | 清 SDK 里的淘宝登录态。账号标记只放内存（Q13）：冷启动后第一次授权、账号变了都先 logout；会话结束、撤回同意时，本进程调起过授权（调过 `authorize`）才 logout 一次，没调起过、或只做过换人先 logout 的不调（D10-3927，同安卓；那种情况磁盘上以前进程留下的百川登录态不清，下一次授权会先 logout）；撤回之后再来的会话结束不再调。换人先 logout 最多等 10 秒（`BAICHUAN_LOGOUT_TIMEOUT_MILLIS`，与安卓 D10-3815 同值），超时不拉起浮层、也不排除 sdk_token，诊断日志记 `logout_ms=timeout`，回来的记 `logout_ms=<毫秒>`。SDK 没初始化过时真绑定不调它，直接抛错交适配层按「没能确认清掉」处理 | Alibc.d.ets:44；参数 HAR `src/main/ets/alibccommon/base/model/AlibcLoginOption.d.ets`:12-14 |
 | `Alibc.onNewWant` | `static onNewWant(want: Want): boolean` | 只在 `EntryAbility.onNewWant`（热启动）第一行经 `BaichuanVariant.onNewWant` 调：core 的 `BaichuanWant.forwardToSdk` 判定 uri 的 scheme 以 `taobaooauth` 开头、且 SDK 已就绪时才交；返回 true 就不再走现有的启动参数、深链和分享。冷启动 `onCreate` 的回跳不交 SDK（Q5、D10-3762 (5)）。抛错按 false | Alibc.d.ets:22；BC:121845:199-203 |
 | （初始化码、授权码） | 见第三节 | 码映射在 core 的 `SdkBaichuanAdapter` | — |
 
@@ -51,14 +54,17 @@
 | 2000 | 网关（MTOP）初始化失败 |
 | 3000 | 埋点（UT）初始化失败 |
 | 4000 | 登录组件初始化失败 |
-| -1 / -2 / -3 | 本端码，不是 SDK 的：没有 UIAbilityContext / 动态导入或 init 调用失败 / init 的 Promise 给了 false |
+| -1 / -2 | 本端码，不是 SDK 的：没有 UIAbilityContext / 动态导入或 init 调用失败 |
 
 初始化失败（Promise 给 `false`、`onFailure`、15 秒没结论）时 sdk_token 方式不可用、走兜底；`sdk_init_failed` 按下面两种情况报（BR-ATTR-27）：
 
 - 同意隐私后的那次初始化失败：经适配层 `onInitFailed` 报 phase=startup，同一进程只报一次（同一次初始化的失败只认一次，超时之后才到的失败不再报）；
 - 下一次 sdk 步骤前的那 1 次重试失败：不经 `onInitFailed`，由外跳执行器按 `retryInitIfFailed()` 的返回值报 phase=purchase。
 - 超时（15 秒，`BAICHUAN_INIT_TIMEOUT_MILLIS`）：诊断日志打 `init timeout init_ms=15000: failed`，照上面两种情况报。
-- 失败（超时、`onFailure`、Promise 给 `false`）之后才到的成功照样置就绪，打 `init late success after failure: ready`；已报过的失败不撤回（D10-3888）。
+- 失败之后才到的成功照样置就绪，打 `init late success after failure: ready`；已报过的失败不撤回（D10-3888）。`onFailure` 之后只认 `onSuccess`，
+  Promise `true` 不认，打 `init promise true after failure: ignored`（D10-3933）。
+- Promise 先给 `true`、之后又来 `onFailure`：退回未就绪，打 `init failure after promise true: not ready`，没报过的照报一次，照现有的那 1 次重试；
+  `onSuccess` 到过之后的失败不推翻（D10-3926）。已开着的授权浮层不收：成功照收，失败码按 NOT_LAUNCHED（D10-3933）。
 
 授权失败码（`onFailure` 的 `code: string`），HAR `src/main/ets/alibctradebiz/auth/AlibcAuth.d.ets`:3-9，含义据 BC:121845:333-343：
 
@@ -95,7 +101,7 @@
 4. **不导出的类型只能写对象字面量**：授权参数、成功参数、初始化参数、登出参数、`AlibcInitCode`、`AlibcAuthCallbackCode` 都不在 `Index.d.ets` 里。
    参数靠调用处上下文定类型，回调形参不标类型；错误码按字面量比。不改成 `ESObject`（等于 any，碰硬规则 3），也不改成静态 import。
 5. **诊断日志**：hilog 标签 `TBAPPAUTH`，只打码值、长度和格式（`token_len`、`msg_len`、`expire=digits:N / other:N`），**不打令牌，也不打 msg 原文**。
-   `tools/ci/hm17/test_hm17.py` 的 s05 钉住。官方示例把令牌和 msg 打进 public 日志，不照抄。
+   `tools/ci/hm17/test_hm17.py` 的 s05 钉住（hilog 与 console 的实参都看，含模板串的 `${…}`）。官方示例把令牌和 msg 打进 public 日志，不照抄。
 6. **调用点只在真绑定**：产品源码集里 `entry/src/baichuan_sdk/` 以外不得出现 `@ohos/alibc` 或 `Alibc.`（含空白、可选链、跨行写法，test_hm17 s01）。
    HM-LINT-4 的正则不认 `Alibc?.init(` 这类可选链，靠 s01 和真绑定内的接线测试兜底（FU-HM-LINT-OPTIONAL-CHAIN，D10-3865）；不要用可选链调 SDK。
 7. **Release 不含 SDK**：release-scan 对 Release 制品「只禁 Release」地拦 `@ohos/alibc`、`taobaooauth`、`tbaccount34692017`、`TBAPPAUTH`、`AlibcSdkPort`、
@@ -111,10 +117,10 @@
 
 | 接口 | @since | 声明位置 | 本单用法 | 仓库先例 |
 | --- | --- | --- | --- | --- |
-| `window.WindowStage` | 9（末段 11） | `api/@ohos.window.d.ts`:9234 | **只存引用、原样交给 SDK**，百川代码里不调它的任何方法（`BaichuanVariant.setWindowStage`，真绑定:240；桩里是空操作） | `EntryAbility.onWindowStageCreate`（`entryability/EntryAbility.ets`:187） |
-| `Want.uri` | 9（末段 11） | `api/@ohos.app.ability.Want.d.ts`:137 | 读 `want.uri` 交 core `BaichuanWant.forwardToSdk` 判是不是授权回跳（真绑定:253）；整个 want 原样交 `Alibc.onNewWant` | `routing/AppRouting.ets`:222（深链只取 uri） |
+| `window.WindowStage` | 9（末段 11） | `api/@ohos.window.d.ts`:9234 | **只存引用、原样交给 SDK**，百川代码里不调它的任何方法（`BaichuanVariant.setWindowStage`，真绑定:254；桩里是空操作） | `EntryAbility.onWindowStageCreate`（`entryability/EntryAbility.ets`:187） |
+| `Want.uri` | 9（末段 11） | `api/@ohos.app.ability.Want.d.ts`:137 | 读 `want.uri` 交 core `BaichuanWant.forwardToSdk` 判是不是授权回跳（真绑定:267）；整个 want 原样交 `Alibc.onNewWant` | `routing/AppRouting.ets`:222（深链只取 uri） |
 | `common.UIAbilityContext` | 9（末段 11） | `api/application/UIAbilityContext.d.ts`:66 | 作为 `Alibc.init` 的 context 原样传入 | `clientcore/AppClientCore.ets`:74 等 |
-| 动态导入 `import('<字面量>')` | 语言特性，无 @since | 见下 | 真绑定:137 `await import('@ohos/alibc')` | `entry/src/ohosTest/ets/testrunner/OpenHarmonyTestRunner.ets`:11（测试源码集） |
+| 动态导入 `import('<字面量>')` | 语言特性，无 @since | 见下 | 真绑定:143 `await import('@ohos/alibc')` | `entry/src/ohosTest/ets/testrunner/OpenHarmonyTestRunner.ets`:11（测试源码集） |
 
 动态导入的支持情况（查的是自带 SDK 的构建工具，不是 API 声明；集成态 HSP 能不能这样导入，仍要锁内带包构建和真机确认）：
 

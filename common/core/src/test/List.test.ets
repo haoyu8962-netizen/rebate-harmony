@@ -173,6 +173,7 @@ import authSdkExclusionTest from './AuthSdkExclusion.test';
 import authSdkLateTokenTest from './AuthSdkLateToken.test';
 import baichuanWantTest from './BaichuanWant.test';
 import sdkBaichuanAdapterR1Test from './SdkBaichuanAdapterR1.test';
+import sdkBaichuanAdapterR2Test from './SdkBaichuanAdapterR2.test';
 
 export default function testsuite() {
   // APP-10b R1-04：向量接线的脚本端口与帧数据只在测试源码集，登记用例前注入生产的接线入口。
@@ -378,4 +379,6 @@ export default function testsuite() {
   baichuanWantTest();
   // HM-17 评审 r1 修复（#24 只加；D10-3882）：初始化与 logout 的上限、五条安全分支、回调后再核账号、晚到令牌随被接受的那次、1100 毫秒间隔。
   sdkBaichuanAdapterR1Test();
+  // HM-17 评审 r2 修复（NATIVE/TB-APP-AUTH-HM/review-r2.md）：30104 恢复后的晚到令牌、撤回后不碰 SDK、补的不等价变异用例
+  sdkBaichuanAdapterR2Test();
 }

@@ -9,14 +9,15 @@ LintHmLint4 与 Wiring 两组另用 tools/ci/lint.py 的解析链（node + 鸿�
   s02 仓库内任何 oh-package*.json5 都不得出现 @ohos/alibc（SDK 依赖只在带包镜像里加，D10-3742 Q3）
   s03 .gitignore 有 *.hsp、*.har、alibc*.tgz、/vendor/、**/yw_1222*.jpg
   s04 git ls-files 里没有 hsp / har / alibc tgz / 根 vendor/ / 安全图片 yw_1222*（不分大小写；提交 6 起 yw_1222* 不限 .jpg）
-  s05 entry/src/baichuan_sdk 里 hilog 的参数不含令牌与 msg 原文（只许 .length）
+  s05 entry/src/baichuan_sdk 里 hilog 与 console 的参数不含令牌与 msg 原文（只许 .length；模板串里的 ${…} 也看，评审 r2 N7）；
+      先赋给别的名字再打不认，靠评审
   以上在现在的树上就该过（守卫）；ScannerSelfTest 用合成树证明这几条扫描有牙齿（提交 6 起 s01 按全文找、认空白与 ?.，s04 有反例；
-  t06 是模块根 Index.ets 的反例）。
+  t06 是模块根 Index.ets 的反例；t07 是 s05 的 console 与模板串反例）。
 - StagingAbcCheck（评审 r1 F8）：tools/vendor/hm-baichuan-staging.sh「核产物」那段 Python 原样取出，对合成 hap 跑：modules.abc 里没有
   entry/src/baichuan_sdk/ 的记录必须判失败（不再只打 WARN）。
 - LintHmLint4（提交 6，D10-3742 Q2）：lint.py HM-LINT-4 补上 Alibc、只放行 entry/src/baichuan_sdk/ets/variant/BaichuanVariant.ets 一个完整路径。
   lint-fixtures/HM-LINT-4 的报告逐条对文件与行号；放行样例单独成树以 0 退出；同名文件换目录、同目录换文件名、路径后缀相同都照报；
-  放行文件里别的 SDK 照报；新正则保住旧正则的全部命中（不放宽）；真实绑定文件只靠这条放行才不报（挪到桩目录就报第 153 行附近那一处）。
+  放行文件里别的 SDK 照报；新正则保住旧正则的全部命中（不放宽）；真实绑定文件只靠这条放行才不报（挪到桩目录就报它的那一处 Alibc.init）。
 - Wiring（提交 6，D10-3742 Q2 接线测试）：真绑定里的 Alibc.init 只在同意之后可达——
   W1 Alibc.init 与 import('@ohos/alibc') 只在 AlibcSdkPort.load，load 只由 AlibcSdkPort.init 调，本文件不自己调端口 init，端口类不导出；
   W2 core 适配层只在 startInit 调 port.init，startInit 只由 initialize / retryInitIfFailed 调，两处都先看撤回，重试只在失败过之后，
@@ -24,7 +25,17 @@ LintHmLint4 与 Wiring 两组另用 tools/ci/lint.py 的解析链（node + 鸿�
   W3 产品源码里 .initialize 只出现在 AppTrade.initializeUnionSdk 与 InitiatorBaichuan.initialize（照转）；
   W4 initializeUnionSdk 只有一处引用：AppPrivacy 里 registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk())；
   W5 PrivacyGate 的步骤表私有，只在 onConsented 里按名执行（设备注册另走 DEVICE_REGISTER），onConsented 第一句就是「没同意当前版本就返回」。
-  WiringSelfTest 把这 5 个真实文件抄进临时树，逐条做变异（提前 init、静态 import、别处调 load / startInit / port.init、去掉守卫、挂错步骤…），
+  W6（评审 r2 N5，D10-3738 Q1 乙）AppTrade 的晚到令牌转发：InitiatorBaichuan.authorize 整段必须把 this.lateSink 交给 authorizeFor；接收方缺省与
+     release 后恒 false；购买页的包装必须交给 PurchaseDeps、接到 controller.onLateSdkToken，页面出栈时 release；
+  W7（评审 r2 N2）真绑定在撤回同意之后不碰 SDK：wanted 只由 init 存下、缺省 false；动态导入回来先问再 Alibc.init；initSucceeded、applyStage
+     第一句先问；setWindowStage 只在 applyStage 调。
+  W8（D10-3927）前后台转发：EntryAbility.onForeground / onBackground 无条件各调一次 AppTrade.onAppForeground / onAppBackground，那两处无条件调
+     baichuanForeground(true / false)，baichuanForeground 整段转给 SdkBaichuanAdapter（断了超时兜底、「在后台不拉起」都静默失效）；
+  W9（D10-3927）会话结束三根线：EntryAbility.onCreate → AppTrade.start → composeBaichuan 整段（切环境清理项、撤回同意、AppLogin 会话结束通知），
+     BaichuanSessionCleaner.clean → onSessionReset，AppLogin 的 SessionEndNotifyingHost 真的在用、会转给 AppLogin.sessionEnded；
+  W10（D10-3927）EntryAbility：onNewWant 第一句先问 BaichuanVariant.onNewWant、别处不调（冷启动回跳不交 SDK，D10-3742 Q5）；
+     onWindowStageCreate 无条件先把 windowStage 交给 BaichuanVariant 再装首页。
+  WiringSelfTest 把这 7 个真实文件抄进临时树，逐条做变异（提前 init、静态 import、别处调 load / startInit / port.init、去掉守卫、挂错步骤…），
   每个变异都必须报出对应的 Wn；不变异时 0 条。
 - ModuleSurface：tools/ci/hm17/check_module_surface.py 的合成正例与反例（合成 .hap，只放 module.json）。
   先红：骨架只打印不判，反例（期望退出 1 并报 Mx）在骨架上由断言变红；正例与用法错误在骨架上就绿。
@@ -54,7 +65,7 @@ SDK_MARK_RE = re.compile(r'@ohos/alibc|\bAlibc\s*(?:\?\s*)?\.')
 GITIGNORE_LINES = ['*.hsp', '*.har', 'alibc*.tgz', '/vendor/', '**/yw_1222*.jpg']
 # 提交 6 收紧：不分大小写；安全图片 yw_1222* 不限扩展名（任务书 c6 第 5 条）。tools/vendor/ 不是根 vendor/，不算。
 TRACKED_FORBIDDEN_RE = re.compile(r'(\.hsp$|\.har$|(^|/)alibc[^/]*\.tgz$|^vendor/|(^|/)yw_1222[^/]*$)', re.IGNORECASE)
-HILOG_RE = re.compile(r'\bhilog\s*\.\s*\w+\s*\(')
+LOG_CALL_RE = re.compile(r'\b(?:hilog|console)\s*(?:\?\s*)?\.\s*\w+\s*\(')
 SECRET_IDENT_RE = re.compile(r'\b([A-Za-z_$][\w$]*)\b(\s*\.\s*length\b)?')
 
 
@@ -188,11 +199,15 @@ def call_args(code, start):
 
 
 def drop_string_literals(text):
-    return re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`", "''", text)
+    """字符串字面量换成 ''；模板串里的 ${…} 是代码，留下来照看。"""
+    def drop(m):
+        s = m.group(0)
+        return "''" + (' '.join([''] + re.findall(r'\$\{([^}]*)\}', s)) if s[0] == '`' else '')
+    return re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`", drop, text)
 
 
 def scan_hilog_secrets(root):
-    """s05：baichuan_sdk 里 hilog 的实参里有令牌 / msg（标识符含 token，或是 msg / message），只许取 .length。"""
+    """s05：baichuan_sdk 里 hilog / console 的实参里有令牌 / msg（标识符含 token，或是 msg / message），只许取 .length。"""
     hits = []
     base = root / SDK_DIR
     if not base.is_dir():
@@ -201,7 +216,7 @@ def scan_hilog_secrets(root):
         if p.suffix not in ('.ets', '.ts'):
             continue
         code = strip_comments(p.read_text(encoding='utf-8', errors='replace'))
-        for m in HILOG_RE.finditer(code):
+        for m in LOG_CALL_RE.finditer(code):
             args = drop_string_literals(call_args(code, m.end()))
             for ident in SECRET_IDENT_RE.finditer(args):
                 name, length = ident.group(1), ident.group(2)
@@ -324,6 +339,20 @@ class ScannerSelfTest(unittest.TestCase):
         })
         self.assertEqual(scan_sdk_marks(root), ['common/core/Index.ets:2', 'common/designsystem/Brand.ets:2',
                                                 'features/home/Index.ets:2'])
+
+    def test_t07_console_and_template_secrets(self):
+        # 评审 r2 N7：console 打令牌 / msg 也算；模板串里的 ${…} 也看；只打长度、只在字面文字里提到、注释里的不算。
+        root = self.tree({'entry/src/baichuan_sdk/ets/variant/BaichuanVariant.ets': (
+            "console.info('auth ok ' + accessToken);\n"
+            "console.error(`fail ${code} ${msg}`);\n"
+            "hilog.info(D, T, `token ${r.accessToken}`);\n"
+            "console\n  .log(JSON.stringify(result.token));\n"
+            "console.info('token and msg in text only', accessToken.length, code);\n"
+            "console.info(`token len ${accessToken.length}`);\n"
+            "// console.info(accessToken);\n"
+            "myconsole.info(accessToken);\n")})
+        self.assertEqual(scan_hilog_secrets(root), [SDK_DIR + 'ets/variant/BaichuanVariant.ets:%d %s' % h for h in (
+            (1, 'accessToken'), (2, 'msg'), (3, 'accessToken'), (4, 'token'))])
 
 
 # ---------------------------------------------------------------------------------------------------- 评审 r1 F8：带包脚本核产物
@@ -512,7 +541,7 @@ class LintHmLint4(unittest.TestCase):
         self.assertGreaterEqual(old_total, 10)
 
     def test_l07_real_binding_relies_on_the_allowance(self):
-        # 真实绑定文件：在放行路径上不报；原样挪到桩目录就报出它的那一处 Alibc.init（c4 交回预计第 153 行附近）。
+        # 真实绑定文件：在放行路径上不报；原样挪到桩目录就报出它的那一处 Alibc.init。
         real = (ROOT / ALLOWED_INIT_FILE).read_text(encoding='utf-8')
         want = sorted({real.count('\n', 0, m.start()) + 1 for m in re.finditer(r'\bAlibc\s*\.\s*init\s*\(', real)})
         self.assertEqual(len(want), 1, want)
@@ -531,7 +560,9 @@ F_ADAPTER = 'common/core/src/main/ets/tradejump/SdkBaichuanAdapter.ets'
 F_TRADE = 'entry/src/main/ets/trade/AppTrade.ets'
 F_PRIVACY = 'entry/src/main/ets/privacy/AppPrivacy.ets'
 F_GATE = 'common/core/src/main/ets/privacy/PrivacyGate.ets'
-WIRING_FILES = [F_SDK, F_ADAPTER, F_TRADE, F_PRIVACY, F_GATE]
+F_ABILITY = 'entry/src/main/ets/entryability/EntryAbility.ets'
+F_LOGIN = 'entry/src/main/ets/login/AppLogin.ets'
+WIRING_FILES = [F_SDK, F_ADAPTER, F_TRADE, F_PRIVACY, F_GATE, F_ABILITY, F_LOGIN]
 _IDENT = r'[A-Za-z_$][\w$]*'
 CLASS_RE = re.compile(r'\bclass\s+(' + _IDENT + r')')
 METHOD_RE = re.compile(r'(?m)^[ \t]*(?:(?:export|private|public|protected|static|async|readonly|override|get|set)\s+)*'
@@ -546,6 +577,23 @@ UNION_REGISTRATION_RE = re.compile(r'registerInitStep\s*\(\s*PrivacyInitSteps\s*
 WITHDRAWN_GUARD = r'if\s*\(\s*this\.withdrawn\s*\)\s*\{\s*return\s+false\s*;\s*\}'
 FAILED_GUARD = (r'if\s*\(\s*this\.initState\s*!==\s*SdkBaichuanAdapter\.INIT_FAILED\s*\|\|\s*this\.retried\s*\)\s*\{\s*'
                 r'return\s+false\s*;\s*\}')
+# W6 / W7 / W8 / W9 的整段钉值（去空白后逐字比；注释不算）。
+LATE_FORWARD_BODY = ('constinner:BaichuanAdapter=this.inner;if(innerinstanceofSdkBaichuanAdapter){'
+                     'return(innerasSdkBaichuanAdapter).authorizeFor(appKey,alive,'
+                     '(token:BaichuanAuthResult):boolean=>this.lateSink(token));}returninner.authorize(appKey,alive);')
+NO_SINK = '(_t:BaichuanAuthResult):boolean=>false;'
+APPLY_STAGE_HEAD = 'if(!this.wanted()){return;}try{calls.setWindowStage(windowStage);this.windowSet=true;}catch(e){'
+INIT_SUCCEEDED_HEAD = 'if(!this.wanted()){return;}this.calls=calls;'
+FOREGROUND_BODY = ('constcore:BaichuanAdapter=this.baichuan;if(!(coreinstanceofSdkBaichuanAdapter)){return;}'
+                   'constsdk:SdkBaichuanAdapter=coreasSdkBaichuanAdapter;'
+                   'if(foreground){sdk.onAppForeground();}else{sdk.onAppBackground();}')
+COMPOSE_BODY = ('if(this.baichuanComposed){return;}this.baichuanComposed=true;'
+                'AppConfig.cleaners.register(newBaichuanSessionCleaner(this.baichuan));'
+                "AppConfig.cleaners.setOnWithdrawal('baichuan_consent',():void=>this.baichuan.onConsentWithdrawn());"
+                'AppLogin.sessionEnded=():void=>this.baichuan.onSessionReset();')
+SESSION_ENDED_HEAD = 'super.sessionEnded();try{AppLogin.sessionEnded();}catch(e){'
+LOAD_HEAD = ("constns=awaitimport('@ohos/alibc');if(!this.wanted()){"
+             "hilog.info(DOMAIN,TAG,'%{public}s','initskipped:consentwithdrawn');return;}")
 CONSENT_GUARD = (r'\s*if\s*\(\s*this\.effectiveDecision\(\)\s*!==\s*PrivacyDecision\.CONSENTED\s*\|\|\s*'
                  r'this\.stage\s*!==\s*PrivacyPromptStage\.NONE\s*\)\s*\{\s*return\s*;\s*\}')
 
@@ -567,6 +615,7 @@ class Lexed:
                 pairs[stack.pop()] = pos
         if stack:
             raise ValueError('%s: 花括号配不上' % rel)
+        self.pairs = pairs
         self.scopes = []  # (kind, name, name_pos, open, close)
         code = self.code
         for m in CLASS_RE.finditer(code):
@@ -615,6 +664,22 @@ class Lexed:
                 out.append((o, c))
         return out
 
+    def unconditional(self, body, pattern):
+        """body（开、闭花括号位置）的最外层语句里 pattern 出现的位置：不在内层花括号里，也不是 if (…) / else / => 的单句，之前没有 return / throw
+        （嵌套的箭头函数体里的不算）。"""
+        out = []
+        o, c = body
+        for m in re.finditer(pattern, self.code[o + 1:c]):
+            pos = o + 1 + m.start()
+            inner = max(x for x, y in self.pairs.items() if x < pos < y)
+            before = self.code[o + 1:pos]
+            leaves = [o + 1 + r.start() for r in re.finditer(r'\b(?:return|throw)\b', before)]
+            leaves = [r for r in leaves if not any(o < x < r < y and self.code[:x].rstrip().endswith('=>')
+                                                   for x, y in self.pairs.items())]
+            if inner == o and (not before.strip() or before.rstrip()[-1] in ';{}') and not leaves:
+                out.append(pos)
+        return out
+
     def definition_starts(self, name):
         return {p for kind, n, p, _, _ in self.scopes if kind == 'method' and n == name}
 
@@ -650,7 +715,7 @@ def wiring_violations(root):
     lexed, bad = lex_files(root, WIRING_FILES + product)
     if bad:
         return bad
-    sdk, adapter, trade, privacy, gate = (lexed[r] for r in WIRING_FILES)
+    sdk, adapter, trade, privacy, gate, ability, login = (lexed[r] for r in WIRING_FILES)
 
     def only_in(src, pattern, allowed, code, what, need=1):
         n = 0
@@ -689,7 +754,7 @@ def wiring_violations(root):
     only_in(adapter, r'\bport\s*\??\.\s*init\s*\(', start_init, 'W2a', 'port.init 调用')
     for rel in product:
         only_in(lexed[rel], r'\bport\s*\??\.\s*init\s*\(', set(), 'W2a', 'port.init 调用', need=0)
-    for src in (sdk, trade, privacy, gate):
+    for src in (sdk, trade, privacy, gate, ability, login):
         only_in(src, r'\bport\s*\??\.\s*init\s*\(', set(), 'W2a', 'port.init 调用', need=0)
     only_in(adapter, r'\.\s*startInit\s*\(', {('SdkBaichuanAdapter', 'initialize'), ('SdkBaichuanAdapter', 'retryInitIfFailed')},
             'W2b', '对 startInit 的调用', need=2)
@@ -715,7 +780,7 @@ def wiring_violations(root):
     # W3 .initialize 只在两处
     init_allowed = {('AppTrade', 'initializeUnionSdk'), ('InitiatorBaichuan', 'initialize')}
     only_in(trade, r'\.\s*initialize\b', init_allowed, 'W3', '.initialize', need=2)
-    for src in [sdk, adapter, privacy, gate] + [lexed[r] for r in product]:
+    for src in [sdk, adapter, privacy, gate, ability, login] + [lexed[r] for r in product]:
         only_in(src, r'\.\s*initialize\b', set(), 'W3', '.initialize', need=0)
     if not any(re.search(r'this\.baichuan\.initialize\(\)', trade.code[o:c]) for o, c in trade.bodies('AppTrade', 'initializeUnionSdk')):
         v.append('W3 %s AppTrade.initializeUnionSdk 里没有 this.baichuan.initialize()' % trade.rel)
@@ -728,7 +793,7 @@ def wiring_violations(root):
     if len(regs) != 1:
         v.append('W4 %s 应恰有 1 处 registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk())，实有 %d'
                  % (privacy.rel, len(regs)))
-    for src in [sdk, adapter, trade, privacy, gate] + [lexed[r] for r in product]:
+    for src in [sdk, adapter, trade, privacy, gate, ability, login] + [lexed[r] for r in product]:
         for m in re.finditer(r'\binitializeUnionSdk\b', src.code):
             if src is trade and m.start() in defs:
                 continue
@@ -753,6 +818,104 @@ def wiring_violations(root):
         v.append('W5 %s PrivacyGate.onConsented 第一句不是「没同意当前版本或还有弹窗就返回」' % gate.rel)
     elif not re.search(r'this\.steps\.get\(\s*name\s*\)', gate.code[bodies[0][0]:bodies[0][1]]):
         v.append('W5 %s PrivacyGate.onConsented 里没有按名执行步骤' % gate.rel)
+
+    def squeeze(text):
+        return re.sub(r'\s+', '', text)
+
+    def body_of(src, cls, method, code):
+        found = src.bodies(cls, method)
+        if len(found) != 1:
+            v.append('%s %s %s.%s 应恰有 1 个定义，实有 %d' % (code, src.rel, cls, method, len(found)))
+            return ''
+        return squeeze(src.code[found[0][0] + 1:found[0][1]])
+
+    # W6 晚到令牌转发（AppTrade）
+    if body_of(trade, 'InitiatorBaichuan', 'authorize', 'W6') != LATE_FORWARD_BODY:
+        v.append('W6 %s InitiatorBaichuan.authorize 不是「把 this.lateSink 交给 authorizeFor」那一段' % trade.rel)
+    if body_of(trade, 'InitiatorBaichuan', 'constructor', 'W6') != 'this.inner=inner;':
+        v.append('W6 %s InitiatorBaichuan 的构造函数不只是存 inner' % trade.rel)
+    if body_of(trade, 'InitiatorBaichuan', 'release', 'W6') != 'this.lateSink=' + NO_SINK:
+        v.append('W6 %s InitiatorBaichuan.release 没把接收方恢复成恒 false' % trade.rel)
+    if squeeze(trade.code).count('lateSink:(token:BaichuanAuthResult)=>boolean=' + NO_SINK) != 1:
+        v.append('W6 %s InitiatorBaichuan.lateSink 的初值不是恒 false' % trade.rel)
+    if body_of(trade, 'AppTrade', 'initiatorBaichuan', 'W6') != 'returnnewInitiatorBaichuan(this.baichuan);':
+        v.append('W6 %s initiatorBaichuan 不是每次新建一份包装' % trade.rel)
+    only_in(trade, r'\bnew\s+InitiatorBaichuan\s*\(', {('AppTrade', 'initiatorBaichuan')}, 'W6', 'new InitiatorBaichuan')
+    only_in(trade, r'\.\s*lateSink\s*=(?!=)', {('InitiatorBaichuan', 'release'), ('AppTrade', 'purchaseController'),
+                                              ('AppTrade', 'authManageController')}, 'W6', '改接收方', need=3)
+    purchase = body_of(trade, 'AppTrade', 'purchaseController', 'W6')
+    for want in ('constbaichuan:InitiatorBaichuan=this.initiatorBaichuan();',
+                 'this.tips,BuildVariant.webCodeAuthorizer(),baichuan);',
+                 'constcontroller:OpenPurchaseController=newOpenPurchaseController(deps);'
+                 'baichuan.lateSink=(token:BaichuanAuthResult):boolean=>controller.onLateSdkToken(token);'
+                 'this.live.push(newLiveController(controller,baichuan));'):
+        if want not in purchase:
+            v.append('W6 %s purchaseController 里没有 %s' % (trade.rel, want))
+    if len(re.findall(r'\blateSink\b', purchase)) != 1:
+        v.append('W6 %s purchaseController 里 lateSink 应恰出现 1 次' % trade.rel)
+    if 'if(l.controller===controller){l.baichuan.release();}' not in body_of(trade, 'AppTrade', 'release', 'W6'):
+        v.append('W6 %s 购买页出栈时没有 release 它的包装' % trade.rel)
+
+    # W7 撤回同意之后真绑定不碰 SDK
+    if not body_of(sdk, 'AlibcSdkPort', 'load', 'W7').startswith(LOAD_HEAD):
+        v.append('W7 %s load 动态导入回来没有先问 wanted 再往下走' % sdk.rel)
+    if not body_of(sdk, 'AlibcSdkPort', 'initSucceeded', 'W7').startswith(INIT_SUCCEEDED_HEAD):
+        v.append('W7 %s initSucceeded 第一句没有先问 wanted' % sdk.rel)
+    if not body_of(sdk, 'AlibcSdkPort', 'applyStage', 'W7').startswith(APPLY_STAGE_HEAD):
+        v.append('W7 %s applyStage 第一句没有先问 wanted' % sdk.rel)
+    if not body_of(sdk, 'AlibcSdkPort', 'init', 'W7').startswith('this.wanted=wanted;'):
+        v.append('W7 %s init 第一句没有存下 wanted' % sdk.rel)
+    if 'privatewanted:()=>boolean=():boolean=>false;' not in squeeze(sdk.code):
+        v.append('W7 %s wanted 的初值不是恒 false' % sdk.rel)
+    only_in(sdk, r'\.\s*wanted\s*=(?!=)', {('AlibcSdkPort', 'init')}, 'W7', '改 wanted')
+    only_in(sdk, r'\.\s*calls\s*=(?!=)', {('AlibcSdkPort', 'initSucceeded'), ('AlibcCalls', 'constructor')}, 'W7', '改 calls')
+    only_in(sdk, r'\.\s*setWindowStage\s*\(', {('AlibcSdkPort', 'applyStage')}, 'W7', '交 windowStage')
+    only_in(sdk, r'\.\s*setAuthorizeWindowStage\b', load, 'W7', 'setAuthorizeWindowStage')
+
+    def always(src, cls, method, pattern, code, what):
+        found = src.bodies(cls, method)
+        if len(found) != 1 or len(src.unconditional(found[0], pattern)) != 1:
+            v.append('%s %s %s.%s 里没有恰好一处无条件的 %s' % (code, src.rel, cls, method, what))
+
+    # W8 前后台转发
+    always(ability, 'EntryAbility', 'onForeground', r'AppTrade\.shared\.onAppForeground\(\);', 'W8', 'AppTrade.shared.onAppForeground()')
+    always(ability, 'EntryAbility', 'onBackground', r'AppTrade\.shared\.onAppBackground\(\);', 'W8', 'AppTrade.shared.onAppBackground()')
+    only_in(ability, r'\bAppTrade\s*\.\s*shared\s*\.\s*onAppForeground\b', {('EntryAbility', 'onForeground')}, 'W8', 'onAppForeground')
+    only_in(ability, r'\bAppTrade\s*\.\s*shared\s*\.\s*onAppBackground\b', {('EntryAbility', 'onBackground')}, 'W8', 'onAppBackground')
+    always(trade, 'AppTrade', 'onAppForeground', r'this\.baichuanForeground\(true\);', 'W8', 'baichuanForeground(true)')
+    always(trade, 'AppTrade', 'onAppBackground', r'this\.baichuanForeground\(false\);', 'W8', 'baichuanForeground(false)')
+    if len(re.findall(r'\.\s*baichuanForeground\b', trade.code)) != 2:
+        v.append('W8 %s baichuanForeground 应恰有 2 处调用' % trade.rel)
+    if body_of(trade, 'AppTrade', 'baichuanForeground', 'W8') != FOREGROUND_BODY:
+        v.append('W8 %s baichuanForeground 不是「前台 onAppForeground、后台 onAppBackground」那一段' % trade.rel)
+
+    # W9 会话结束三根线
+    always(ability, 'EntryAbility', 'onCreate', r'AppTrade\.shared\.start\(this\.context\);', 'W9', 'AppTrade.shared.start(this.context)')
+    always(trade, 'AppTrade', 'start', r'this\.composeBaichuan\(\);', 'W9', 'composeBaichuan()')
+    if body_of(trade, 'AppTrade', 'composeBaichuan', 'W9') != COMPOSE_BODY:
+        v.append('W9 %s composeBaichuan 不是「清理项、撤回同意、会话结束」那一段' % trade.rel)
+    if 'privatebaichuanComposed:boolean=false;' not in squeeze(trade.code):
+        v.append('W9 %s baichuanComposed 的初值不是 false' % trade.rel)
+    only_in(trade, r'\bbaichuanComposed\s*=(?!=)', {('AppTrade', 'composeBaichuan')}, 'W9', '置 baichuanComposed')
+    if body_of(trade, 'BaichuanSessionCleaner', 'clean', 'W9') != 'this.adapter.onSessionReset();returnPromise.resolve();':
+        v.append('W9 %s BaichuanSessionCleaner.clean 没有转 onSessionReset' % trade.rel)
+    if body_of(trade, 'BaichuanSessionCleaner', 'constructor', 'W9') != 'this.adapter=adapter;':
+        v.append('W9 %s BaichuanSessionCleaner 的构造函数不只是存 adapter' % trade.rel)
+    if not body_of(login, 'SessionEndNotifyingHost', 'sessionEnded', 'W9').startswith(SESSION_ENDED_HEAD):
+        v.append('W9 %s SessionEndNotifyingHost.sessionEnded 没有转给 AppLogin.sessionEnded' % login.rel)
+    if len(re.findall(r'\bthis\.hostInstance\s*=\s*new\s+SessionEndNotifyingHost\s*\(', login.code)) != 1 \
+            or re.search(r'\bnew\s+RouterLoginHost\s*\(', login.code):
+        v.append('W9 %s LoginService 的出口不是 SessionEndNotifyingHost' % login.rel)
+    for src in (login, ability, privacy):
+        only_in(src, r'\bAppLogin\s*\.\s*sessionEnded\s*=(?!=)', set(), 'W9', '改 AppLogin.sessionEnded', need=0)
+
+    # W10 EntryAbility 的回跳与 windowStage
+    if not body_of(ability, 'EntryAbility', 'onNewWant', 'W10').startswith('if(BaichuanVariant.onNewWant(want)){return;}'):
+        v.append('W10 %s onNewWant 第一句不是先问 BaichuanVariant.onNewWant' % ability.rel)
+    only_in(ability, r'\bBaichuanVariant\s*\.\s*onNewWant\b', {('EntryAbility', 'onNewWant')}, 'W10', 'BaichuanVariant.onNewWant')
+    always(ability, 'EntryAbility', 'onWindowStageCreate', r'BaichuanVariant\.setWindowStage\(windowStage\);(?=\s*this\.loadRoot\(windowStage\);)',
+           'W10', 'BaichuanVariant.setWindowStage(windowStage)（后面紧跟 loadRoot）')
+    only_in(ability, r'\bBaichuanVariant\s*\.\s*setWindowStage\b', {('EntryAbility', 'onWindowStageCreate')}, 'W10', 'BaichuanVariant.setWindowStage')
     return v
 
 
@@ -762,7 +925,7 @@ class Wiring(unittest.TestCase):
 
 
 class WiringSelfTest(unittest.TestCase):
-    """把 5 个真实文件抄进临时树，逐条变异：每个变异都必须报出对应的 Wn（证明接线测试会拦）；不变异时 0 条。"""
+    """把 7 个真实文件抄进临时树，逐条变异：每个变异都必须报出对应的 Wn（证明接线测试会拦）；不变异时 0 条。"""
     NOOP2 = '(): void => {}, (_c: number, _m: string): void => {}'
     MUTANTS = [
         ('adapter() 里就 init', 'W1a', F_SDK, '    const port: AlibcSdkPort = new AlibcSdkPort(',
@@ -798,6 +961,83 @@ class WiringSelfTest(unittest.TestCase):
          '  now(): number {\n    this.steps.get(PrivacyInitSteps.UNION)?.();\n'),
         ('遍历步骤表', 'W5', F_GATE, '  now(): number {\n',
          '  now(): number {\n    this.steps.forEach((a: () => void): void => a());\n'),
+        # 评审 r2 N5：晚到令牌转发
+        ('不带接收方授权', 'W6', F_TRADE, """      return (inner as SdkBaichuanAdapter).authorizeFor(appKey, alive,
+        (token: BaichuanAuthResult): boolean => this.lateSink(token));""", '      return inner.authorize(appKey, alive);'),
+        ('接收方写成恒 false', 'W6', F_TRADE, 'boolean => this.lateSink(token));', 'boolean => false);'),
+        ('接收方传 null', 'W6', F_TRADE, '(token: BaichuanAuthResult): boolean => this.lateSink(token));', 'null);'),
+        ('条件反写', 'W6', F_TRADE, 'if (inner instanceof SdkBaichuanAdapter) {', 'if (!(inner instanceof SdkBaichuanAdapter)) {'),
+        ('购买页不接接收方', 'W6', F_TRADE,
+         '    baichuan.lateSink = (token: BaichuanAuthResult): boolean => controller.onLateSdkToken(token);\n', ''),
+        ('购买页接收方接成恒 false', 'W6', F_TRADE,
+         'boolean => controller.onLateSdkToken(token);', 'boolean => false;'),
+        ('购买页不用自己的包装', 'W6', F_TRADE, 'this.tips, BuildVariant.webCodeAuthorizer(), baichuan);',
+         'this.tips, BuildVariant.webCodeAuthorizer(), this.baichuan);'),
+        ('共用一份包装', 'W6', F_TRADE, '    return new InitiatorBaichuan(this.baichuan);',
+         '    this.authManageBaichuan = this.authManageBaichuan ?? new InitiatorBaichuan(this.baichuan);\n'
+         '    return this.authManageBaichuan;'),
+        ('release 不恢复', 'W6', F_TRADE, """  release(): void {
+    this.lateSink = (_t: BaichuanAuthResult): boolean => false;
+""", '  release(): void {\n'),
+        ('购买页出栈不 release', 'W6', F_TRADE, '        l.baichuan.release();\n', ''),
+        ('接完马上 release', 'W6', F_TRADE, '    baichuan.lateSink = (token: BaichuanAuthResult): boolean => controller.onLateSdkToken(token);\n',
+         '    baichuan.lateSink = (token: BaichuanAuthResult): boolean => controller.onLateSdkToken(token);\n    baichuan.release();\n'),
+        # 评审 r2 N2：撤回之后不碰 SDK
+        ('导入回来不问 wanted', 'W7', F_SDK, """    if (!this.wanted()) {
+      // 导入期间撤回了同意""", """    if (false) {
+      // 导入期间撤回了同意"""),
+        ('initSucceeded 不问 wanted', 'W7', F_SDK, """  private initSucceeded(calls: AlibcCalls): void {
+    if (!this.wanted()) {
+      return;
+    }
+""", '  private initSucceeded(calls: AlibcCalls): void {\n'),
+        ('applyStage 不问 wanted', 'W7', F_SDK, """  private applyStage(calls: AlibcCalls, windowStage: window.WindowStage): void {
+    if (!this.wanted()) {
+      return;
+    }
+""", '  private applyStage(calls: AlibcCalls, windowStage: window.WindowStage): void {\n'),
+        ('不存 wanted', 'W7', F_SDK, '    this.wanted = wanted;\n', ''),
+        ('wanted 缺省为真', 'W7', F_SDK, 'private wanted: () => boolean = (): boolean => false;',
+         'private wanted: () => boolean = (): boolean => true;'),
+        ('别处改 wanted', 'W7', F_SDK, '  windowStageChanged(windowStage: window.WindowStage): void {\n',
+         '  windowStageChanged(windowStage: window.WindowStage): void {\n    this.wanted = (): boolean => true;\n'),
+        ('绕过 applyStage 交 windowStage', 'W7', F_SDK, '      this.applyStage(calls, windowStage);\n    }\n  }\n\n  onNewWant',
+         '      calls.setWindowStage(windowStage);\n    }\n  }\n\n  onNewWant'),
+        # D10-3927：前后台转发
+        ('Ability 回前台不转', 'W8', F_ABILITY, '    AppTrade.shared.onAppForeground();\n', ''),
+        ('Ability 进后台不转', 'W8', F_ABILITY, '    AppTrade.shared.onAppBackground();\n', ''),
+        ('Ability 回前台有条件才转', 'W8', F_ABILITY, '    AppTrade.shared.onAppForeground();\n',
+         '    if (this.environmentReady !== null) AppTrade.shared.onAppForeground();\n'),
+        ('Ability 进后台提前返回', 'W8', F_ABILITY, '    AppTrade.shared.onAppBackground();\n',
+         '    if (this.environmentReady === null) {\n      return;\n    }\n    AppTrade.shared.onAppBackground();\n'),
+        ('Ability 前后台接反', 'W8', F_ABILITY, 'AppTrade.shared.onAppForeground();', 'AppTrade.shared.onAppBackground();'),
+        ('AppTrade 回前台不转', 'W8', F_TRADE, '    this.baichuanForeground(true);\n', ''),
+        ('AppTrade 进后台传反', 'W8', F_TRADE, 'this.baichuanForeground(false);', 'this.baichuanForeground(true);'),
+        ('baichuanForeground 分支接反', 'W8', F_TRADE, '    if (foreground) {', '    if (!foreground) {'),
+        ('baichuanForeground 条件反写', 'W8', F_TRADE, 'if (!(core instanceof SdkBaichuanAdapter)) {', 'if (core instanceof SdkBaichuanAdapter) {'),
+        # D10-3927：会话结束三根线
+        ('切环境不登记清理项', 'W9', F_TRADE, '    AppConfig.cleaners.register(new BaichuanSessionCleaner(this.baichuan));\n', ''),
+        ('撤回同意不接', 'W9', F_TRADE,
+         "    AppConfig.cleaners.setOnWithdrawal('baichuan_consent', (): void => this.baichuan.onConsentWithdrawn());\n", ''),
+        ('撤回同意接成会话结束', 'W9', F_TRADE, '(): void => this.baichuan.onConsentWithdrawn());', '(): void => this.baichuan.onSessionReset());'),
+        ('退出登录不接', 'W9', F_TRADE, '    AppLogin.sessionEnded = (): void => this.baichuan.onSessionReset();\n', ''),
+        ('start 不组合', 'W9', F_TRADE, '    this.abilityContext = context;\n    this.composeBaichuan();\n', '    this.abilityContext = context;\n'),
+        ('组合标记缺省为真', 'W9', F_TRADE, 'private baichuanComposed: boolean = false;', 'private baichuanComposed: boolean = true;'),
+        ('清理项什么都不做', 'W9', F_TRADE, '    this.adapter.onSessionReset();\n', ''),
+        ('Ability 不 start', 'W9', F_ABILITY, '    AppTrade.shared.start(this.context);\n', ''),
+        ('登录出口不通知', 'W9', F_LOGIN, '      AppLogin.sessionEnded();\n', ''),
+        ('登录出口换回 RouterLoginHost', 'W9', F_LOGIN, 'this.hostInstance = new SessionEndNotifyingHost(', 'this.hostInstance = new RouterLoginHost('),
+        # D10-3927：EntryAbility 的回跳与 windowStage
+        ('热启动不问 SDK', 'W10', F_ABILITY, '    if (BaichuanVariant.onNewWant(want)) {\n      return;\n    }\n', ''),
+        ('SDK 认了还往下走', 'W10', F_ABILITY, '    if (BaichuanVariant.onNewWant(want)) {\n      return;\n    }\n', '    BaichuanVariant.onNewWant(want);\n'),
+        ('条件反写就返回', 'W10', F_ABILITY, 'if (BaichuanVariant.onNewWant(want)) {', 'if (!BaichuanVariant.onNewWant(want)) {'),
+        ('冷启动也交 SDK', 'W10', F_ABILITY, '    AppRouting.shared.handleWant(want);\n',
+         '    BaichuanVariant.onNewWant(want);\n    AppRouting.shared.handleWant(want);\n'),
+        ('不交 windowStage', 'W10', F_ABILITY, '    BaichuanVariant.setWindowStage(windowStage);\n', ''),
+        ('装完首页才交 windowStage', 'W10', F_ABILITY, '    BaichuanVariant.setWindowStage(windowStage);\n    this.loadRoot(windowStage);\n',
+         '    this.loadRoot(windowStage);\n    BaichuanVariant.setWindowStage(windowStage);\n'),
+        ('有条件才交 windowStage', 'W10', F_ABILITY, '    BaichuanVariant.setWindowStage(windowStage);\n',
+         '    if (BaichuanVariant.linked()) {\n      BaichuanVariant.setWindowStage(windowStage);\n    }\n'),
     ]
 
     def copy_tree(self):

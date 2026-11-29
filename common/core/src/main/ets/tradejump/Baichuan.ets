@@ -24,8 +24,10 @@ export class BaichuanAuthResult {
   static readonly CANCELLED: string = 'cancelled';
   static readonly FAILED: string = 'failed';
   /**
-   * 没拉起授权浮层就结束、又不算 sdk_token 这种方式失败（HM-17 评审 r1 F2，D10-3882：换人先 logout 在上限内没回来；D10-3888 ③：
-   * 单飞被拒）：调用方按失败处理（不拉起、给授权失败），但本会话不排除 sdk_token。
+   * 因本端原因结束、不算 sdk_token 这种方式失败（D10-3882 F2、D10-3888 ③、D10-3926 ②，同安卓 D10-3889 F6 / D10-3897）：空 key、没就绪、游客、
+   * 单飞被拒、换人先 logout 抛错或超时、等待期间换了账号或 SDK 不可用、在途时会话结束或撤回同意、
+   * 浮层开着时初始化退回未就绪之后 SDK 回的失败码（D10-3933 ②）。调用方按失败处理（给授权失败），但本会话
+   * 不排除 sdk_token。
    */
   static readonly NOT_LAUNCHED: string = 'not_launched';
   readonly kind: string;
@@ -67,7 +69,7 @@ export interface BaichuanAdapter {
    */
   authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult>;
 
-  /** 会话结束（退出登录、切换账号）：清掉 SDK 里的淘宝登录态与本进程的账号标记（plan §4.2.6）。 */
+  /** 会话结束（退出登录、切换账号）：清掉本进程的账号标记；本进程调起过授权才 logout（D10-3927）；撤回过同意之后不再碰 SDK。 */
   onSessionReset(): void;
 
   /** 撤回隐私同意：同 onSessionReset，并且本进程之后不再用 SDK（supportsSdkToken 恒为 false；对齐 D10-3738）。 */

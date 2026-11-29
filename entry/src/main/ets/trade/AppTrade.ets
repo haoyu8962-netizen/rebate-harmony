@@ -156,7 +156,7 @@ class RouterPurchasePending implements PurchasePending {
 }
 
 /**
- * 百川会话清理项（HM-17 plan §4.6）：切换环境 / 覆盖安装对账（cleanAll）时清账号标记并 logout。撤回同意不走这里（cleanOnly 只跑
+ * 百川会话清理项（HM-17 plan §4.6）：切换环境 / 覆盖安装对账（cleanAll）时清账号标记，本进程调起过授权才 logout（D10-3927）。撤回同意不走这里（cleanOnly 只跑
  * 撤回名单），撤回走 setOnWithdrawal 的 onConsentWithdrawn。
  */
 class BaichuanSessionCleaner implements LocalDataCleaner {
@@ -312,7 +312,8 @@ export class AppTrade {
 
   /**
    * 百川的清理与会话结束（HM-17 plan §4.6；不改 AppPrivacy / PrivacyGate）：
-   * - 撤回同意：AppConfig.cleaners.setOnWithdrawal → onConsentWithdrawn（logout、清账号标记，本进程之后不再用 SDK，D10-3762 (3)）；
+   * - 撤回同意：AppConfig.cleaners.setOnWithdrawal → onConsentWithdrawn（清账号标记、调起过授权才 logout，本进程之后不再用 SDK，
+   *   D10-3762 (3)、D10-3927）；
    * - 切换环境 / 覆盖安装对账：AppConfig.cleaners.register（cleanAll 才跑）→ onSessionReset；
    * - 退出登录、本机清会话：AppLogin 的会话结束通知 → onSessionReset。没走到这里的换人路径由适配层的账号标记兜底（Q13）。
    */
