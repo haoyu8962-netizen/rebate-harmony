@@ -210,10 +210,11 @@ print('module.json dependencies（alibc）：%s' % json.dumps(alibc, ensure_asci
 if 'entry/src/baichuan_stub/' in abc:
     print('modules.abc 里有 entry/src/baichuan_stub/ 的记录：带包构建仍编了桩')
     sys.exit(1)
-if 'entry/src/baichuan_sdk/' in abc:
-    print('modules.abc 里有 entry/src/baichuan_sdk/ 的记录')
-else:
-    print('WARN modules.abc 里没有 baichuan_sdk / baichuan_stub 的记录（还没有文件 import BaichuanVariant，第 4 个提交接线前预期如此）')
+# 提交 4 接线之后，这条是「真绑定确实编进去了」的唯一直接证据：找不到就判失败（HM-17 评审 r1 F8，D10-3882）
+if 'entry/src/baichuan_sdk/' not in abc:
+    print('modules.abc 里没有 entry/src/baichuan_sdk/ 的记录：真绑定没有编进带包产物')
+    sys.exit(1)
+print('modules.abc 里有 entry/src/baichuan_sdk/ 的记录')
 PY
 # 生成项（--skill-scheme / --query-scheme）现在为空：apps.json 还没有百川的项（plan.md §5 末段；生成器归契约线，D10-3742 Q7）。
 SURFACE_CHECK="$ROOT/tools/ci/hm17/check_module_surface.py"

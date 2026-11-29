@@ -175,18 +175,17 @@ class BaichuanSessionCleaner implements LocalDataCleaner {
 }
 
 /**
- * 发给一个发起页（购买页 / 授权管理页）的百川适配层：照原样转给本进程那一份，只多记一件事——是谁最后发起了 sdk_token 授权，
- * 判了取消之后晚到的令牌只交给它（HM-17；D10-3742 Q1、D10-3745）。别的页面就算也开着二选一，也不接别人的令牌。
+ * 发给一个发起页（购买页 / 授权管理页）的百川适配层：照原样转给本进程那一份，只多带一样东西——本页的晚到令牌接收方。接收方随这次授权
+ * 交给 core 适配层（SdkBaichuanAdapter.authorizeFor），只有适配层接受了这次授权才挂上；单飞拒绝、前置检查不过的那次不顶替在途那次
+ * （HM-17；D10-3742 Q1、D10-3745、D10-3882 F5）。判了取消之后晚到的令牌只交给发起那次的页面，别的页面就算也开着二选一，也不接。
  */
 class InitiatorBaichuan implements BaichuanAdapter {
   private readonly inner: BaichuanAdapter;
-  private readonly started: (initiator: InitiatorBaichuan) => void;
   /** 晚到令牌的接收方（发起页建好后接上；页面出栈后恢复成恒 false）。 */
   lateSink: (token: BaichuanAuthResult) => boolean = (_t: BaichuanAuthResult): boolean => false;
 
-  constructor(inner: BaichuanAdapter, started: (initiator: InitiatorBaichuan) => void) {
+  constructor(inner: BaichuanAdapter) {
     this.inner = inner;
-    this.started = started;
   }
 
   release(): void {
@@ -214,8 +213,13 @@ class InitiatorBaichuan implements BaichuanAdapter {
   }
 
   authorize(appKey: string, alive: () => boolean): Promise<BaichuanAuthResult> {
-    this.started(this);
-    return this.inner.authorize(appKey, alive);
+    const inner: BaichuanAdapter = this.inner;
+    if (inner instanceof SdkBaichuanAdapter) {
+      // 读的是此刻的 lateSink：页面出栈 release 之后，挂在在途那次上的接收方也跟着变成恒 false
+      return (inner as SdkBaichuanAdapter).authorizeFor(appKey, alive,
+        (token: BaichuanAuthResult): boolean => this.lateSink(token));
+    }
+    return inner.authorize(appKey, alive);
   }
 
   onSessionReset(): void {
@@ -269,14 +273,13 @@ export class AppTrade {
   private abilityContext: common.UIAbilityContext | null = null;
   /**
    * 本进程的百川适配层（HM-17 plan §4.6）：由构建变体给——桩（Release、整轮的 Debug / Staging、测试包）是 UnavailableBaichuan，
-   * 带包 staging 是 core 的 SdkBaichuanAdapter + Alibc 端口。各发起页拿到的是 InitiatorBaichuan 包装（记下发起方，晚到令牌只交给它）。
+   * 带包 staging 是 core 的 SdkBaichuanAdapter + Alibc 端口。各发起页拿到的是 InitiatorBaichuan 包装（晚到令牌随那次授权交回发起页）。
+   * 适配层的缺省晚到接收方恒 false：本进程的授权都经包装、带着自己的接收方发起（执行器不发起授权），没有接收方的一律丢弃（D10-3882 F5）。
    */
   readonly baichuan: BaichuanAdapter = BaichuanVariant.adapter((): common.UIAbilityContext | null => this.abilityContext,
     (): string | null => AppNetwork.client?.sessionAccount() ?? null,
     (): void => this.executor.reportStartupInitFailed(),
-    (token: BaichuanAuthResult): boolean => this.lateSdkToken(token));
-  /** 最近一次发起 sdk_token 授权的发起页（晚到令牌只交给它）。 */
-  private lateOwner: InitiatorBaichuan | null = null;
+    (_token: BaichuanAuthResult): boolean => false);
   /** 授权管理页那一份包装。 */
   private authManageBaichuan: InitiatorBaichuan | null = null;
   readonly counter: AuthSheetCounter = new AuthSheetCounter();
@@ -323,18 +326,9 @@ export class AppTrade {
     AppLogin.sessionEnded = (): void => this.baichuan.onSessionReset();
   }
 
-  /** 发给一个发起页的百川包装：发起授权时记为晚到令牌的接收方。 */
+  /** 发给一个发起页的百川包装：授权被适配层接受时，本页的接收方随那次授权挂上（晚到令牌只交回发起页）。 */
   private initiatorBaichuan(): InitiatorBaichuan {
-    return new InitiatorBaichuan(this.baichuan, (initiator: InitiatorBaichuan): void => {
-      this.lateOwner = initiator;
-    });
-  }
-
-  /** 适配层判了取消之后晚到的令牌（适配层已核过发起页还在）：只交给最近发起授权的那一页；它不接就丢弃。 */
-  private lateSdkToken(token: BaichuanAuthResult): boolean {
-    const owner: InitiatorBaichuan | null = this.lateOwner;
-    this.lateOwner = null;
-    return owner === null ? false : owner.lateSink(token);
+    return new InitiatorBaichuan(this.baichuan);
   }
 
   /** 百川适配层的前后台信号（超时兜底只在授权期间进过后台时计时，plan §4.2.4）。桩不需要。 */

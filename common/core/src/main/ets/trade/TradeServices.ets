@@ -267,6 +267,8 @@ export class AuthStepResult {
   static readonly CREDENTIAL: string = 'credential';
   static readonly CANCELLED: string = 'cancelled';
   static readonly FAILED: string = 'failed';
+  /** 本端没能拉起授权（百川换人先 logout 超时 D10-3882 F2、单飞被拒 D10-3888 ③）：按失败处理，但不算这种方式失败（不记 failedMethod）。 */
+  static readonly NOT_LAUNCHED: string = 'not_launched';
   readonly kind: string;
   /** web_code / sdk_token。 */
   readonly method: string;
@@ -347,7 +349,8 @@ export class TaobaoAuthOutcome {
   readonly result: ApiResult | null;
   /**
    * FAILED 时最后执行的那种方式（web_code / sdk_token；没执行任何方式就失败的为 null）：控制器据此记「本会话 sdk_token 失败过」
-   * （HM-17 plan §4.3 / §4.4，对齐 D10-3717 Q4）。其余结局为 null。
+   * （HM-17 plan §4.3 / §4.4，对齐 D10-3717 Q4）。其余结局为 null；百川没能拉起（AuthStepResult.NOT_LAUNCHED，D10-3882 F2）的 FAILED
+   * 也是 null（不排除 sdk_token）。
    */
   readonly failedMethod: string | null;
 
@@ -474,6 +477,10 @@ export class TaobaoAuthFlow {
       if (step.kind === AuthStepResult.CANCELLED) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.CANCELLED);
       }
+      if (step.kind === AuthStepResult.NOT_LAUNCHED) {
+        // 本端没能拉起（换人先 logout 超时、单飞被拒）：按授权失败，但不记这种方式，本会话不排除 sdk_token（D10-3882 F2、D10-3888 ③）
+        return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED);
+      }
       if (step.kind !== AuthStepResult.CREDENTIAL) {
         return new TaobaoAuthOutcome(TaobaoAuthOutcome.FAILED, null, method);
       }
@@ -543,6 +550,9 @@ export class TaobaoAuthFlow {
     const r: BaichuanAuthResult = await this.baichuan.authorize(TaobaoAuthFlow.sdkAppKey(data) ?? '', this.alive);
     if (r.kind === BaichuanAuthResult.TOKEN) {
       return AuthStepResult.sdkToken(r.accessToken, r.expiresIn);
+    }
+    if (r.kind === BaichuanAuthResult.NOT_LAUNCHED) {
+      return new AuthStepResult(AuthStepResult.NOT_LAUNCHED);
     }
     return new AuthStepResult(r.kind === BaichuanAuthResult.CANCELLED ? AuthStepResult.CANCELLED : AuthStepResult.FAILED);
   }

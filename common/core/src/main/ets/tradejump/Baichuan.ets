@@ -23,6 +23,11 @@ export class BaichuanAuthResult {
   static readonly TOKEN: string = 'token';
   static readonly CANCELLED: string = 'cancelled';
   static readonly FAILED: string = 'failed';
+  /**
+   * 没拉起授权浮层就结束、又不算 sdk_token 这种方式失败（HM-17 评审 r1 F2，D10-3882：换人先 logout 在上限内没回来；D10-3888 ③：
+   * 单飞被拒）：调用方按失败处理（不拉起、给授权失败），但本会话不排除 sdk_token。
+   */
+  static readonly NOT_LAUNCHED: string = 'not_launched';
   readonly kind: string;
   readonly accessToken: string;
   readonly expiresIn: number;

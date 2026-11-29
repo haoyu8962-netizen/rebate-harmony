@@ -305,7 +305,7 @@ export default function sdkBaichuanAdapterTest() {
       const a: SdkBaichuanAdapter = await h.ready();
       const first: Box = await h.start(a);
       const second: Box = await h.start(a);
-      expect(kindOf(second)).assertEqual(BaichuanAuthResult.FAILED);
+      expect(kindOf(second)).assertEqual(BaichuanAuthResult.NOT_LAUNCHED);
       expect(h.port.count('authorize:')).assertEqual(1);
       h.lastAuth().onSuccess(TOKEN, '7200');
       await flush();
@@ -323,7 +323,7 @@ export default function sdkBaichuanAdapterTest() {
       h.timers.advance(300);
       const second: Box = await h.start(a);
       expect(h.port.count('authorize:')).assertEqual(1);
-      h.timers.advance(699);
+      h.timers.advance(799);
       await flush();
       expect(h.port.count('authorize:')).assertEqual(1);
       h.timers.advance(1);
@@ -587,7 +587,7 @@ export default function sdkBaichuanAdapterTest() {
       expect(h.port.auths.length).assertEqual(1);
       h.lastAuth().onSuccess(TOKEN, '7200');
       await flush();
-      h.timers.advance(1000);
+      h.timers.advance(1100);
       await h.start(a);
       await flush();
       expect(h.port.count('logout')).assertEqual(1);
@@ -602,7 +602,7 @@ export default function sdkBaichuanAdapterTest() {
       h.lastAuth().onSuccess(TOKEN, '7200');
       await flush();
       h.account = OTHER_ACCOUNT;
-      h.timers.advance(1000);
+      h.timers.advance(1100);
       await h.start(a);
       await flush();
       expect(h.port.events.join(',')).assertEqual('init,logout,authorize:' + APP_KEY + ',logout,authorize:' + APP_KEY);
@@ -615,12 +615,12 @@ export default function sdkBaichuanAdapterTest() {
       expect(h.port.auths.length).assertEqual(1);
       h.lastAuth().onFailure('AUTH_USER_CANCEL', 'fixture');
       await flush();
-      h.timers.advance(1000);
+      h.timers.advance(1100);
       await h.start(a);
       expect(h.port.auths.length).assertEqual(2);
       h.lastAuth().onFailure('AUTH_NETWORK_ERROR', 'fixture');
       await flush();
-      h.timers.advance(1000);
+      h.timers.advance(1100);
       await h.start(a);
       await flush();
       expect(h.port.count('logout')).assertEqual(3);
@@ -639,7 +639,7 @@ export default function sdkBaichuanAdapterTest() {
       expect(h.port.count('logout')).assertEqual(2);
       // 会话结束不等于撤回同意：SDK 照常可用
       expect(a.supportsSdkToken()).assertTrue();
-      h.timers.advance(1000);
+      h.timers.advance(1100);
       await h.start(a);
       await flush();
       // 标记已清：同一账号也要先 logout

@@ -62,14 +62,14 @@ class AlibcSdkPort implements BaichuanSdkPort {
     this.stage = stage;
   }
 
-  init(onSuccess: () => void, onFailure: (code: number, msg: string) => void): void {
+  init(onSuccess: () => void, onFailure: (code: number, msg: string) => void, onResolved?: (started: boolean) => void): void {
     const context: common.UIAbilityContext | null = this.context();
     if (context === null) {
       hilog.warn(DOMAIN, TAG, 'init no context code=%{public}d', INIT_NO_CONTEXT);
       onFailure(INIT_NO_CONTEXT, '');
       return;
     }
-    this.load(context, onSuccess, onFailure).catch((): void => {
+    this.load(context, onSuccess, onFailure, onResolved).catch((): void => {
       hilog.warn(DOMAIN, TAG, 'init import or call failed code=%{public}d', INIT_IMPORT_FAILED);
       onFailure(INIT_IMPORT_FAILED, '');
     });
@@ -132,7 +132,7 @@ class AlibcSdkPort implements BaichuanSdkPort {
   }
 
   private async load(context: common.UIAbilityContext, onSuccess: () => void,
-    onFailure: (code: number, msg: string) => void): Promise<void> {
+    onFailure: (code: number, msg: string) => void, onResolved?: (started: boolean) => void): Promise<void> {
     // 动态导入：同意隐私、走到「联盟」初始化步骤时才加载 HSP（集成态 HSP 能否动态导入，锁内核）
     const ns = await import('@ohos/alibc');
     const calls: AlibcCalls = new AlibcCalls(
@@ -150,10 +150,18 @@ class AlibcSdkPort implements BaichuanSdkPort {
       },
       (onComplete: () => void): void => ns.Alibc.logout({ onComplete: onComplete }),
       (want: Want): boolean => ns.Alibc.onNewWant(want));
+    // onSuccess 与 Promise 给 true 都算成功（D10-3882 F1）：谁先到谁先把调用交给本端口，只交一次
+    let succeeded: boolean = false;
+    const succeed: () => void = (): void => {
+      if (!succeeded) {
+        succeeded = true;
+        this.initSucceeded(calls);
+      }
+    };
     const started: boolean = await ns.Alibc.init({
       context: context,
       onSuccess: (): void => {
-        this.initSucceeded(calls);
+        succeed();
         hilog.info(DOMAIN, TAG, 'init success window=%{public}s', String(this.windowSet));
         onSuccess();
       },
@@ -162,9 +170,14 @@ class AlibcSdkPort implements BaichuanSdkPort {
         onFailure(code, msg);
       }
     });
-    // 结论以 onSuccess / onFailure 为准；Promise 给 false 时按失败（适配层只认第一次结论）
+    // Promise 的结果也交适配层：true 与 onSuccess 谁先到就就绪，false 判失败；都不来由适配层按 15 秒判失败（D10-3882 F1）
     hilog.info(DOMAIN, TAG, 'init resolved=%{public}s', String(started));
-    if (!started) {
+    if (started) {
+      succeed();
+    }
+    if (onResolved !== undefined) {
+      onResolved(started);
+    } else if (!started) {
       onFailure(INIT_RESOLVED_FALSE, '');
     }
   }
@@ -213,6 +226,10 @@ export class BaichuanVariant {
     const deps: SdkBaichuanDeps = new SdkBaichuanDeps(port, account);
     deps.onInitFailed = onInitFailed;
     deps.lateToken = lateToken;
+    // 适配层的诊断行（init 超时、logout_ms 等）：只有固定文案和毫秒数（D10-3882 F1 / F2）
+    deps.diagnostics = (line: string): void => {
+      hilog.info(DOMAIN, TAG, '%{public}s', line);
+    };
     const logic: SdkBaichuanAdapter = new SdkBaichuanAdapter(deps);
     BaichuanVariant.port = port;
     BaichuanVariant.logic = logic;

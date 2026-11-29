@@ -4,12 +4,16 @@
 LintHmLint4 与 Wiring 两组另用 tools/ci/lint.py 的解析链（node + 鸿蒙 SDK 的 ohos-typescript，与 lint.py 同一条；找不到时这两组失败，不跳过）。
 
 - SourceScan：只开 staging 的源码与仓库保证（§4.8「源码」「仓库」两行）
-  s01 产品源码集里只有 entry/src/baichuan_sdk/** 可以出现 @ohos/alibc 和 Alibc.（注释不算；测试源码集、tools/ 不算产品）
+  s01 产品源码集里只有 entry/src/baichuan_sdk/** 可以出现 @ohos/alibc 和 Alibc.（注释不算；测试源码集、tools/ 不算产品）；
+      评审 r1 F7 起另扫各模块根目录的 .ets（Index.ets，designsystem 根下的 Brand.ets 等，都会进 Release；hvigorfile.ts 是构建脚本，不算）
   s02 仓库内任何 oh-package*.json5 都不得出现 @ohos/alibc（SDK 依赖只在带包镜像里加，D10-3742 Q3）
   s03 .gitignore 有 *.hsp、*.har、alibc*.tgz、/vendor/、**/yw_1222*.jpg
   s04 git ls-files 里没有 hsp / har / alibc tgz / 根 vendor/ / 安全图片 yw_1222*（不分大小写；提交 6 起 yw_1222* 不限 .jpg）
   s05 entry/src/baichuan_sdk 里 hilog 的参数不含令牌与 msg 原文（只许 .length）
-  以上在现在的树上就该过（守卫）；ScannerSelfTest 用合成树证明这几条扫描有牙齿（提交 6 起 s01 按全文找、认空白与 ?.，s04 有反例）。
+  以上在现在的树上就该过（守卫）；ScannerSelfTest 用合成树证明这几条扫描有牙齿（提交 6 起 s01 按全文找、认空白与 ?.，s04 有反例；
+  t06 是模块根 Index.ets 的反例）。
+- StagingAbcCheck（评审 r1 F8）：tools/vendor/hm-baichuan-staging.sh「核产物」那段 Python 原样取出，对合成 hap 跑：modules.abc 里没有
+  entry/src/baichuan_sdk/ 的记录必须判失败（不再只打 WARN）。
 - LintHmLint4（提交 6，D10-3742 Q2）：lint.py HM-LINT-4 补上 Alibc、只放行 entry/src/baichuan_sdk/ets/variant/BaichuanVariant.ets 一个完整路径。
   lint-fixtures/HM-LINT-4 的报告逐条对文件与行号；放行样例单独成树以 0 退出；同名文件换目录、同目录换文件名、路径后缀相同都照报；
   放行文件里别的 SDK 照报；新正则保住旧正则的全部命中（不放宽）；真实绑定文件只靠这条放行才不报（挪到桩目录就报第 153 行附近那一处）。
@@ -121,10 +125,25 @@ def product_source_files(root):
                 yield p
 
 
+def module_root_sources(root):
+    """各模块根目录下的 .ets（entry、common/*、features/*；Index.ets 等会进 Release，评审 r1 F7）。hvigorfile.ts 等构建脚本不算。"""
+    modules = [root / 'entry']
+    for top in ('common', 'features'):
+        d = root / top
+        if d.is_dir():
+            modules += sorted(p for p in d.iterdir() if p.is_dir())
+    for m in modules:
+        if not m.is_dir():
+            continue
+        for p in sorted(m.iterdir()):
+            if p.is_file() and p.suffix == '.ets':
+                yield p
+
+
 def scan_sdk_marks(root):
-    """s01：产品源码里 baichuan_sdk 以外出现 @ohos/alibc / Alibc. 的位置。"""
+    """s01：产品源码（含模块根目录的 .ets）里 baichuan_sdk 以外出现 @ohos/alibc / Alibc. 的位置。"""
     hits = []
-    for p in product_source_files(root):
+    for p in list(product_source_files(root)) + list(module_root_sources(root)):
         rel = p.relative_to(root).as_posix()
         if rel.startswith(SDK_DIR):
             continue
@@ -292,6 +311,70 @@ class ScannerSelfTest(unittest.TestCase):
         })
         self.assertEqual(scan_sdk_marks(root), ['entry/src/main/ets/a/A.ets:1', 'entry/src/main/ets/a/B.ets:2',
                                                 'entry/src/main/ets/a/C.ets:3'])
+
+    def test_t06_sdk_marks_in_module_root_files(self):
+        # 评审 r1 F7：模块根目录的 Index.ets 等不在 src 下，也会进 Release；构建脚本 hvigorfile.ts、注释照旧不算。
+        root = self.tree({
+            'common/core/Index.ets': "export { X } from './src/main/ets/X';\nexport { Alibc } from '@ohos/alibc';\n",
+            'features/home/Index.ets': "export function f(): void {\n  ns.Alibc.init({});\n}\n",
+            'common/designsystem/Brand.ets': "const a: number = 1;\nimport('@ohos/alibc');\n",
+            'entry/Index.ets': "// 注释里写 Alibc.init 不算\nexport const e: number = 1;\n",
+            'entry/hvigorfile.ts': "const dep: string = '@ohos/alibc';\n",
+            'features/home/oh-package.json5': '{ "name": "home" }\n',
+        })
+        self.assertEqual(scan_sdk_marks(root), ['common/core/Index.ets:2', 'common/designsystem/Brand.ets:2',
+                                                'features/home/Index.ets:2'])
+
+
+# ---------------------------------------------------------------------------------------------------- 评审 r1 F8：带包脚本核产物
+
+STAGING_SCRIPT = ROOT / 'tools/vendor/hm-baichuan-staging.sh'
+STAGING_CHECK_HEAD = 'python3 -I - "$OUT_DIR/Staging-bcsdk.hap" <<\'PY\' || die "产物核对不过"\n'
+
+
+def staging_artifact_check(script_text):
+    """带包脚本「核产物」那段 Python（heredoc）原文；找不到或不唯一就抛错（锚点变了要跟着改，不静默变空）。"""
+    if script_text.count(STAGING_CHECK_HEAD) != 1:
+        raise ValueError('带包脚本里「核产物」的 heredoc 开头不唯一或不在了')
+    body = script_text.split(STAGING_CHECK_HEAD, 1)[1]
+    if '\nPY\n' not in body:
+        raise ValueError('带包脚本里「核产物」的 heredoc 没有结尾')
+    return body.split('\nPY\n', 1)[0] + '\n'
+
+
+class StagingAbcCheck(unittest.TestCase):
+    """D10-3882 F8：modules.abc 里找不到 entry/src/baichuan_sdk/ 的记录必须判失败（不再只打 WARN）。合成 hap，只放 module.json 与 abc。"""
+    ALIBC = [{'bundleName': 'com.couli.hm', 'moduleName': 'alibc', 'versionCode': 1000001}]
+
+    def run_check(self, abc, deps):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        hap = Path(tmp.name) / 'Staging-bcsdk.hap'
+        with zipfile.ZipFile(hap, 'w') as z:
+            z.writestr('module.json', json.dumps({'app': {'bundleName': 'com.couli.hm'},
+                                                  'module': {'name': 'entry', 'dependencies': deps}}))
+            z.writestr('ets/modules.abc', abc)
+        code = staging_artifact_check(STAGING_SCRIPT.read_text(encoding='utf-8'))
+        r = subprocess.run([sys.executable, '-I', '-', str(hap)], input=code, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_g01_sdk_record_and_alibc_dependency_pass(self):
+        code, out = self.run_check(b'&entry/src/baichuan_sdk/ets/variant/BaichuanVariant&\0&entry/src/main/ets/X&', self.ALIBC)
+        self.assertEqual(code, 0, out)
+
+    def test_g02_no_sdk_record_fails(self):
+        code, out = self.run_check(b'&entry/src/main/ets/trade/AppTrade&\0', self.ALIBC)
+        self.assertEqual(code, 1, out)
+        self.assertIn('没有 entry/src/baichuan_sdk/ 的记录', out)
+        self.assertNotIn('WARN', out)
+
+    def test_g03_stub_record_fails(self):
+        code, out = self.run_check(b'&entry/src/baichuan_stub/ets/variant/BaichuanVariant&\0', self.ALIBC)
+        self.assertEqual(code, 1, out)
+
+    def test_g04_no_alibc_dependency_fails(self):
+        code, out = self.run_check(b'&entry/src/baichuan_sdk/ets/variant/BaichuanVariant&\0', [])
+        self.assertEqual(code, 1, out)
 
 
 # ---------------------------------------------------------------------------------------------------- 提交 6：HM-LINT-4

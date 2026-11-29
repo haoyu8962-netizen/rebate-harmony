@@ -56,7 +56,8 @@
 #     （类名在开启混淆后可能被改名，所以每项都另配一个字符串字面量标记；字面量不会被裁掉，它们在逻辑里被用到）
 #   可调试标志（只在扫描模式判定）：module.json 的 app.debug 为 true，或 app.buildMode 为 debug
 # 另有「只禁 Release」的百川鸿蒙 SDK 标记（HM-17，D10-3742；plan §4.8「制品」）：HSP 包名 @ohos/alibc、授权回跳 scheme 前缀 taobaooauth、
-# 查询 scheme tbaccount34692017、诊断日志标签 TBAPPAUTH、真绑定类名 AlibcSdkPort，以及 module.json 的 module.dependencies 里出现 alibc。
+# 查询 scheme tbaccount34692017、诊断日志标签 TBAPPAUTH、真绑定类名 AlibcSdkPort、真绑定源码路径 entry/src/baichuan_sdk/（modules.abc
+# 的记录名；开混淆后类名可能被改，路径记录直接证明没编进真绑定，评审 r1 F9），以及 module.json 的 module.dependencies 里出现 alibc。
 # Release 扫描命中即阻断；不进 --self-test 的「必须命中」（整轮的 Debug / Staging 是桩，不含这些；只有 tools/vendor/hm-baichuan-staging.sh
 # 的带包 staging 才有），--self-test 也不因它们失败。--self-test 另以 Release 为底手写合成制品，逐条注入、逐条要求 scan 拦下（见末尾
 # release_only_self_test；样本不从标记表生成，标记写错或被删会红）。
@@ -188,7 +189,7 @@ test_only_markers = [
 ]
 # HM-17（D10-3742；plan §4.8「制品」）：百川鸿蒙 SDK 的标记「只禁 Release」——scan 命中即阻断；不进 --self-test 的「必须命中」，
 # --self-test 也不因它们失败（整轮的 Debug / Staging 是桩；带包 staging 才有）。会拦的证明在脚本末尾的 release_only_self_test。
-release_only_markers = ["@ohos/alibc", "taobaooauth", "tbaccount34692017", "TBAPPAUTH", "AlibcSdkPort"]
+release_only_markers = ["@ohos/alibc", "taobaooauth", "tbaccount34692017", "TBAPPAUTH", "AlibcSdkPort", "entry/src/baichuan_sdk/"]
 debug_routes = sorted(name for name, r in routes.items() if r.get("debug_only") is True)
 if not debug_routes:
     fail("routes.json 里没有 debug_only 路由，快照不对")
@@ -332,6 +333,8 @@ cases = [
     ("query-scheme", module_json(querySchemes=["tbopen", "tbaccount34692017"]), BASE_ABC, 1, "命中 'tbaccount34692017'"),
     ("log-tag-utf16", module_json(), BASE_ABC + "TBAPPAUTH".encode("utf-16-le"), 1, "命中 'TBAPPAUTH'"),
     ("port-class", module_json(), BASE_ABC + b"class AlibcSdkPort\0", 1, "命中 'AlibcSdkPort'"),
+    ("sdk-source-path", module_json(), BASE_ABC + b"&entry/src/baichuan_sdk/ets/variant/BaichuanVariant&\0", 1,
+     "命中 'entry/src/baichuan_sdk/'"),
 ]
 with open(os.path.join(out, "cases.tsv"), "w", encoding="utf-8") as manifest:
     for name, module, abc, want, expect in cases:
@@ -353,7 +356,7 @@ SYNTH
             failed=$((failed + 1))
         fi
     done <"$dir/cases.tsv"
-    [ "$total" -eq 7 ] || die "只禁 Release 合成样本应有 7 个（底包 + 6 条），实际 ${total}"
+    [ "$total" -eq 8 ] || die "只禁 Release 合成样本应有 8 个（底包 + 7 条），实际 ${total}"
     [ "$failed" -eq 0 ]
 }
 
@@ -364,7 +367,7 @@ if [ "$MODE" = "self-test" ]; then
                 exit 1
             fi
             echo "release-scan --self-test：${NAME} 命中全部内容标记（扫描有效）"
-            echo "release-scan --self-test：只禁 Release 的百川 SDK 标记 6 条合成样本逐条拦下，底包未命中（HM-17）"
+            echo "release-scan --self-test：只禁 Release 的百川 SDK 标记 7 条合成样本逐条拦下，底包未命中（HM-17）"
             exit 0 ;;
         11) echo "release-scan --self-test：${NAME} 有内容标记没命中——扫描没有牙齿或标记被裁掉" >&2; exit 1 ;;
         12) echo "release-scan --self-test：${NAME} 含只许在测试源码集的向量探针或帧数据（R1-04）" >&2; exit 1 ;;
