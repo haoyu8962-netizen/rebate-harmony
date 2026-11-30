@@ -1,13 +1,14 @@
 // FU-HM-DEVICE-FLAKE：设备用例共用的有界等待、截屏校验重拍与失败现场诊断（只编入测试 HAP；不 import 产品，不加产品测试分支）。
 // 各 Rig / 用例原先各写一套等待与截屏；这里收拢成一处，判据（断言、计数、去向）仍由调用方自己写，本文件只管：
 //   - waitUntil：有上限的轮询（超时返回 false，由调用方断言；不吞断言异常）；
+//   - waitGone：只等控件「消失」（FU-HM-GONE-CHECK-POLL，D10-4057），查询经 waitUntil；
 //   - captureChecked：UiTest 截屏 → 解码 → 校验「是一张真截图」（尺寸与请求一致、整幅不透明）；不是就有界重拍，仍不是则抛
 //     FLAKE_CAPTURE_INVALID（用例照样红，只是红因写明是截屏设施而不是颜色不对）。颜色 / 容差判定一个字不碰；
 //     FU-HM-CAPTURE-REGION-BLACK（D10-1021）：整图合格但所请求的取色框（= 本次截的 rect）里每个像素都是不透明纯黑 (0,0,0,255)
 //     也视为截图未就绪（转场 / 渲染时机），同一计数内有界重拍；框里颜色不对（非全黑）不重拍。重拍用尽仍全黑，把最后一张全黑图照常
 //     交给调用方断言（不抛、不吞：期望色不是纯黑的断言照红，与改前首张即返回同一结论）；
 //   - foreground / scene：失败现场诊断（前台窗口、最近的截屏重拍），只进失败信息，不参与判定。
-import { abilityDelegatorRegistry, Driver, Rect, UiWindow } from '@kit.TestKit';
+import { abilityDelegatorRegistry, Component, Driver, On, Rect, UiWindow } from '@kit.TestKit';
 import { image } from '@kit.ImageKit';
 
 export const APP_BUNDLE: string = 'com.couli.hm';
@@ -33,6 +34,22 @@ export async function waitUntil(driver: Driver, cond: () => Promise<boolean>, ti
     if (Date.now() >= end) { return false; }
     await driver.delayMs(stepMs);
   }
+}
+
+/** 「应消失」的等待上限与查询间隔（FU-HM-GONE-CHECK-POLL，D10-4057）。 */
+export const GONE_LIMIT_MS: number = 3000;
+export const GONE_STEP_MS: number = 100;
+
+/**
+ * 只等控件消失：立刻查一次，之后每 GONE_STEP_MS 查一次；查到不在返回 true，到 GONE_LIMIT_MS 仍在返回 false（由调用方照原断言报红）。
+ * 只查询，不按返回、不点按、不打日志；查询抛的异常照抛，不当作「不在」。checkpoint 在每次查询前调用（Ds02R1Ui 传 uiCheckpoint）。
+ */
+export async function waitGone(driver: Driver, on: On, checkpoint: () => void = (): void => {}): Promise<boolean> {
+  return waitUntil(driver, async (): Promise<boolean> => {
+    checkpoint();
+    const found: Component = await driver.findComponent(on);
+    return found === null || found === undefined;
+  }, GONE_LIMIT_MS, GONE_STEP_MS);
 }
 
 /** 设施留痕：只打印进 hilog（device-test.sh 按标签抓进 FLAKE_TRACE），不参与任何判定。 */

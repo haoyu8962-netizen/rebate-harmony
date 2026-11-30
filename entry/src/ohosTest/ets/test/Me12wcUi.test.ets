@@ -25,6 +25,7 @@ import { KeyboardAvoidMode } from '@kit.ArkUI';
 import {
   appTree, appUi, attr, density, findById, hm07vDriver, idle, launch, Launch, maybe, node, settledNode, settleWait, freshRead, withRefind, boundsFresh
 } from './Hm07vHomeRig';
+import { waitGone } from './FlakeKit';
 import { argb, check, maxDiff, over, rgbText, typeName } from './Hm07vOverlayRig';
 import { backToTabs, isGuest, openMeTab, safeTexts } from './Me12vRig';
 import { ID_NICK_INPUT, ID_NICK_SAVE, ID_NICK_SCROLL, settingsTop } from './Me12waRig';
@@ -271,7 +272,8 @@ async function opensAppealOnce(buttonId: string, expectId: string, backTo: strin
   await hm07vDriver.pressBack();
   await hm07vDriver.delayMs(1200);
   await idle();
-  check((await maybe(ON.id(backTo), 2500)) !== null && (await maybe(ON.id(ID_APPEAL_SCROLL), 500)) === null,
+  check((await maybe(ON.id(backTo), 2500)) !== null && (await waitGone(hm07vDriver, ON.id(ID_APPEAL_SCROLL))) &&
+    (await maybe(ON.id(ID_APPEAL_SCROLL), 500)) === null,
     'ME12WC_PUSHED_TWICE ' + what + ' 一次返回没回到原页（打开了不止一页）', await safeTexts());
 }
 
@@ -509,7 +511,8 @@ export default function me12wcUiTest(): void {
       near(w(primary), w(await box(ID_RISK_SCROLL, '滚动区')) - 32, 2, 'ME12WC_PRIMARY_FULL 主按钮通栏（左右 16）');
       await hm07vDriver.pressBack();
       await hm07vDriver.delayMs(1000);
-      check((await maybe(ON.id(ID_RISK_SCROLL), 1500)) === null, 'ME12WC_FROZEN_BACK 冻结版式有返回（系统返回离开本页）', await safeTexts());
+      check((await waitGone(hm07vDriver, ON.id(ID_RISK_SCROLL))) && (await maybe(ON.id(ID_RISK_SCROLL), 1500)) === null,
+        'ME12WC_FROZEN_BACK 冻结版式有返回（系统返回离开本页）', await safeTexts());
     });
 
     it(ME12WC_DEVICE_CASES[1], 0, async (): Promise<void> => {
@@ -623,7 +626,8 @@ export default function me12wcUiTest(): void {
       await noDeadline(ID_APPEAL_SCROLL, '提交成功后的处理中');
       await hm07vDriver.pressBack();
       await hm07vDriver.delayMs(1200);
-      check((await maybe(ON.id(ID_APPEAL_SCROLL), 800)) === null, 'ME12WC_REDLINE1_STACK 成功后不应新开一页（一次返回应离开申诉页）', await safeTexts());
+      check((await waitGone(hm07vDriver, ON.id(ID_APPEAL_SCROLL))) && (await maybe(ON.id(ID_APPEAL_SCROLL), 800)) === null,
+        'ME12WC_REDLINE1_STACK 成功后不应新开一页（一次返回应离开申诉页）', await safeTexts());
       check(submitCount() - n0 === 1, 'ME12WC_REDLINE1_NO_RETRY 之后不再自动重发');
     });
 
@@ -1045,7 +1049,8 @@ export default function me12wcUiTest(): void {
           await hm07vDriver.pressBack();
           await hm07vDriver.delayMs(900);
         }
-        check((await maybe(ON.id(ID_APPEAL_SCROLL), 600)) === null, 'ME12WC_APPEAL_NOT_LEFT 离不开申诉页（设施）', await safeTexts());
+        check((await waitGone(hm07vDriver, ON.id(ID_APPEAL_SCROLL))) && (await maybe(ON.id(ID_APPEAL_SCROLL), 600)) === null,
+          'ME12WC_APPEAL_NOT_LEFT 离不开申诉页（设施）', await safeTexts());
         check((await avoidMode()) === original, 'ME12WC_AVOID_LEFT 离开申诉页后窗口应还原为 ' + String(original) + '，实际 ' +
           String(await avoidMode()));
       } finally {

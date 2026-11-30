@@ -5,7 +5,7 @@ import { KeyCode } from '@kit.InputKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { assertTargets, assertFourColumns } from './Ds02R1Assertions';
 import { runUiTask, drainUiTasks, uiCheckpoint } from './Ds02UiSession';
-import { captureChecked, Shot } from './FlakeKit';
+import { captureChecked, Shot, waitGone } from './FlakeKit';
 
 const driver: Driver = Driver.create();
 function it(name: string, flags: number, body: () => Promise<void>): void {
@@ -109,6 +109,13 @@ async function readonlyUnchanged(): Promise<void> {
   expect(await label.getText()).assertEqual('不可修改');
   await assertText('r1-input-value', '不可修改/0');
 }
+// FU-HM-GONE-CHECK-POLL（D10-4057）：点「设为只读」之后界面随后才刷新（同 assertTextSoon），第一次核不存在改为有上限地等消失；
+// 只查询、不重复点按。之后各次 readonlyUnchanged 仍是立刻查（那里要的是「一直不出现」）。
+async function inputsGoneSoon(): Promise<void> {
+  for (const type of ['TextInput', 'TextArea']) {
+    expect(await waitGone(driver, ON.type(type).within(ON.id('r1-input')), uiCheckpoint)).assertTrue();
+  }
+}
 
 // 不依赖可选 OCR；只验证指定文字区域的实际颜色，标题截断另列人工验收。
 async function renderedInk(on: On, hex: string, phase: string): Promise<void> {
@@ -210,7 +217,7 @@ export default function ds02R1UiTest() {
         for (const mode of ['field', 'area']) {
           await start(mode);
           await (await node(ON.type(mode === 'field' ? 'TextInput' : 'TextArea').within(ON.id('r1-input')))).click();
-          await click('r1-readonly'); await readonlyUnchanged();
+          await click('r1-readonly'); await inputsGoneSoon(); await readonlyUnchanged();
           await driver.triggerKey(KeyCode.KEYCODE_A); await idle(); await readonlyUnchanged();
           await (await node(ON.type('Text').text('不可修改').within(ON.id('r1-input')))).click();
           await driver.triggerCombineKeys(KeyCode.KEYCODE_CTRL_LEFT, KeyCode.KEYCODE_V);

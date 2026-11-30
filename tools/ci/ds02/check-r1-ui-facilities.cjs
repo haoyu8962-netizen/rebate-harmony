@@ -64,6 +64,8 @@ module.exports.verify = async ({ cases, driver, delegator }) => {
       driver({
         findComponent: async selector => lookup(selector), waitForComponent: async selector => lookup(selector),
         waitForIdle: async () => { idleCount++; return mutation !== 'idle-false'; },
+        // FU-HM-GONE-CHECK-POLL（D10-4060，只加）：轮询类等待（waitGone / assertTextSoon 等）要用；真等，反例红在断言而不是缺方法。
+        delayMs: ms => new Promise(resolve => setTimeout(resolve, ms)),
         findComponents: async selector => {
           assert.equal(selector.typeValue, 'GridCol');
           groupQueries++;

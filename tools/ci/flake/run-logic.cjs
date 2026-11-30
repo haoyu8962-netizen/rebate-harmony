@@ -218,6 +218,41 @@ function img(w, h, rgba) {
   assert.equal(kit.isNoCandidates(new Error('expect true, actualValue is false')), false);
   console.log('REFERENCE_ONLY waitUntil bounded, rethrows; isNoCandidates only matches UiTest NoCandidates');
 
+  // waitGone（FU-HM-GONE-CHECK-POLL，D10-4060，只加）：虚拟时钟；替身只有查询与延时，碰别的 driver 方法即 TypeError。
+  const realNow = Date.now;
+  const every100 = last => Array.from({ length: last / 100 + 1 }, (_v, i) => i * 100);
+  let vnow = 0;
+  let asked = [];
+  const gone = answer => {
+    vnow = 0;
+    asked = [];
+    return kit.waitGone({ findComponent: async () => { asked.push(vnow); return answer(vnow); }, delayMs: async ms => { vnow += ms; } }, {});
+  };
+  Date.now = () => vnow;
+  try {
+    // ① 到上限仍在（上限一过才消失）→ 假；每 100 ms 一次，末次恰在 3000 ms。
+    assert.equal(await gone(t => t <= 3000 ? {} : null), false, 'waitGone ① 到上限仍在应返回假');
+    assert.deepEqual(asked, every100(3000), 'waitGone ① 每 100 ms 查一次、上限 3000 ms');
+    // ② 先在后不在 → 真，查到即停（null / undefined 都算不在；恰在上限那次不在也算）。
+    for (const none of [null, undefined]) {
+      for (const at of [0, 500, 3000]) {
+        assert.equal(await gone(t => t < at ? {} : none), true, 'waitGone ② ' + at + ' ms 消失应返回真');
+        assert.deepEqual(asked, every100(at), 'waitGone ② 查到不在即停');
+      }
+    }
+    // ③ 恒在 → 假，到上限即止。
+    assert.equal(await gone(() => ({})), false, 'waitGone ③ 恒在应返回假');
+    assert.equal(vnow, 3000, 'waitGone ③ 到上限即止');
+    // ④ 查询抛错（含 NoCandidates）照抛，不当作「不在」，也不再查。
+    for (const message of ['FIND_TRANSPORT_ERROR', 'dose not exist on current UI! (NoCandidates)']) {
+      await assert.rejects(gone(t => { if (t === 200) throw new Error(message); return {}; }), e => e.message === message);
+      assert.deepEqual(asked, every100(200), 'waitGone ④ 抛错后不再查');
+    }
+  } finally {
+    Date.now = realNow;
+  }
+  console.log('REFERENCE_ONLY waitGone: still there at limit / always there -> false; gone later -> true; 100 ms step, 3000 ms limit; query errors rethrown');
+
   // 接线：Hm07vHomeRig.capture 经 captureChecked；FlakeKit 不 import 产品。
   const rig = fs.readFileSync(path.join(testDir, 'Hm07vHomeRig.ets'), 'utf8');
   const cap = rig.split('export async function capture(', 2)[1].split('\n}\n', 1)[0];
