@@ -273,7 +273,7 @@ async function opensAppealOnce(buttonId: string, expectId: string, backTo: strin
   await hm07vDriver.delayMs(1200);
   await idle();
   check((await maybe(ON.id(backTo), 2500)) !== null && (await waitGone(hm07vDriver, ON.id(ID_APPEAL_SCROLL))) &&
-    (await maybe(ON.id(ID_APPEAL_SCROLL), 500)) === null,
+    (await maybe(ON.id(ID_APPEAL_SCROLL), 500)) === null && (await maybe(ON.id(backTo), 2500)) !== null,
     'ME12WC_PUSHED_TWICE ' + what + ' 一次返回没回到原页（打开了不止一页）', await safeTexts());
 }
 
