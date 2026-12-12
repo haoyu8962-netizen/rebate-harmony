@@ -28,6 +28,7 @@ export class CouliSpacing {
 
 /** 圆角令牌 radius.*，单位 vp。 */
 export class CouliRadius {
+  static readonly tag: number = metric(DesignTokens.radius, 'tag', 'radius');
   static readonly small: number = metric(DesignTokens.radius, 'small', 'radius');
   static readonly button: number = metric(DesignTokens.radius, 'button', 'radius');
   static readonly card: number = metric(DesignTokens.radius, 'card', 'radius');

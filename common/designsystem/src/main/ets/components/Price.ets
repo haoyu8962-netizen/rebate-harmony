@@ -3,7 +3,7 @@ import { CouliColors } from '../CouliColors';
 import { CouliInteraction, CouliRadius, CouliSpacing, CouliFocus } from '../CouliMetrics';
 import { CouliFontWeight, CouliTextStyle, CouliTypography } from '../CouliTypography';
 import {
-  BuyButtonModel, BuyButtonState, PresaleDisplay, PriceTagContent, PriceTagModel, RebateKind, RebateTagContent, RebateTagModel
+  BuyButtonModel, BuyButtonState, BuyContext, PresaleDisplay, PriceTagContent, PriceTagModel, RebateKind, RebateTagContent, RebateTagModel
 } from '../format/PriceModels';
 import { PriceTerms } from '../format/PriceTerms';
 import { CouliButton, CouliButtonSize, CouliButtonVariant, CouliChip } from './Basics';
@@ -401,7 +401,8 @@ export struct BuyButton {
   }
 
   private spoken(): string {
-    if (this.state !== BuyButtonState.NORMAL) {
+    if (this.state !== BuyButtonState.NORMAL
+      || (this.context === BuyContext.AGENT && this.rebate.kind === RebateKind.RANGE)) {
       return this.label();
     }
     // 「领券购买，预估返 1.23 元到 2.34 元」「去购买，预估返 2.34 元」；金额隐藏或不显示金额的页面只读动词。
@@ -411,7 +412,7 @@ export struct BuyButton {
   build() {
     CouliButton({
       text: this.label(),
-      variant: CouliButtonVariant.PRIMARY,
+      variant: this.context === BuyContext.AGENT ? CouliButtonVariant.AGENT_BUY : CouliButtonVariant.PRIMARY,
       buttonSize: this.compact ? CouliButtonSize.COMPACT : CouliButtonSize.REGULAR,
       loading: this.state === BuyButtonState.LOADING,
       disabled: this.state === BuyButtonState.DISABLED || this.state === BuyButtonState.RETRY_LATER,
