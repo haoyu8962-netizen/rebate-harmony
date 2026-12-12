@@ -413,8 +413,7 @@ export struct ProductCard {
       base: this.variant === ProductCardVariant.AI && this.data.rebate.kindRaw === 'login' && !this.data.rebateHidden
         ? this.data.rebate.text : this.data.buyBase,
       rebate: this.data.rebate,
-      amountHidden: this.data.amountHidden
-        || (this.variant === ProductCardVariant.AI && this.data.buyState !== BuyButtonState.NORMAL),
+      amountHidden: this.data.amountHidden,
       context: this.context(),
       state: this.data.buyState,
       retryText: this.data.retryText,

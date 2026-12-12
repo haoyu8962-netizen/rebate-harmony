@@ -271,7 +271,7 @@ export class BuyButtonModel {
   }
 
   /**
-   * 读屏名称：可见文字在开头；区间按钮只显示动词时补返利区间；无返利补「暂无返利」；金额隐藏时不读金额（adaptation-a11y-spec §9）。
+   * 读屏名称：可见文字在开头；区间按钮只显示动词时补返利区间，找货卡只读可见的单值金额。金额隐藏时不读金额（adaptation-a11y-spec §9）。
    * 动词里已经有这笔金额时金额只读一次：把动词里可见的返利标签文字（「预估返 ¥x」）换成读屏写法（「预估返 x 元」），不再追加；
    * 动词里没有整段标签文字时原样返回。
    */
@@ -279,6 +279,9 @@ export class BuyButtonModel {
     const hidden: string | null = BuyButtonModel.hiddenFallback(base, rebate, amountHidden);
     if (hidden !== null) {
       return hidden;
+    }
+    if (context === BuyContext.AGENT && rebate.kind !== RebateKind.AMOUNT) {
+      return base;
     }
     const showsAmount: boolean = !amountHidden && BuyButtonModel.pageShowsAmount(context);
     if (showsAmount && rebate.hasAmount) {
@@ -304,18 +307,20 @@ export class BuyButtonModel {
    * NORMAL 走 text；DISABLED 有调用方文案（下架「商品已下架」，FU-HM-OFFSHELF-STATE）用它，否则动词；
    * RETRY_LATER 走 retryText（空串「稍后再试」）；LOADING 显示动词。
    * 动词在金额隐藏下同样按 D10-871 回落（加载中 / 禁用也不露金额，D10-1177 ②）。
+   * 找货卡加载或禁用时隐藏动词中的金额，正常态按卡片传入的隐私设置显示。
    */
   static stateLabel(state: BuyButtonState, base: string, retryText: string, rebate: RebateTagContent, amountHidden: boolean,
     context: string): string {
+    const hideVerbAmount: boolean = amountHidden || context === BuyContext.AGENT;
     switch (state) {
       case BuyButtonState.NORMAL:
         return BuyButtonModel.text(base, rebate, amountHidden, context);
       case BuyButtonState.RETRY_LATER:
         return BuyButtonModel.retryText(retryText);
       case BuyButtonState.DISABLED:
-        return retryText.length > 0 ? retryText : BuyButtonModel.verb(base, rebate, amountHidden);
+        return retryText.length > 0 ? retryText : BuyButtonModel.verb(base, rebate, hideVerbAmount);
       default:
-        return BuyButtonModel.verb(base, rebate, amountHidden);
+        return BuyButtonModel.verb(base, rebate, hideVerbAmount);
     }
   }
 
@@ -327,7 +332,7 @@ export class BuyButtonModel {
     return rebate.kind === RebateKind.AMOUNT && !amountHidden && BuyButtonModel.pageShowsAmount(context);
   }
 
-  /** 不拼后缀的动词（加载中 / 禁用）：金额隐藏且动词带金额时回落 btn.buy，否则原样。 */
+  /** 加载或禁用时不拼后缀。找货卡或隐私隐藏时，含金额的动词回落 btn.buy。 */
   private static verb(base: string, rebate: RebateTagContent, amountHidden: boolean): string {
     return BuyButtonModel.hiddenFallback(base, rebate, amountHidden) ?? base;
   }

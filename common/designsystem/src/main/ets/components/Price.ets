@@ -401,8 +401,7 @@ export struct BuyButton {
   }
 
   private spoken(): string {
-    if (this.state !== BuyButtonState.NORMAL
-      || (this.context === BuyContext.AGENT && this.rebate.kind === RebateKind.RANGE)) {
+    if (this.state !== BuyButtonState.NORMAL) {
       return this.label();
     }
     // 「领券购买，预估返 1.23 元到 2.34 元」「去购买，预估返 2.34 元」；金额隐藏或不显示金额的页面只读动词。
