@@ -18,7 +18,7 @@
     T7 CatalogManifest 的 TabBar 条目不含「只接图片」和 badge，变体为 symbol；inventory.tsv 的 TabBar 变体为 symbol
     T8（测试 v3，书外接线）List.test.ets 的 testsuite 直接调用 tabBarShellUiTest(); 恰好一次并有对应 import；device-test.sh 的 $DEVICE_SET 校验 case 认 tabbar
 测试 v3 收紧 T1（T1-source：符号来自模块级符号表函数、按项的 icon 分支，防四项同一图标）与 T5（底栏外层、TabBar、Tabs 上不许有任何底色，不只 surface）。
-rebate-harmony#16 加 T5-shape：底栏外形用系统 Tabs 默认，外面不许套胶囊（留边、圆角、描边、投影、夹层容器）。只看 AppShell 的底栏和 TabBar 组件本身的源码，
+rebate-harmony#16 加 T5-shape：底栏外形用系统 Tabs 默认，外面不许套胶囊（留边、圆角、描边、投影、单独套容器）。只看 AppShell 的底栏和 TabBar 组件本身的源码，
 画出来的样子由设备用例 tabbar_04、tabbar_07 和截图看。
 """
 
@@ -280,6 +280,19 @@ MULTI_MUTATIONS = [
          "export function decoy(icon: string): Resource {\n  switch (icon) {\n    case 'chat':\n      return $r('sys.symbol.ellipsis_message') ?? $r('sys.symbol.ellipsis_message_fill');\n    default:\n      return $r('sys.symbol.house');\n  }\n}\n\nconst TAB_BAR_HEIGHT: number = CouliInteraction.minTouchTarget;"),
     ], "T1-map"),
 ]
+# 不该拦的正常改动（rebate-harmony#16）：（名字，文件，[(原串, 新串), ...]），改完必须仍然全绿。
+ALLOWED_EDITS = [
+    ("外层 Column 加 id、双引号宽度", AS, [
+        ("      .width('100%')\n      .backgroundBlurStyle(", "      .width(\"100%\")\n      .id('shell-bar')\n      .backgroundBlurStyle("),
+    ]),
+    ("Tabs 加 id 与 onChange", NV, [
+        ("    .scrollable(false)\n", "    .scrollable(false)\n    .id('shell-tabs')\n    .onChange((_index: number) => {\n    })\n"),
+    ]),
+    ("页面整体外包一层 Stack", AS, [
+        ("  build() {\n    Column() {\n", "  build() {\n    Stack() {\n    Column() {\n"),
+        ("    .backgroundColor(CouliColors.backgroundCanvas)\n", "    .backgroundColor(CouliColors.backgroundCanvas)\n    }\n"),
+    ]),
+]
 # 正例（出现在注释、字符串里不算；保证守卫不靠全文 grep）。放在好件里：Navigation.ets 的注释提到 CouliIcon、badgeIndex、animationDuration。
 
 
@@ -336,6 +349,24 @@ def self_test():
             if not any(r == want or r.startswith(want + "-") for r in rules):
                 failures.append("变异「%s」没被 %s 杀（实际 %s）" % (name, want, sorted(rules)))
             shutil.rmtree(root)
+        for idx, (name, rel, edits) in enumerate(ALLOWED_EDITS):
+            root = os.path.join(tmp, "ok%02d" % idx)
+            copy_good(root)
+            path = os.path.join(root, rel)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            bad = [old for old, _ in edits if text.count(old) != 1]
+            if bad:
+                failures.append("正常改动「%s」的原串不唯一：%s" % (name, bad))
+                continue
+            for old, new in edits:
+                text = text.replace(old, new)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            got = check(root)
+            if got:
+                failures.append("正常改动「%s」被误拦：%s" % (name, [(v["rule"], v["msg"]) for v in got]))
+            shutil.rmtree(root)
         # inventory 变异
         root = os.path.join(tmp, "minv")
         copy_good(root)
@@ -358,7 +389,8 @@ def self_test():
             print("SELFTEST FAIL: %s" % f)
         print("TABBAR_SELFTEST 失败 %d / %d" % (len(failures), total))
         return 1
-    print("TABBAR_SELFTEST 通过：正例 1 + 变异 %d 全杀（含 inventory）+ 语法错误 fail-closed" % total)
+    print("TABBAR_SELFTEST 通过：正例 1 + 正常改动 %d 不误拦 + 变异 %d 全杀（含 inventory）+ 语法错误 fail-closed"
+          % (len(ALLOWED_EDITS), total))
     return 0
 
 

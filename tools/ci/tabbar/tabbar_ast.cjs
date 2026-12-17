@@ -423,22 +423,22 @@ function reportOpaque(mods, where) {
   }
 }
 
-// T5-shape（rebate-harmony#16）：底栏外形交给系统 Tabs（规划仓库 design/ui-rules/harmony.md §1 底栏）。外层 Column 只铺材质和安全区、里面只放 TabBar，
-// 三处修饰只许下面这些；留边、圆角、描边、投影、固定高度，或中间再夹一层容器，都会把系统底栏改成自绘外观。
-const BAR_MODIFIERS = {
-  '底栏外层 Column': ['width', 'backgroundBlurStyle', 'expandSafeArea'],
-  '外壳的 TabBar': [],
-  'struct TabBar 的 Tabs': ['scrollable', 'height', 'width', 'onTabBarClick', 'onContentWillChange']
-};
+// T5-shape（rebate-harmony#16）：底栏外形交给系统 Tabs（规划仓库 design/ui-rules/harmony.md §1 底栏）。外层 Column、TabBar、Tabs 上不许加下面这些改外形的修饰，
+// 也不许单独给底栏再套一层容器。只拦外形：id、事件、读屏这类修饰不管。高度只有 Tabs 可以写（主干就是显式高度），数值不在这里判。
+const SHAPE_MODIFIERS = [
+  'padding', 'margin', 'offset', 'position', 'translate', 'scale', 'size', 'constraintSize', 'aspectRatio',
+  'border', 'borderWidth', 'borderColor', 'borderStyle', 'borderRadius', 'borderImage', 'outline',
+  'shadow', 'clip', 'clipShape', 'mask', 'maskShape', 'opacity', 'overlay', 'backgroundEffect', 'attributeModifier',
+  'barWidth', 'barHeight', 'barBackgroundColor', 'barBackgroundBlurStyle', 'barBackgroundEffect'
+];
 
-function checkBarModifiers(node, where) {
+function checkBarShape(node, where, allowHeight) {
   const mods = modifiersOf(node);
   reportOpaque(mods, where);
   for (const m of mods) {
-    if (OPAQUE_BACKGROUND.includes(m.name)) { continue; }
-    if (!BAR_MODIFIERS[where].includes(m.name)) {
+    if (SHAPE_MODIFIERS.includes(m.name) || (m.name === 'height' && !allowHeight)) {
       report('T5-shape', m.node, where + ' 不许加 ' + m.name + '（外形用系统默认，先看 harmony.md 底栏一行）');
-    } else if (m.name === 'width' && (m.args.length !== 1 || compact(m.args[0]) !== "'100%'")) {
+    } else if (m.name === 'width' && !(m.args.length === 1 && ts.isStringLiteralLike(m.args[0]) && m.args[0].text === '100%')) {
       report('T5-shape', m.node, where + " 必须铺满：width('100%')");
     }
   }
@@ -466,11 +466,12 @@ function checkShell() {
   while (column && !(ts.isEtsComponentExpression(column) && column.expression.getText() === 'Column')) { column = column.parent; }
   if (!column) { report('T5-locate', tabBars[0], 'TabBar 外层没有 Column'); return; }
   const mods = modifiersOf(column);
-  checkBarModifiers(column, '底栏外层 Column');
-  checkBarModifiers(tabBars[0], '外壳的 TabBar');
+  checkBarShape(column, '底栏外层 Column', false);
+  checkBarShape(tabBars[0], '外壳的 TabBar', false);
   if (!holdsOnly(column.body, tabBars[0])) { report('T5-shape', column, '底栏外层 Column 里只许直接放 TabBar，不许再夹容器或叠自绘底'); }
-  const page = parentComponent(column);
-  if (page === null || parentComponent(page) !== null) { report('T5-shape', column, '底栏外层 Column 必须直接放在页面最外层容器里，不许再套一层'); }
+  // 页面容器里除了底栏还有内容区；父容器里只有底栏一个，就是单独给底栏套的壳。页面整体再包一层不管。
+  const parent = parentComponent(column);
+  if (parent === null || parent.body.statements.length < 2) { report('T5-shape', column, '底栏外层 Column 不许再单独套一层容器'); }
   const material = mods.filter((m) => m.name === 'backgroundBlurStyle');
   if (material.length !== 1 || material[0].args.length < 1 || compact(material[0].args[0]) !== 'BlurStyle.COMPONENT_THICK') {
     report('T5-material', column, '底栏外层 Column 必须恰好一处 backgroundBlurStyle(BlurStyle.COMPONENT_THICK)，实际 ' + material.length + ' 处');
@@ -480,7 +481,7 @@ function checkShell() {
   if (tabStruct) {
     const tabsBuild = methodOf(tabStruct, 'build');
     for (const t of tabsBuild ? collect(tabsBuild, (n) => isNamedCall(n, 'Tabs')) : []) {
-      checkBarModifiers(t, 'struct TabBar 的 Tabs');
+      checkBarShape(t, 'struct TabBar 的 Tabs', true);
       if (!holdsOnly(tabsBuild.body, t)) { report('T5-shape', t, 'struct TabBar 的 build() 里只许直接放 Tabs，不许外面再套容器'); }
     }
   }
