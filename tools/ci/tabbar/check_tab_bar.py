@@ -18,6 +18,8 @@
     T7 CatalogManifest 的 TabBar 条目不含「只接图片」和 badge，变体为 symbol；inventory.tsv 的 TabBar 变体为 symbol
     T8（测试 v3，书外接线）List.test.ets 的 testsuite 直接调用 tabBarShellUiTest(); 恰好一次并有对应 import；device-test.sh 的 $DEVICE_SET 校验 case 认 tabbar
 测试 v3 收紧 T1（T1-source：符号来自模块级符号表函数、按项的 icon 分支，防四项同一图标）与 T5（底栏外层、TabBar、Tabs 上不许有任何底色，不只 surface）。
+rebate-harmony#16 加 T5-shape：底栏外形用系统 Tabs 默认，外面不许套胶囊（留边、圆角、描边、投影、夹层容器）。只看 AppShell 的底栏和 TabBar 组件本身的源码，
+画出来的样子由设备用例 tabbar_04、tabbar_07 和截图看。
 """
 
 import argparse
@@ -49,7 +51,7 @@ RULE_TITLES = {
     "T2": "TabBar 内无自绘 / 禁用项",
     "T3": "选中色（labelStyle / 图标 fontColor）",
     "T4": "TabBarItem 只有 label, icon；全仓无残留",
-    "T5": "外壳底栏单层系统材质 + expandSafeArea",
+    "T5": "外壳底栏单层系统材质 + expandSafeArea + 系统外形",
     "T6": "无本地选中态（选中只跟宿主）",
     "T7": "目录与 inventory 变体 symbol",
     "T8": "设备套件已注册、device-test.sh 认 tabbar",
@@ -234,6 +236,13 @@ MUTATIONS = [
     ("外壳 TabBar 上加实色", AS, "            this.selected = index;\n          }\n        })\n",
      "            this.selected = index;\n          }\n        })\n        .backgroundColor(CouliColors.backgroundCanvas)\n", "T5-background"),
     ("Tabs 上加实色", NV, "    .scrollable(false)\n", "    .scrollable(false)\n    .backgroundColor(CouliColors.backgroundSurface)\n", "T5-background"),
+    # rebate-harmony#16：底栏外面套自绘外形
+    ("外层 Column 加留边", AS, ".backgroundBlurStyle(BlurStyle.COMPONENT_THICK)\n",
+     ".backgroundBlurStyle(BlurStyle.COMPONENT_THICK)\n      .padding({ left: 16, right: 16 })\n", "T5-shape"),
+    ("外层 Column 不铺满", AS, "      .width('100%')\n      .backgroundBlurStyle(", "      .width('92%')\n      .backgroundBlurStyle(", "T5-shape"),
+    ("外壳 TabBar 加圆角", AS, "            this.selected = index;\n          }\n        })\n",
+     "            this.selected = index;\n          }\n        })\n        .borderRadius(24)\n", "T5-shape"),
+    ("Tabs 加投影", NV, "    .scrollable(false)\n", "    .scrollable(false)\n    .shadow({ radius: 12 })\n", "T5-shape"),
     # 测试 v3：复核 S3-2 接线
     ("摘掉 tabBarShellUiTest(); 注册", LT, "  tabBarShellUiTest();\n", "", "T8-register"),
     ("注册只在注释里", LT, "  tabBarShellUiTest();", "  // tabBarShellUiTest();", "T8-register"),
@@ -244,6 +253,21 @@ MUTATIONS = [
 ]
 # 要同时改两处的变异：（名字，文件，[(原串, 新串), ...]，应报的规则前缀）。每个原串必须唯一。
 MULTI_MUTATIONS = [
+    # rebate-harmony#16：第 4 批的画法，外层材质和安全区都还在，只在中间夹一个画了胶囊的 Stack
+    ("底栏外夹一层胶囊 Stack", AS, [
+        ("        TabBar({\n", "        Stack() {\n        TabBar({\n"),
+        ("            this.selected = index;\n          }\n        })\n",
+         "            this.selected = index;\n          }\n        })\n        }\n        .padding(4)\n        .borderRadius(999)\n        .shadow({ radius: 12 })\n"),
+    ], "T5-shape"),
+    ("底栏整条再套一层胶囊 Row", AS, [
+        ("      Column() {\n        TabBar({\n", "      Row() {\n      Column() {\n        TabBar({\n"),
+        ("[SafeAreaEdge.BOTTOM])\n", "[SafeAreaEdge.BOTTOM])\n      }\n      .borderRadius(999)\n"),
+    ], "T5-shape"),
+    ("TabBar 组件里给 Tabs 套胶囊", NV, [
+        ("    Tabs({ barPosition: BarPosition.End", "    Stack() {\n    Tabs({ barPosition: BarPosition.End"),
+        ("        this.onSelect(coming);\n      }\n      return false;\n    })\n",
+         "        this.onSelect(coming);\n      }\n      return false;\n    })\n    }\n    .borderRadius(999)\n"),
+    ], "T5-shape"),
     ("bar 绕开符号表调另一个无 switch 的函数", NV, [
         ("symbolsOf(item.icon)", "sameSymbols(item.icon)"),
         ("function symbolsOf(icon: string): TabSymbols {",
