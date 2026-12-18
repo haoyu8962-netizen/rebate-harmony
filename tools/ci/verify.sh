@@ -396,6 +396,7 @@ node "$ROOT/tools/ci/a11yagent/run-logic.cjs" --self-test || fail_fast "a11yagen
 node "$ROOT/tools/ci/a11yagent/run-logic.cjs" || fail_fast "a11yagent-logic" "见上方用例"
 # D10-1339 ③：点信息区进详情恰一次（外壳与信息组不各触发一次）、读屏双击信息组恰一次、openable=false 不吞外层点击——真实 ProductCard /
 # CouliCard / CouliPressable 展开成组件树、按 ArkUI 手势竞争派发（替身；真机见 l2cell_02 / a11y_agent_01）。
+node --test "$ROOT/tools/ci/agentcards/check-layout.cjs" || fail_fast "agentcards" "对话商品卡布局回归，见上方用例"
 node "$ROOT/tools/ci/a11yagent/run-tap.cjs" --self-test || fail_fast "a11yagent-tap 自测" "见上方输出"
 node "$ROOT/tools/ci/a11yagent/run-tap.cjs" || fail_fast "a11yagent-tap" "见上方用例"
 node "$ROOT/tools/ci/a11yagent/check-arkts.cjs" || fail_fast "a11yagent-arkts" "A11yAgentReplyTag / A11yAgentCellLabel / A11yAgentSeg ArkTS 严格检查失败"

@@ -7,7 +7,7 @@ import {
   RebateTagModel
 } from '../format/PriceModels';
 import { PriceTerms } from '../format/PriceTerms';
-import { CouliChip, CouliChipTone, PlatformBadge } from './Basics';
+import { CouliChip, CouliChipTone, MatchBadge, PlatformBadge } from './Basics';
 import { LARGE_TEXT_SCALE } from '../logic/TextScale';
 import { productGridTwoColumnMinWidth } from '../logic/ProductGridLayout';
 import { CouliFontScale } from './FontScale';
@@ -149,10 +149,14 @@ export class ProductCardA11y {
         parts.push(data.rebate.spokenText);
       }
     } else {
-      parts.push(PriceTagModel.spoken(data.price, true, PresaleDisplay.INLINE));
-      if (!data.rebateHidden && data.rebate.kindRaw !== 'none') {
+      parts.push(PriceTagModel.spoken(data.price, data.agentMatch === null, PresaleDisplay.INLINE));
+      if (data.agentMatch === null && !data.rebateHidden && data.rebate.kindRaw !== 'none') {
         parts.push(CardAmountMask.rebate(data.rebate, data.amountHidden).spokenText);
       }
+    }
+    if (data.agentMatch !== null) {
+      parts.push(data.agentMatch);
+      parts.push(data.agentSpec);
     }
     return parts.filter((p: string): boolean => p.length > 0).join(PriceTerms.comma);
   }
@@ -174,6 +178,10 @@ export class ProductCardData {
   /** 平台标识键（契约 card.platform 原值，如 taobao / jd / pdd）；F-X-05a：标题前徽标按它取内置官方图标。 */
   platformCode: string = '';
   platformLabel: string = '';
+  /** null 表示普通商品卡，空字符串表示本张 AI 卡没有匹配标记。 */
+  agentMatch: string | null = null;
+  agentSpec: string = '';
+  agentUnconfirmed: boolean = false;
   title: string = '';
   /** 图片占位里的文字（字段为空、加载中、加载失败时显示）。 */
   imageLabel: string = '';
@@ -324,7 +332,8 @@ export struct ProductCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
       // 标题组整体读「平台，标题」：徽标自身对读屏隐藏，平台名不重复读（F-X-05a V2）。
-      PlatformBadge({ label: this.data.platformLabel, platform: this.data.platformCode })
+      PlatformBadge({ label: this.data.platformLabel, platform: this.data.platformCode,
+        titleBadge: this.variant === ProductCardVariant.AI })
         .accessibilityLevel('no-hide-descendants')
         .margin({ top: style === TextStyleKind.LARGE ? 2 : 0 })
         .onAreaChange((_old: Area, now: Area) => {
@@ -401,7 +410,8 @@ export struct ProductCard {
   @Builder
   buyButton() {
     BuyButton({
-      base: this.data.buyBase,
+      base: this.variant === ProductCardVariant.AI && this.data.rebate.kindRaw === 'login' && !this.data.rebateHidden
+        ? this.data.rebate.text : this.data.buyBase,
       rebate: this.data.rebate,
       amountHidden: this.data.amountHidden,
       context: this.context(),
@@ -430,12 +440,30 @@ export struct ProductCard {
               presale: PresaleDisplay.EXTERNAL
             })
           }
-          RebateTag({ content: this.rebate(), tagSize: RebateTagSize.SMALL, inList: true })
+          if (this.variant !== ProductCardVariant.AI) {
+            RebateTag({ content: this.rebate(), tagSize: RebateTagSize.SMALL, inList: true })
+          }
+        }
+        if (this.variant === ProductCardVariant.AI) {
+          if ((this.data.agentMatch ?? '').length > 0) {
+            MatchBadge({ text: this.data.agentMatch ?? '', unconfirmed: this.data.agentUnconfirmed })
+          }
+          if (this.data.agentSpec.length > 0) {
+            Text(this.data.agentSpec)
+              .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
+          }
         }
       }
-
       if (!this.noPrice()) {
-        this.subLines()
+        if (this.variant !== ProductCardVariant.AI) {
+          this.subLines()
+        } else {
+          this.notes(CouliTypography.caption)
+        }
+      } else if (this.variant === ProductCardVariant.AI && this.amountUnknown()
+        && !this.data.priceUnavailable && !this.data.rebateHidden) {
+        Text(this.data.rebate.text)
+          .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
       }
     }
     .alignItems(HorizontalAlign.Start)

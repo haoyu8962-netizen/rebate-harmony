@@ -301,6 +301,36 @@ export default function l2ButtonTest() {
       same('NORMAL 隐藏回落', BuyButtonModel.stateLabel(BuyButtonState.NORMAL, FILLED_REBATE, '', r, true, BuyContext.DETAIL), BUY);
     });
 
+    it('agent_buy_speaks_only_the_single_amount_shown_on_the_button', 0, () => {
+      const historical: RebateTagContent = RebateTagModel.make('price_compare_risk', 135, 269, false);
+      same('历史找货卡不显示区间', BuyButtonModel.text(BUY, historical, false, BuyContext.AGENT), BUY);
+      same('历史找货卡不读不可见的区间', BuyButtonModel.spoken(BUY, historical, false, BuyContext.AGENT), BUY);
+      same('商品详情照常读区间', BuyButtonModel.spoken(BUY, historical, false, BuyContext.DETAIL),
+        BUY + PriceTerms.comma + historical.spokenText);
+      same('找货卡单值只读一次', BuyButtonModel.spoken(FILLED_REBATE, amount269(), false, BuyContext.AGENT),
+        BUY + amount269().spokenText);
+      same('找货卡关闭金额后只读动词', BuyButtonModel.spoken(FILLED_REBATE, amount269(), true, BuyContext.AGENT), BUY);
+    });
+
+    it('agent_buy_preserves_privacy_flag_and_hides_amount_only_while_inactive', 0, () => {
+      const r: RebateTagContent = amount269();
+      for (const state of [BuyButtonState.LOADING, BuyButtonState.DISABLED]) {
+        for (const hidden of [false, true]) {
+          same('找货非正常按钮保留动词', BuyButtonModel.stateLabel(state, FILLED_REBATE, '', r, hidden, BuyContext.AGENT), BUY);
+          same('找货游客保留登录入口',
+            BuyButtonModel.stateLabel(state, '登录查看返利', '', RebateTagModel.make('login_required', null, null, true),
+              hidden, BuyContext.AGENT), '登录查看返利');
+        }
+      }
+      same('找货正常显示一次返利',
+        BuyButtonModel.stateLabel(BuyButtonState.NORMAL, FILLED_REBATE, '', r, false, BuyContext.AGENT), FILLED_REBATE);
+      same('找货隐藏金额', BuyButtonModel.stateLabel(BuyButtonState.NORMAL, FILLED_REBATE, '', r, true, BuyContext.AGENT), BUY);
+      same('找货下架文案优先',
+        BuyButtonModel.stateLabel(BuyButtonState.DISABLED, FILLED_REBATE, OFF_SHELF, r, false, BuyContext.AGENT), OFF_SHELF);
+      same('普通列表保留原动词',
+        BuyButtonModel.stateLabel(BuyButtonState.LOADING, FILLED_REBATE, '', r, false, BuyContext.LIST), FILLED_REBATE);
+    });
+
     // 6b（书外推论，交回单列）：D10-1177 ② 说「amountHidden 下文案含金额都回落」，不分状态；
     // 加载中 / 禁用（无下架文案）显示的是动词本身，动词里有本卡金额时同样不得露金额。
     it('l6b_hidden_amount_never_shown_in_loading_or_disabled', 0, () => {
