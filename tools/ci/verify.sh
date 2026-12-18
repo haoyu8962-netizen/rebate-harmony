@@ -392,6 +392,7 @@ record "FU-HM-A11Y-FUNDS 宿主检查" PASS "金额错误关联与移焦 / 被�
 step "FU-HM-A11Y-AGENT 宿主检查"
 python3 "$ROOT/tools/ci/a11yagent/check_a11y_agent.py" --self-test || fail_fast "a11yagent-host 自测" "见上方输出"
 python3 "$ROOT/tools/ci/a11yagent/check_a11y_agent.py" || fail_fast "a11yagent-host" "见上方违反项"
+node --test "$ROOT/tools/ci/agententry/entry.cjs" || fail_fast "Agent 入口资格" "见上方用例"
 node "$ROOT/tools/ci/a11yagent/run-logic.cjs" --self-test || fail_fast "a11yagent-logic 自测" "见上方输出"
 node "$ROOT/tools/ci/a11yagent/run-logic.cjs" || fail_fast "a11yagent-logic" "见上方用例"
 # D10-1339 ③：点信息区进详情恰一次（外壳与信息组不各触发一次）、读屏双击信息组恰一次、openable=false 不吞外层点击——真实 ProductCard /
