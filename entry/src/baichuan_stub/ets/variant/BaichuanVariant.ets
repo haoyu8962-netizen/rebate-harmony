@@ -16,7 +16,7 @@ export class BaichuanVariant {
    * 百川适配层：桩没有 SDK，一律不可用（初始化失败、sdk 步骤报 INIT_FAILED、sdk_token 不可用）。参数与真绑定相同，桩不用：
    * 初始化失败照旧由 AppTrade.initializeUnionSdk 按 initialize() 的返回值同步上报，没有异步失败，也没有晚到令牌。
    */
-  static adapter(_context: () => common.UIAbilityContext | null, _account: () => string | null, _onInitFailed: () => void,
+  static adapter(_context: () => common.UIAbilityContext | null, _account: () => string | null, _onInitFailed: (code?: number) => void,
     _lateToken: (token: BaichuanAuthResult) => boolean): BaichuanAdapter {
     return new UnavailableBaichuan();
   }

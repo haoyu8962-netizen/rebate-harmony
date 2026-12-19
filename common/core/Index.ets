@@ -188,6 +188,7 @@ export {
 export {
   BaichuanOpenResult, BaichuanAuthResult, BaichuanAdapter, UnavailableBaichuan
 } from './src/main/ets/tradejump/Baichuan';
+export { BaichuanInstruction, BaichuanStepReport } from './src/main/ets/tradejump/BaichuanInstruction';
 // HM-17（TB-APP-AUTH-HM，D10-3742）：百川鸿蒙 SDK 的逻辑层（只经端口和 SDK 打交道）与 EntryAbility 回跳的分流判断。
 export {
   BAICHUAN_CANCEL_TIMEOUT_MILLIS, BAICHUAN_AUTHORIZE_INTERVAL_MILLIS, BaichuanSdkPort, SdkBaichuanDeps, SdkBaichuanAdapter

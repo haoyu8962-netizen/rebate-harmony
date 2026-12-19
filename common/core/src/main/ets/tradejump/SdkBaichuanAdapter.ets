@@ -1,6 +1,7 @@
 import { OrderStaleCache } from '../orders/OrderStaleCache';
 import { SystemTradeTimers, TradeTimers } from '../trade/OpenPurchaseController';
 import { BaichuanAdapter, BaichuanAuthResult, BaichuanOpenResult } from './Baichuan';
+import { BaichuanInstruction } from './BaichuanInstruction';
 
 /** 取消判定的兜底静默时长 T 缺省值（D10-3742 Q1：以 AUTH_USER_CANCEL 为准，超时只作兜底；T 由实验定）。 */
 export const BAICHUAN_CANCEL_TIMEOUT_MILLIS: number = 8000;
@@ -35,6 +36,9 @@ export interface BaichuanSdkPort {
   authorize(appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,
     onFailure: (code: string, msg: string) => void): void;
 
+  /** 仅支持开通了百川电商 SDK 的构建，回调只带数值码，不能传入佣金参数。 */
+  openUrl?(url: string, ok: () => void, fail: (code: number) => void): void;
+
   /** Alibc.logout：清掉 SDK 里的淘宝登录态，完成后回 onComplete。 */
   logout(onComplete: () => void): void;
 
@@ -51,7 +55,7 @@ export class SdkBaichuanDeps {
    * 同意隐私后那次 SDK 初始化异步失败：AppTrade 照旧报 executor.reportStartupInitFailed()（phase=startup）。sdk 步骤前的那 1 次重试
    * 失败不再经这里报：那一步的 sdk_init_failed 由执行器按 retryInitIfFailed 的返回值报（phase=purchase），避免重复上报。
    */
-  onInitFailed: () => void = (): void => {
+  onInitFailed: (code?: number) => void = (): void => {
   };
   /**
    * 判了取消（超时兜底）之后才到的令牌（D10-3742 Q1 / D10-3738 Q1 乙 / D10-3745）：交给当前发起页，返回 true 表示已接手提交，
@@ -61,6 +65,7 @@ export class SdkBaichuanDeps {
   timers: TradeTimers = new SystemTradeTimers();
   clock: () => number = Date.now;
   cancelTimeoutMillis: number = BAICHUAN_CANCEL_TIMEOUT_MILLIS;
+  openTimeoutMillis: number = 10000;
   initTimeoutMillis: number = BAICHUAN_INIT_TIMEOUT_MILLIS;
   logoutTimeoutMillis: number = BAICHUAN_LOGOUT_TIMEOUT_MILLIS;
   /**
@@ -157,7 +162,7 @@ class AuthAttempt {
  *   就先 logout，等 onComplete 再授权（最多等 10 秒，超时按 NOT_LAUNCHED：不拉起、不排除 sdk_token，F2）；成功后记下当前账号；
  *   onSessionReset / onConsentWithdrawn 都清标记，本进程调起过授权才 logout（D10-3927）；撤回同意之后本进程不再碰 SDK：再来的会话结束不 logout，
  *   撤回之后才到的初始化成功不置就绪、端口也不再交 windowStage（评审 r2 N2）。
- * - open：本单不接 openByUrl，一律 INIT_FAILED，和改之前一样（D10-3762 (6)）。
+ * - open：只有服务端已转好的 url 指令可进入 openByUrl。禁止二次转链、使用商品裸链或补写渠道参数。
  * 令牌不打日志、不放进异常、不拼进字符串。
  */
 export class SdkBaichuanAdapter implements BaichuanAdapter {
@@ -187,6 +192,7 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
    */
   private opened: boolean = false;
   /** 应用此刻在后台（onAppBackground 之后、onAppForeground 之前）。 */
+  private stopOpen: (() => void) | null = null;
   private background: boolean = false;
 
   constructor(deps: SdkBaichuanDeps) {
@@ -225,9 +231,51 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
     return this.isReady();
   }
 
-  /** sdk 步骤（openByUrl）本单不接：照旧报 INIT_FAILED，执行器按 fallbacks 继续（D10-3762 (6)）。 */
-  open(_value: string): Promise<string> {
-    return Promise.resolve(BaichuanOpenResult.INIT_FAILED);
+  open(value: string, command?: BaichuanInstruction, failure?: (code: number) => void): Promise<string> {
+    if (!this.isReady() || command === undefined || this.deps.port.openUrl === undefined) {
+      return Promise.resolve(BaichuanOpenResult.INIT_FAILED);
+    }
+    if (command.mode !== 'url' || value !== command.value || !BaichuanInstruction.promotion(value, false)) {
+      // 1.0.1 未公开 openByCode 与 relationId 的传参方式，不能丢掉 taoke 或拿 item_id 猜 URL。
+      return Promise.resolve(BaichuanOpenResult.FAILED);
+    }
+    const account: string | null = this.deps.account();
+    if (this.background || account === null || account.length === 0 || this.stopOpen !== null ||
+      (this.current !== null && !this.current.settled)) {
+      return Promise.resolve(BaichuanOpenResult.STOPPED);
+    }
+    return new Promise<string>((resolve) => {
+      let done: boolean = false;
+      let timer: number = -1;
+      const finish = (status: string, code?: number): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        if (timer !== -1) {
+          this.deps.timers.clear(timer);
+        }
+        this.stopOpen = null;
+        if (this.withdrawn || this.deps.account() !== account) {
+          resolve(BaichuanOpenResult.STOPPED);
+          return;
+        }
+        if (failure !== undefined && status === BaichuanOpenResult.FAILED && code !== undefined) {
+          failure(code);
+        }
+        resolve(status);
+      };
+      this.stopOpen = (): void => finish(BaichuanOpenResult.STOPPED);
+      try {
+        timer = this.deps.timers.set(this.deps.openTimeoutMillis, (): void => finish(BaichuanOpenResult.UNKNOWN));
+        if (!done && this.deps.port.openUrl !== undefined) {
+          this.deps.port.openUrl(value, (): void => finish(BaichuanOpenResult.LAUNCHED),
+            (code: number): void => finish(BaichuanOpenResult.FAILED, code));
+        }
+      } catch (error) {
+        finish(BaichuanOpenResult.FAILED);
+      }
+    });
   }
 
   supportsSdkToken(): boolean {
@@ -251,7 +299,7 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
    */
   authorizeFor(appKey: string, alive: () => boolean, permitted: () => boolean,
     lateSink: ((token: BaichuanAuthResult) => boolean) | null): Promise<BaichuanAuthResult> {
-    if (!alive()) {
+    if (!alive() || this.stopOpen !== null) {
       return Promise.resolve(SdkBaichuanAdapter.failed());
     }
     const account: string | null = this.deps.account();
@@ -391,7 +439,7 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
         this.deps.diagnostics('init late success after failure: ready');
       }
     };
-    const fail: (explicit: boolean, timeout: boolean) => void = (explicit: boolean, timeout: boolean): void => {
+    const fail = (explicit: boolean, timeout: boolean, code?: number): void => {
       stopTimer();
       if (this.withdrawn) {
         return;
@@ -423,11 +471,11 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
       // 同一进程只报一次（D10-3882 F1）：只有同意后那一次（startup）报，报过的不论之后怎么翻都不再报
       if (startup && !run.reported) {
         run.reported = true;
-        this.deps.onInitFailed();
+        this.deps.onInitFailed(code);
       }
     };
-    const onFailure: (code: number, msg: string) => void = (_code: number, _msg: string): void => {
-      fail(true, false);
+    const onFailure: (code: number, msg: string) => void = (code: number, _msg: string): void => {
+      fail(true, false, code);
     };
     const onSuccess: () => void = (): void => {
       succeed(true);
@@ -455,6 +503,9 @@ export class SdkBaichuanAdapter implements BaichuanAdapter {
    * alreadyWithdrawn：这次调用之前就已经撤回过同意，本进程不再碰 SDK，不 logout（评审 r2 N2）。
    */
   private endSession(alreadyWithdrawn: boolean): void {
+    if (this.stopOpen !== null) {
+      this.stopOpen();
+    }
     const inFlight: AuthAttempt | null = this.current;
     if (inFlight !== null) {
       // 本端原因结束的，不论浮层拉起没有：NOT_LAUNCHED（D10-3926 ②，同安卓 D10-3897 (2)）

@@ -2,14 +2,15 @@ import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AuthManageController, AuthSheetCounter,
-  BaichuanAdapter, BaichuanAuthResult, ConfigStore, ConsentResume,
+  BaichuanAdapter, BaichuanAuthResult, BaichuanInstruction, BaichuanStepReport, ConfigStore, ConsentResume,
   HelpLink, JumpPorts, JumpTipService, LinkJumpContractResult, LinkJumpEvents, LinkJumpSink, LocalDataCleaner, LoginService,
   OpenPurchaseController, PlatformPurchase, PlatformStatusOverrides,
   PURCHASE_PENDING_ACTION, PurchaseDeps, PurchaseEnv, PurchasePending, SdkBaichuanAdapter, SearchApiPort, TradeJson,
   TradeJumpExecutor, TransportFailure
 } from 'core';
 import {
-  ClientEvents, ClientEvent, EventLinkJumpInstalled, EventLinkJumpPhase, EventLinkJumpStep, EventLinkJumpUnionPlatform
+  ClientEvents, ClientEvent, EventLinkJumpInstalled, EventLinkJumpPhase, EventLinkJumpSdkOpenBy, EventLinkJumpStep,
+  EventLinkJumpUnionPlatform
 } from 'generated';
 import { BuildVariant } from 'entry/ets/variant/BuildVariant';
 import { BaichuanVariant } from 'entry/ets/variant/BaichuanVariant';
@@ -55,7 +56,7 @@ class LiveTradePort implements SearchApiPort {
 
 /** link_jump → Tracker 本地队列（业务代码只能调生成函数，03 §4.7；上报 sink 仍为 TODO(N-20)）。字段不在枚举里的不上报。 */
 class TrackerLinkJumpSink implements LinkJumpSink {
-  report(fields: Record<string, Object>): void {
+  report(fields: Record<string, Object>, receipt?: BaichuanStepReport): void {
     const phase: EventLinkJumpPhase | null = TrackerLinkJumpSink.phase(TradeJson.text(fields, 'phase'));
     const platform: EventLinkJumpUnionPlatform | null =
       TrackerLinkJumpSink.platform(TradeJson.text(fields, 'union_platform'));
@@ -67,11 +68,18 @@ class TrackerLinkJumpSink implements LinkJumpSink {
     }
     const installed: EventLinkJumpInstalled | null = TrackerLinkJumpSink.installed(TradeJson.text(fields, 'installed'));
     try {
-      // CT-LOCK-01：events.yaml version 2 在 link_id 之后新增 sdk_open_by、sdk_error_code（百川打开指令，JumpStep.sdk），
-      // 执行器还不按 JumpStep.sdk 执行、不产出这两项，这里显式传 null（不上报），其余字段与升版前相同。
-      // events version 6 在 link_id 之后新增 failure_reason（result=failed 时必带，取 toContract 的结果）。
+      const sdk: boolean = platform === EventLinkJumpUnionPlatform.TAOBAO && step === EventLinkJumpStep.SDK;
+      let mode: EventLinkJumpSdkOpenBy | null = null;
+      if (sdk && phase === EventLinkJumpPhase.PURCHASE) {
+        if (receipt?.mode === 'url') {
+          mode = EventLinkJumpSdkOpenBy.URL;
+        } else if (receipt?.mode === 'code') {
+          mode = EventLinkJumpSdkOpenBy.CODE;
+        }
+      }
+      const error: string | null = sdk && result.failureReason !== null ? (receipt?.error ?? null) : null;
       const event: ClientEvent = ClientEvents.linkJump(LINK_JUMP_PAGE, phase, platform, step, result.result,
-        TradeJson.text(fields, 'attempt_id'), TradeJson.text(fields, 'link_id'), result.failureReason, null, null,
+        TradeJson.text(fields, 'attempt_id'), TradeJson.text(fields, 'link_id'), result.failureReason, mode, error,
         TradeJson.fen(fields, 'duration_ms'), installed);
       AppClientCore.shared.track(event);
     } catch (e) {
@@ -204,8 +212,8 @@ class InitiatorBaichuan implements BaichuanAdapter {
     return this.inner.retryInitIfFailed();
   }
 
-  open(value: string): Promise<string> {
-    return this.inner.open(value);
+  open(value: string, command?: BaichuanInstruction, failure?: (code: number) => void): Promise<string> {
+    return this.inner.open(value, command, failure);
   }
 
   supportsSdkToken(): boolean {
@@ -278,7 +286,7 @@ export class AppTrade {
    */
   readonly baichuan: BaichuanAdapter = BaichuanVariant.adapter((): common.UIAbilityContext | null => this.abilityContext,
     (): string | null => AppNetwork.client?.sessionAccount() ?? null,
-    (): void => this.executor.reportStartupInitFailed(),
+    (code?: number): void => this.executor.reportStartupInitFailed(code),
     (_token: BaichuanAuthResult): boolean => false);
   /** 授权管理页那一份包装。 */
   private authManageBaichuan: InitiatorBaichuan | null = null;

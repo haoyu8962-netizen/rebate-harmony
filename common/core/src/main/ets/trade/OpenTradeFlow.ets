@@ -367,7 +367,7 @@ export class JumpPlanRunner {
 export class LinkJumpEvents {
   static readonly PHASE_PURCHASE: string = 'purchase';
   static readonly PHASE_STARTUP: string = 'startup';
-  /** 契约 link_jump.result 的 requested / unknown 原词（步骤执行器不产，toContract 原样认）。 */
+  /** 契约 link_jump.result 的原词，SDK 回调超时记 unknown。 */
   private static readonly RESULT_REQUESTED: string = 'requested';
   private static readonly RESULT_UNKNOWN: string = 'unknown';
   private static readonly PURCHASE_FIELDS: string[] = ['union_platform', 'step', 'result', 'duration_ms', 'installed'];

@@ -1,4 +1,5 @@
 import { BaichuanAdapter, BaichuanOpenResult } from '../tradejump/Baichuan';
+import { BaichuanInstruction, BaichuanStepReport } from '../tradejump/BaichuanInstruction';
 import { JumpPlanRunner, JumpRun, JumpTypes, LinkJumpEvents } from './OpenTradeFlow';
 import { TradeJson } from './TradeJson';
 
@@ -59,9 +60,9 @@ export interface JumpPorts {
   copy(text: string): Promise<boolean>;
 }
 
-/** link_jump 上报口（App 接 Tracker 本地队列，上报 sink 仍为 TODO(N-20)）：参数是 LinkJumpEvents.build 的一条业务字段。 */
+/** link_jump 上报口。通用字段与严格限于打开方式、错误码的百川回执分开，原始指令不进入 Tracker。 */
 export interface LinkJumpSink {
-  report(fields: Record<string, Object>): void;
+  report(fields: Record<string, Object>, receipt?: BaichuanStepReport): void;
 }
 
 /** 这次外跳属于哪一次购买（open 响应的 attempt_id 与替换后的 link_id）。auth_jump 为 null（不上报 link_jump）。 */
@@ -163,8 +164,16 @@ export class TradeJumpExecutor {
       executed.push(type);
       const started: number = this.elapsed();
       let result: string = JumpTypes.FAILED;
+      let receipt: BaichuanStepReport | undefined = undefined;
       if (type === JumpTypes.SDK) {
-        result = await this.sdk(value);
+        const command = platform === 'taobao' && identity !== null ?
+          BaichuanInstruction.read(TradeJson.object(step, 'sdk'), shop) : null;
+        receipt = new BaichuanStepReport(command?.mode ?? '');
+        result = await this.sdk(command, receipt);
+        if (result === BaichuanOpenResult.STOPPED) {
+          st.stopped = true;
+          break;
+        }
         if (result !== JumpTypes.LAUNCHED) {
           st.sdkFailed = true;
         }
@@ -188,7 +197,11 @@ export class TradeJumpExecutor {
       // 契约枚举以外的步骤：不执行（不臆造执行方式，G14），按失败继续
       // 上报前再复核上报许可（等待之后尝试作废 / 取消的不上报；03 §4.5）；平台状态变化不影响已执行步骤的上报（共性第 40 条）
       if (identity !== null && JumpTypes.KNOWN.indexOf(type) >= 0 && reportable()) {
-        this.report(identity, platform, type, result, Math.max(0, this.elapsed() - started), installed);
+        this.report(identity, platform, type, result, Math.max(0, this.elapsed() - started), installed, receipt);
+      }
+      // SDK 可能已切到购物应用，回调超时绝不能再拉浏览器或复制口令。
+      if (result === BaichuanOpenResult.UNKNOWN) {
+        break;
       }
       const stop: string | null = JumpPlanRunner.stopFinal(type, result, app);
       if (stop !== null) {
@@ -223,23 +236,31 @@ export class TradeJumpExecutor {
   }
 
   /** 百川初始化失败（同意隐私后的那次）：phase=startup 上报 sdk_init_failed（events.yaml link_jump，BR-ATTR-27 淘宝行）。 */
-  reportStartupInitFailed(): void {
+  reportStartupInitFailed(code?: number): void {
     const step: Record<string, Object> = {};
     step['phase'] = LinkJumpEvents.PHASE_STARTUP;
     step['union_platform'] = 'taobao';
     step['step'] = JumpTypes.SDK;
     step['result'] = JumpTypes.SDK_INIT_FAILED;
+    const receipt = new BaichuanStepReport();
+    receipt.failure(code);
     for (const e of LinkJumpEvents.build(null, null, [step], false)) {
-      this.sink.report(e);
+      this.sink.report(e, receipt);
     }
   }
 
-  private async sdk(value: string): Promise<string> {
+  private async sdk(command: BaichuanInstruction | null, receipt: BaichuanStepReport): Promise<string> {
     // 下一次执行 sdk 步骤之前重试初始化 1 次（BR-ATTR-27 淘宝行）；仍不可用就跳过、记 sdk_init_failed
     if (!this.baichuan.isReady() && !this.baichuan.retryInitIfFailed()) {
       return JumpTypes.SDK_INIT_FAILED;
     }
-    const r: string = await this.baichuan.open(value);
+    if (command === null) {
+      return JumpTypes.FAILED;
+    }
+    const r: string = await this.baichuan.open(command.value, command, (code: number): void => receipt.failure(code));
+    if (r === BaichuanOpenResult.UNKNOWN || r === BaichuanOpenResult.STOPPED) {
+      return r;
+    }
     if (r === BaichuanOpenResult.LAUNCHED) {
       return JumpTypes.LAUNCHED;
     }
@@ -247,7 +268,7 @@ export class TradeJumpExecutor {
   }
 
   private report(identity: PurchaseIdentity, platform: string, type: string, result: string, duration: number,
-    installed: string): void {
+    installed: string, receipt?: BaichuanStepReport): void {
     const step: Record<string, Object> = {};
     step['phase'] = LinkJumpEvents.PHASE_PURCHASE;
     step['union_platform'] = platform;
@@ -256,7 +277,7 @@ export class TradeJumpExecutor {
     step['duration_ms'] = Math.round(duration);
     step['installed'] = installed;
     for (const e of LinkJumpEvents.build(identity.attemptId, identity.linkId, [step], false)) {
-      this.sink.report(e);
+      this.sink.report(e, receipt);
     }
   }
 }
