@@ -42,17 +42,23 @@ export async function collectRenderedCases(driver: Driver, component: string,
   rows: ExpectedCase[], reverse: boolean, startAtRequired: boolean = false): Promise<void> {
   uiCheckpoint();
   const container: string = 'catalog-cases/' + component;
+  const required: string[] = rows.map((row: ExpectedCase): string =>
+    'catalog-sample/' + component + '/' + row.variant + '/' + row.state);
   {
     const list: Component = await driver.waitForComponent(ON.id(container), 8000);
     uiCheckpoint();
     expect(list !== null && list !== undefined).assertTrue();
-    if (!startAtRequired) {
-      if (reverse) { await list.scrollToBottom(10000); } else { await list.scrollToTop(10000); }
-      uiCheckpoint();
+    if (!startAtRequired && required.length > 0) {
+      // 新开目录通常已露出首项，切深色时通常还在末项。仅省去多余的定位手势，首屏仍逐项重新取证。
+      const start: Rect | undefined = await currentBounds(driver, required[reverse ? required.length - 1 : 0], container);
+      const view: Rect | undefined = await currentBounds(driver, container);
+      if (start === undefined || view === undefined || !intersects(start, view)) {
+        uiCheckpoint();
+        if (reverse) { await list.scrollToBottom(10000); } else { await list.scrollToTop(10000); }
+        uiCheckpoint();
+      }
     }
   }
-  const required: string[] = rows.map((row: ExpectedCase): string =>
-    'catalog-sample/' + component + '/' + row.variant + '/' + row.state);
   // 全目录的两个边界仅用于停止探针，不能当作受测样例已展示的证据。
   const catalogRows: ExpectedCase[] = EXPECTED_CASES.filter((row: ExpectedCase): boolean => row.component === component);
   const edges: string[] = catalogRows.map((row: ExpectedCase): string =>
