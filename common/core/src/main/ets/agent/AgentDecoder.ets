@@ -1,6 +1,6 @@
 // APP-10 §2 第 3 条：帧解码（AgentFrameDecoder）与卡片解码（AgentCardDecoder），按锁定契约 agent-stream.schema.json 校验（G07–G10、G13）。
 // - 帧：id 为正整数；data 是 JSON 对象；带 seq 的事件 seq 必须等于 id；7 种 event 各按 $defs 校验必填、类型与多键。
-//   未知 event → unknown_event（忽略，G05：不发 agent_stream_unknown_event）；不合 schema → invalid_frame（丢弃，只记本机日志）。
+//   未知 event → unknown_event（正文忽略，类型由控制器诊断）；不合 schema → invalid_frame（丢弃，只记本机日志）。
 // - card 帧外壳不合 → invalid_frame；外壳合法而内层 data 不合、schema_version 高于本端支持（全部为 1）或类型未注册 → 卡片 fallback
 //   （只显示 fallback_text，G09）。page_guide 另按包内 routes.json 的 agent_guide 判定（不在 → fallback 并带 blockedRoute，G10）；
 //   earnings_summary 判形状（实时 / 历史，history 来源一律按历史，G13）。

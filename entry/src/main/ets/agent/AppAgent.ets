@@ -5,7 +5,7 @@ import {
   RouteDestination, AgentController, AgentDeps, AgentHttpResult, AgentIdentity, AgentJson, AgentJsonObject, AgentPageTicket,
   AgentProductRef, AgentRetryTap, AgentRunTicket, AgentSnapshot, AgentTap, AgentWithdrawFlow, AgentWithdrawOutcome,
   AmountMaskStore, ApiClient, ApiOutcome, ApiRequest, ApiResult,
-  AppConfig, ClipboardController, ConfigStore, EnvironmentSource, PrivacyState, RetryAfterGate, RouteRequest, RouteSource,
+  AppConfig, ClipboardController, ConfigStore, EnvironmentSource, EventDiagnostics, PrivacyState, RetryAfterGate, RouteRequest, RouteSource,
   shanghaiIso, AgentAvailability, AgentCancelLedger, AgentGates, AgentOwnershipDecision, AgentOwnershipEvent,
   AgentOwnershipHandlers, AgentOwnershipStop, AgentReplyTicket, ApiAgentContractPort, SessionState, AgentIdentityChange,
   AgentSyncAction, AgentSyncPolicy, AgentConsentLapse, RootShownRegistry
@@ -21,6 +21,7 @@ import { AppLogin } from '../login/AppLogin';
 import { AgentEntryConfirmation } from './AgentEntryConfirmation';
 import { AppMe } from '../me/AppMe';
 import { AppNetwork } from '../network/AppNetwork';
+import { AppPrivacy } from '../privacy/AppPrivacy';
 import { AppRouting } from '../routing/AppRouting';
 import { SearchDraftTexts } from '../search/SearchDraftTexts';
 import { ShellState } from '../shell/ShellState';
@@ -515,6 +516,9 @@ export class AppAgent {
     deps.consentVersion = (): number | null => AgentConsentVersion.current(AppClientCore.shared.config);
     deps.recordConsent = (accepted: boolean, shown?: number | null): Promise<AgentHttpResult> =>
       this.recordConsent(accepted, 'agent_sheet', identity.key, shown ?? null);
+    deps.streamDiagnosticVersion = (): string | null =>
+      AppRouting.shared.privacyState === PrivacyState.CONSENTED && AppPrivacy.shared.credentialsReadable()
+        ? EventDiagnostics.configVersionOf(AppClientCore.shared.config) : null;
     deps.track = (e: ClientEvent): void => {
       AppClientCore.shared.track(e);
     };

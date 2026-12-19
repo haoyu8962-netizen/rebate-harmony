@@ -1,3 +1,4 @@
+import agentStreamDiagnosticsTest from './AgentStreamDiagnostics.test';
 import agentConsentVersionTest from './AgentConsentVersion.test';
 import shareActivityTest from './ShareActivity.test';
 import clientUsageTest from './ClientUsage.test';
@@ -419,6 +420,7 @@ export default function testsuite() {
   sdkBaichuanAdapterR3Test();
   // FU-HM-PDD-INSTALLED（D10-2818）：安装检测读生成的 AppQueries（verified 的鸿蒙 query_schemes）+ canOpenLink；空表 unknown。
   pddInstalledTest();
+  agentStreamDiagnosticsTest();
   agentConsentVersionTest();
   shareActivityTest();
   clientUsageTest();

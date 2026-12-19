@@ -15,13 +15,14 @@
 // 举报 / 重载结果按发起时的进入世代决定能否导航、提示、弹框（R1-05、R1-13）；进后台暂停整个重载流程（R1-08）；重载结果接入 AgentHistoryMerge
 // 追加对不上的历史轮（R1-09）；所有有效历史页统一处理 expired（R1-10）；新对话 / 停止在同步入口 cancelOwned（R1-11）。
 import { ClientEvent, ClientEvents, DefaultTexts, EventRouteEntryBlockedEntry, RouteSpec, Routes } from 'generated';
+import { AgentStreamDiagnostics } from './AgentStreamDiagnostics';
 import { RetryAfterGate } from '../network/RetryAfterGate';
 import { CreditPeriodText, OrderStatusText } from '../orders/OrderPresentation';
 import { SensitiveOutcome } from '../wallet/WalletPresentation';
 import { OrderDraftTexts } from '../orders/OrderDraftTexts';
 import { RouteSource } from '../router/RouteRequest';
 import { AgentJson, AgentJsonObject, AgentJsonValue } from './AgentJson';
-import { AgentCard, AgentCardKind, AgentCardType, AgentEvent, AgentFrame, EarningsShape } from './AgentDecoder';
+import { AgentCard, AgentCardKind, AgentCardType, AgentEvent, AgentFrame, AgentFrameResult, EarningsShape } from './AgentDecoder';
 import { AgentDraftTexts } from './AgentDraftTexts';
 import {
   AgentAmount, AgentConsentPolicy, AgentSendAction, AgentSendDecision, AgentSendErrorPolicy, AgentStreamErrorPolicy,
@@ -620,6 +621,8 @@ export class AgentDeps {
   consentVersion: () => number | null = (): number | null => null;
   recordConsent: (accepted: boolean, shown?: number | null) => Promise<AgentHttpResult> = (_a: boolean) =>
   Promise.resolve(AgentHttpResult.notSentResult());
+  /** entry 仅在可读取凭据且已同意时提供诊断配置版本。未接入或撤回返回 null，不记录对话诊断。 */
+  streamDiagnosticVersion: () => string | null = (): string | null => null;
   track: (event: ClientEvent) => void = (_e: ClientEvent) => {
   };
   toast: (text: string) => void = (_t: string) => {
@@ -1589,6 +1592,8 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         return;
       }
       case AgentStreamEventKind.SEQ_GAP:
+        this.streamDiagnostic(turn, (d: AgentStreamDiagnostics): ClientEvent | null =>
+          d.gap(event.expected, event.received));
         // G11、G36：缺号——本条本地结束为 incomplete（显示「连接中断」但不给【重试】），连接保持只等终止帧或断线。
         if (turn.resend) {
           turn.resendState = AgentController.endedAs(turn.resendState, AgentStatus.INCOMPLETE);
@@ -1615,6 +1620,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         return;
       }
       case AgentStreamEventKind.LIMITED:
+        this.streamDiagnostic(turn, (d: AgentStreamDiagnostics): ClientEvent => d.tooLarge());
         this.limitTurn(turn);
         return;
       case AgentStreamEventKind.EOF:
@@ -1634,10 +1640,35 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
   }
 
   /** 一帧（已过缺号守卫）：累计上限与重复 card_id（共性第 28、29、33 条）→ Reducer。 */
+  private streamDiagnostic(turn: Turn, create: (diag: AgentStreamDiagnostics) => ClientEvent | null): void {
+    if (this.identity.basic || !this.alive() || this.active !== turn) {
+      return;
+    }
+    const state = turn.resend ? turn.resendState : turn.state;
+    try {
+      const version = this.deps.streamDiagnosticVersion();
+      if (version === null) {
+        return;
+      }
+      const diag = new AgentStreamDiagnostics(version, state.metaSeen ? state.runId : null,
+        state.metaSeen ? state.messageId : null);
+      const event = create(diag);
+      if (event !== null) {
+        this.deps.track(event);
+      }
+    } catch (_) {
+      // 诊断异常不阻塞关流、重连或历史恢复。
+    }
+  }
+
   private onFrame(turn: Turn, frame: AgentFrame): void {
+    if (frame.result === AgentFrameResult.UNKNOWN_EVENT) {
+      this.streamDiagnostic(turn, (d: AgentStreamDiagnostics): ClientEvent => d.unknown(frame.event));
+    }
     if (frame.ok && AgentStreamLimits.isContent(frame.event) && !(turn.resend && !turn.resendState.metaSeen)) {
       const duplicateCard: boolean = frame.event === AgentEvent.CARD && turn.limits.duplicateCard(frame.data);
       if (!turn.limits.admit(frame.event, frame.data)) {
+        this.streamDiagnostic(turn, (d: AgentStreamDiagnostics): ClientEvent | null => d.limit(turn.limits.blockedBy));
         this.limitTurn(turn);
         return;
       }

@@ -1,10 +1,11 @@
 // APP-10b §2 第 4 条（F-X-04）：Reducer 外层的传输守卫（APP-10 的 StreamReducer 与旧向量不改，G11）。
 // - AgentSeqGuard：按帧 id 判序（所有事件，含 meta / suggestions / 终止帧；meta 必须是 id=1）。id 大于「已应用 id + 1」→ 缺号：本条结束为
 //   incomplete（G36），之后连接保持但不再把内容帧交 Reducer，只等终止帧或断线，再由 AgentReconnect 拉历史替换本条（03 §7.2）；重复或更小
-//   的 id 不交付（与 Reducer 的丢弃等价）。agent_stream_seq_gap 不发（G13）。
+//   的 id 不交付（与 Reducer 的丢弃等价）。缺号的数值由 StreamClient 交控制器诊断。
 // - AgentStreamLimits：真实流的累计上限（03 §7.2、APP-10 共性第 28、33 条）：单轮文本 20000 码点、卡片 12 张、内容帧 400 帧；超限立即停止累积、
-//   关连接、本轮 limited、不更新额度、不发契约外埋点（agent_stream_limit 不发，G13）。同一轮里同 card_id 后到的卡丢弃、只推进序号（共性第 29 条）。
+//   关连接、本轮 limited、不更新额度，并记录超限类型。同一轮里同 card_id 后到的卡丢弃、只推进序号（共性第 29 条）。
 // - AgentPublishGate：切 Tab / 被同栈页面覆盖时（G02，编排者补充第 2 条）流与计时照常、只是不把快照交给界面；回到可见时一次性应用。
+import { EventAgentStreamLimitKind } from 'generated';
 import { AgentJson, AgentJsonObject, AgentJsonValue } from './AgentJson';
 import { AgentEvent } from './AgentDecoder';
 
@@ -121,6 +122,7 @@ export class AgentStreamLimits {
   textCodePoints: number = 0;
   cards: number = 0;
   contentFrames: number = 0;
+  blockedBy: EventAgentStreamLimitKind | null = null;
   private readonly cardIds: Set<string> = new Set<string>();
 
   static isContent(event: string): boolean {
@@ -143,6 +145,7 @@ export class AgentStreamLimits {
       return true;
     }
     if (this.contentFrames + 1 > AgentStreamLimits.MAX_CONTENT_FRAMES) {
+      this.blockedBy = EventAgentStreamLimitKind.FRAMES;
       return false;
     }
     let text: number = 0;
@@ -151,11 +154,13 @@ export class AgentStreamLimits {
       const delta: string | null = AgentJson.stringOf(data['delta']);
       text = delta === null ? 0 : AgentJson.codePoints(delta);
       if (this.textCodePoints + text > AgentStreamLimits.MAX_TEXT_CODE_POINTS) {
+        this.blockedBy = EventAgentStreamLimitKind.TEXT;
         return false;
       }
     } else if (event === AgentEvent.CARD && !this.duplicateCard(data)) {
       card = 1;
       if (this.cards + 1 > AgentStreamLimits.MAX_CARDS) {
+        this.blockedBy = EventAgentStreamLimitKind.CARDS;
         return false;
       }
     }
