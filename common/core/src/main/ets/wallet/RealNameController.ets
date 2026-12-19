@@ -8,6 +8,7 @@ import { ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
 import { TransportFailure } from '../network/HttpTransport';
 import { WalletDeps, WalletController } from './WalletController';
 import { WalletJson, WalletRecord } from './WalletJson';
+import { WalletDraftTexts } from './WalletDraftTexts';
 import { RealNameForm } from './WalletPresentation';
 import {
   LaborAgreementPort, RealNamePort, WalletContractPort, WalletLoadFailure, WalletMessage, WalletMessages, WalletSessionAware
@@ -335,8 +336,8 @@ export class RealNameController implements WalletSessionAware {
     return result.code === 10004 && (result.data as WalletRecord)['consent_type'] === 'id_verification';
   }
 
-  /** 通用失败分支（提交与同意共用）：Retry-After 闸门、强更、错误条；实名场景 50301 回落 error.50001 + trace6（D10-887 ②）。 */
-  private showFailure(result: ApiResult): void {
+  /** BR-TEXT-14 表 B。仅提交实名时 50301 指向核验服务。协议提交不作此推断。 */
+  private showFailure(result: ApiResult, verifying: boolean = false): void {
     const failure: WalletLoadFailure = WalletLoadFailure.of(result);
     if (failure.kind === WalletLoadFailure.RATE && failure.disableMs > 0) {
       this.d.session.realnameGate.start(failure.disableMs);
@@ -344,7 +345,9 @@ export class RealNameController implements WalletSessionAware {
     if (failure.kind === WalletLoadFailure.FORCE_UPDATE) {
       this.d.forceUpdate();
     }
-    this.state.banner = failure.code === 50301 ? WalletMessages.of('error.50001', result.traceId, true) : failure.message;
+    const vendor: string = 'error.50301.realname_vendor';
+    const key: string = verifying && WalletDraftTexts.has(vendor) ? vendor : WalletMessages.GENERIC_KEY;
+    this.state.banner = failure.code === 50301 ? WalletMessages.of(key, result.traceId, true) : failure.message;
   }
 
   private failed(result: ApiResult): void {
@@ -374,7 +377,7 @@ export class RealNameController implements WalletSessionAware {
       s.consentOpen = true;
       s.consentChecked = false;
     } else {
-      this.showFailure(result);
+      this.showFailure(result, true);
     }
     this.emit();
   }

@@ -6,7 +6,7 @@ import {
   StepUpActions, StepUpController, TransportFailure, TransportRequest, TransportResponse, WithdrawController, WithdrawPhase
 } from '../../Index';
 import { envelope, header } from './NetworkTestRig';
-import { CONSENT_PATH, RealnameFixture, SUBMIT_PATH } from './RealnameRig';
+import { bizReply, CONSENT_PATH, RealnameFixture, SUBMIT_PATH } from './RealnameRig';
 import { NOW, openWithdraw, pathOf, rulesJson, settle, WalletFixture, withdrawal } from './WalletIntegration.test';
 
 const CREATE: string = 'POST /v1/withdrawals';
@@ -189,6 +189,27 @@ export default function walletCurrentTest(): void {
         const writes = f.rig.server.received.filter((request: TransportRequest): boolean =>
           request.method !== 'GET' && pathOf(request) !== SUBMIT_PATH && pathOf(request) !== CONSENT_PATH);
         expect(writes.length).assertEqual(0);
+      }
+    });
+    it('identity_vendor_unavailable_uses_current_realname_copy_only_for_verification', 0, async () => {
+      for (const failedAtConsent of [true, false]) {
+        const f = new RealnameFixture();
+        if (failedAtConsent) {
+          f.consentReply = bizReply(50301);
+        } else {
+          f.script = [bizReply(50301)];
+        }
+        const page = f.open();
+        f.fill(page);
+        expect(f.submit(page)).assertTrue();
+        await f.drain();
+        const banner = page.snapshot.banner;
+        const vendor = DefaultTexts.text('error.50301.realname_vendor') ?? '';
+        expect(vendor.length > 0).assertTrue();
+        expect(banner?.textKey).assertEqual(failedAtConsent ? 'error.50001' : 'error.50301.realname_vendor');
+        expect((banner?.text ?? '').startsWith(vendor)).assertEqual(!failedAtConsent);
+        expect((banner?.text ?? '').includes('123456')).assertTrue();
+        expect((banner?.text ?? '').includes('{')).assertFalse();
       }
     });
     it('payout_vendor_failure_keeps_account_form_and_requires_a_new_key_for_manual_retry', 0, async () => {
