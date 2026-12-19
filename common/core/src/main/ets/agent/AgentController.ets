@@ -15,6 +15,8 @@
 // 举报 / 重载结果按发起时的进入世代决定能否导航、提示、弹框（R1-05、R1-13）；进后台暂停整个重载流程（R1-08）；重载结果接入 AgentHistoryMerge
 // 追加对不上的历史轮（R1-09）；所有有效历史页统一处理 expired（R1-10）；新对话 / 停止在同步入口 cancelOwned（R1-11）。
 import { ClientEvent, ClientEvents, DefaultTexts, EventRouteEntryBlockedEntry, RouteSpec, Routes } from 'generated';
+import { ApiRequest, ApiResult } from '../network/ApiClient';
+import { AgentClaimDay, AgentClaimTicket, AgentClaimView, AgentOrderClaim, ClaimCalendar } from './AgentOrderClaim';
 import { AgentStreamDiagnostics } from './AgentStreamDiagnostics';
 import { RetryAfterGate } from '../network/RetryAfterGate';
 import { CreditPeriodText, OrderStatusText } from '../orders/OrderPresentation';
@@ -305,6 +307,7 @@ export class AgentProductView {
 export class AgentCardView {
   readonly card: AgentCard;
   readonly layout: string;
+  claim: AgentClaimView | null = null;
   readonly products: AgentProductView[];
   readonly guideText: string;
   readonly guide: AgentTap | null;
@@ -598,6 +601,9 @@ export class AgentDeps {
   currentKey: () => string;
   contract: AgentContractPort | null = null;
   gate: RetryAfterGate;
+  claimRequest: ((request: ApiRequest) => Promise<ApiResult>) | null = null;
+  claimDay: AgentClaimDay = new AgentClaimDay();
+  claimPlatform: (platform: string) => boolean = (_platform: string): boolean => false;
   timer: AgentTimer = new SystemAgentTimer();
   clock: () => number = Date.now;
   routes: Map<string, RouteSpec> = Routes.all;
@@ -694,6 +700,7 @@ export class AgentDeps {
 
 /** 控制器内部的一轮对话。 */
 class Turn {
+  readonly claims: Map<AgentCard, AgentOrderClaim> = new Map<AgentCard, AgentOrderClaim>();
   run: AgentRunTicket;
   readonly userText: string;
   readonly body: string;
@@ -795,6 +802,9 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
   private entry: number = 0;
   /** 卡片动作世代：【停止】、【新对话】+1（R1-03）。 */
   private cardEpoch: number = 0;
+  private claimTimer: number = -1;
+  private claimCards: boolean = false;
+  private claimInFlight: AgentOrderClaim | null = null;
   private loadErrorText: string = '';
   private context: AgentJsonObject | null;
   private revision: number = 0;
@@ -1307,7 +1317,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     }
     this.visible = visible;
     if (visible) {
-      if (this.publishGate.setVisible(true)) {
+      if (this.publishGate.setVisible(true) || this.claimCards) {
         this.emitSnapshot();
       }
       return;
@@ -3071,6 +3081,150 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
 
   // ---------------------------------------------------------------- 卡片动作（只在用户点击时）
 
+  private cancelClaimTimer(): void {
+    if (this.claimTimer >= 0) {
+      this.deps.timer.cancel(this.claimTimer);
+      this.claimTimer = -1;
+    }
+  }
+
+  private armClaimTimer(): void {
+    this.cancelClaimTimer();
+    const now = this.deps.clock();
+    if (this.deps.claimDay.message(now).length === 0) {
+      return;
+    }
+    this.claimTimer = this.deps.timer.schedule(ClaimCalendar.nextDay(now) + 1, (): void => {
+      this.claimTimer = -1;
+      if (this.alive()) {
+        this.armClaimTimer();
+        this.publish();
+      }
+    });
+  }
+
+  private claimAllowed(card: AgentCard): boolean {
+    return this.identity.level === AgentIdentity.MEMBER && !!this.identity.userId && this.deps.claimRequest !== null
+      && this.deps.claimPlatform(card.data['platform'] as string) && !this.serverUnavailable && this.allowedNow()
+      && this.phase === AgentPhase.READY && this.consentGate === AgentConsentGate.CLEAR && !this.actionGate.active;
+  }
+
+  private claimView(turn: Turn, card: AgentCard): AgentClaimView | null {
+    if (this.identity.level !== AgentIdentity.MEMBER || !this.identity.userId || this.deps.claimRequest === null
+      || turn.phase !== AgentTurnPhase.ENDED || turn.state.status !== AgentStatus.DONE || !turn.replyTrusted
+      || turn.duplicatePending || turn.revoked || this.readOnly) {
+      return null;
+    }
+    let form = turn.claims.get(card) ?? null;
+    if (form === null) {
+      form = AgentOrderClaim.from(card);
+      if (form === null) {
+        return null;
+      }
+      turn.claims.set(card, form);
+      this.claimCards = true;
+      this.armClaimTimer();
+    }
+    const ticket = new AgentClaimTicket(this.serial, this.conversation, turn.run.run, card.cardId, this.cardEpoch,
+      this.entry);
+    return form.snapshot(ticket, this.deps.clock(), this.deps.claimDay, this.claimInFlight === null
+      && this.active === null && this.claimAllowed(card));
+  }
+
+  /** 不信任旧弹窗、旧界面和复制过来的卡片字段。按本轮、卡片、卡片世代和具体表单再次定位。 */
+  private claimTarget(ticket: AgentClaimTicket, interactive: boolean): AgentOrderClaim | null {
+    // 全局卡片世代变化后禁止旧回调再发请求。已发出时仅核对原轮次和原表单，以便按原归属结算。
+    const turn = interactive ? this.cardTurnOf(ticket.controller, ticket.conversation, ticket.run, ticket.epoch) :
+      this.turnOf(ticket.controller, ticket.conversation, ticket.run);
+    if (turn === null || turn.revoked || turn.phase !== AgentTurnPhase.ENDED || turn.state.status !== AgentStatus.DONE
+      || !turn.replyTrusted || turn.duplicatePending || this.readOnly) {
+      return null;
+    }
+    const card = AgentController.cardIn(turn, ticket.cardId);
+    if (card === null || !card.known || card.type !== AgentCardType.CLAIM_DRAFT) {
+      return null;
+    }
+    if (interactive && (!this.current(ticket.entry) || !this.foregroundNow() || this.active !== null
+      || !this.claimAllowed(card))) {
+      return null;
+    }
+    return turn.claims.get(card) ?? null;
+  }
+
+  chooseClaimDate(view: AgentClaimView, date: string): void {
+    const form = this.claimTarget(view.ticket, true);
+    if (form !== null && this.claimInFlight === null && form.pick(view, this.deps.claimDay, this.deps.clock(), date)) {
+      this.publish();
+    }
+  }
+
+  private async sendClaim(form: AgentOrderClaim, ticket: AgentClaimTicket, request: ApiRequest): Promise<ApiResult> {
+    const port = this.deps.claimRequest;
+    request.owner = (): boolean => this.claimInFlight === form && this.claimTarget(ticket, false) === form;
+    request.sendAllowed = (): boolean => this.claimInFlight === form && this.claimTarget(ticket, true) === form
+      && (request.operationId !== 'createOrderClaim' || !this.deps.claimDay.message(this.deps.clock()));
+    if (port === null || !request.sendAllowed()) {
+      return ApiResult.rejected('not_allowed');
+    }
+    try {
+      return await port(request);
+    } catch (_) {
+      return ApiResult.rejected('unavailable');
+    }
+  }
+
+  private claimGate(result: ApiResult): void {
+    if (result.code === 10405) {
+      this.deps.forceUpdate();
+    } else if (result.code === 42901) {
+      const millis = result.effect?.disableMillis ?? 0;
+      this.actionGate.start(millis > 0 ? millis : 5000);
+    }
+  }
+
+  async submitClaim(view: AgentClaimView): Promise<void> {
+    const ticket = view.ticket;
+    const form = this.claimTarget(ticket, true);
+    if (form === null || this.claimInFlight !== null) {
+      return;
+    }
+    const request = form.start(view, this.deps.claimDay, this.deps.clock());
+    if (request === null) {
+      return;
+    }
+    this.claimInFlight = form;
+    this.publish();
+    try {
+      const result = await this.sendClaim(form, ticket, request);
+      if (this.claimInFlight !== form || this.claimTarget(ticket, false) !== form) {
+        return;
+      }
+      this.claimGate(result);
+      const duplicate = form.resolve(result, this.deps.claimDay, this.deps.clock());
+      this.armClaimTimer();
+      if (duplicate) {
+        this.publish();
+        const records = await this.sendClaim(form, ticket, new ApiRequest('listOrderClaims'));
+        if (this.claimInFlight === form && this.claimTarget(ticket, false) === form) {
+          this.claimGate(records);
+          form.records(records);
+        }
+      }
+    } finally {
+      if (this.claimInFlight === form) {
+        this.claimInFlight = null;
+        this.publish();
+      }
+    }
+  }
+
+  openClaimRecord(view: AgentClaimView): void {
+    const form = this.claimTarget(view.ticket, true);
+    if (view.finished && form !== null && form.matches(view) && this.claimInFlight === null) {
+      this.deps.open('FindOrder', {}, RouteSource.IN_APP);
+    }
+  }
+
   /** 卡片按钮：page_guide 与收益卡按钮以 agent_card 来源、空参数交 Router（EntryGuard 再按 agent_guide 校验）；其余按 in_app。 */
   tap(t: AgentTap): void {
     if (!this.visible) {
@@ -3357,6 +3511,8 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     if (this.disposed) {
       return;
     }
+    this.cancelClaimTimer();
+    this.claimInFlight = null;
     this.disposed = true;
     for (const turn of this.turns) {
       turn.client?.cancel();
@@ -3654,6 +3810,9 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     }
     if (c.known) {
       this.cardTexts(view, c.data, masked);
+      if (!inert && c.type === AgentCardType.CLAIM_DRAFT) {
+        view.claim = this.claimView(t, c);
+      }
     }
     return view;
   }

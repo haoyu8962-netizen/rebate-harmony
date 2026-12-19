@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
-  AgentCardKind, AgentCardType, AgentCardView, AgentDraftTexts, AgentChipTap, AgentErrorView, AgentFeedbackView,
+  AgentClaimView, ClaimCalendar, AgentCardKind, AgentCardType, AgentCardView, AgentDraftTexts, AgentChipTap, AgentErrorView, AgentFeedbackView,
   AgentProductView, AgentReplyTag, AgentReportEntryView, AgentRetryMode, AgentTap, AgentTextBlock, AgentTextBlockKind,
   AgentTextSpan, AgentTool, AgentTurnView, EarningsShape, EarningsView
 } from 'core';
@@ -369,6 +369,75 @@ export struct AgentCardItem {
     return this.port?.text(key) ?? '';
   }
 
+  private chooseDate(view: AgentClaimView): void {
+    if (this.disabled || !view.canPick) {
+      return;
+    }
+    const port = this.port;
+    // 不写默认值，不监听滚轮变化。只有点击系统确定才更新卡片，绝不在日期回调中提交。
+    const options: DatePickerDialogOptions = {
+      lunar: false,
+      end: ClaimCalendar.picker(view.today),
+      onDateAccept: (value: Date): void => {
+        port?.chooseClaimDate(view, ClaimCalendar.selected(value));
+      }
+    };
+    if (view.date.length > 0) {
+      options.selected = ClaimCalendar.picker(view.date);
+    }
+    this.getUIContext().showDatePickerDialog(options);
+  }
+
+  @Builder
+  claimPanel(form: AgentClaimView) {
+    if (form.finished) {
+      Text(this.t('agent.card.claim_draft.paid_date') + ' ' + form.date)
+        .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary))
+        .copyOption(CopyOptions.None)
+    } else {
+      AgentActionButton({
+        label: this.t('agent.card.claim_draft.paid_date') + (form.date ? ' ' + form.date : ''),
+        disabled: this.disabled || !form.canPick,
+        onTap: () => this.chooseDate(form)
+      })
+      Text(this.t('claim.guide.paid_date'))
+        .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+      Text(this.t('claim.guide.caution'))
+        .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+    }
+    if (form.message.length > 0) {
+      Text(form.message)
+        .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary))
+    }
+    if (form.record.length > 0) {
+      Text(form.record)
+        .attributeModifier(new CouliTextModifier(CouliTypography.title, CouliColors.textPrimary))
+      if (form.pending) {
+        Text(this.t('claim.records.desc.pending'))
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+      }
+    }
+    if (form.busy) {
+      LoadingProgress()
+        .width(CouliInteraction.minTouchTarget)
+        .height(CouliInteraction.minTouchTarget)
+        .accessibilityText(this.t('state.loading'))
+    } else if (form.finished) {
+      AgentActionButton({
+        label: this.t('find_order.title'),
+        disabled: this.disabled,
+        onTap: () => this.port?.openClaimRecord(form)
+      })
+    } else {
+      AgentActionButton({
+        label: this.t(form.frozen ? 'state.retry' : 'agent.card.claim_draft.submit'),
+        disabled: this.disabled || !form.canSend,
+        variant: CouliButtonVariant.PRIMARY,
+        onTap: () => this.port?.submitClaim(form)
+      })
+    }
+  }
+
   @Builder
   lines(v: AgentCardView) {
     if (v.title.length > 0) {
@@ -447,6 +516,9 @@ export struct AgentCardItem {
           this.tapButton(this.view?.order ?? null, false)
           this.tapButton(this.view?.auth ?? null, true)
           this.tapButton(this.view?.handoff ?? null, false)
+          if (this.view?.claim) {
+            this.claimPanel(this.view.claim as AgentClaimView)
+          }
         }
       }
     }

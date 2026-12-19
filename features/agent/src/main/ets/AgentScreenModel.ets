@@ -1,5 +1,5 @@
 import {
-  AgentBuyTap, AgentChipTap, AgentConsentTicket, AgentPageTicket, AgentReplyTicket, AgentRetryTap, AgentRunTicket,
+  AgentClaimView, AgentBuyTap, AgentChipTap, AgentConsentTicket, AgentPageTicket, AgentReplyTicket, AgentRetryTap, AgentRunTicket,
   AgentSnapshot, AgentTap, AgentTurnView
 } from 'core';
 import { ProductCardData } from 'designsystem';
@@ -23,6 +23,9 @@ export interface AgentScreenPort {
 
   chip(t: AgentChipTap): void;
 
+  chooseClaimDate(view: AgentClaimView, date: string): void;
+  submitClaim(view: AgentClaimView): void;
+  openClaimRecord(view: AgentClaimView): void;
   tap(t: AgentTap): void;
 
   buy(t: AgentBuyTap): void;
@@ -89,6 +92,15 @@ class NoopPort implements AgentScreenPort {
   }
 
   chip(_t: AgentChipTap): void {
+  }
+
+  chooseClaimDate(_view: AgentClaimView, _date: string): void {
+  }
+
+  submitClaim(_view: AgentClaimView): void {
+  }
+
+  openClaimRecord(_view: AgentClaimView): void {
   }
 
   tap(_t: AgentTap): void {

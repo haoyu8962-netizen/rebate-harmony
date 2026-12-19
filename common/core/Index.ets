@@ -405,6 +405,7 @@ export {
   AgentDuplicatePolicy, ClientMsgId, AgentConsentPolicy
 } from './src/main/ets/agent/AgentPolicies';
 export { AgentConsentVersion } from './src/main/ets/agent/AgentConsentVersion';
+export { AgentClaimDay, AgentClaimView, ClaimCalendar } from './src/main/ets/agent/AgentOrderClaim';
 export { AgentDraftTexts } from './src/main/ets/agent/AgentDraftTexts';
 export { AgentReplyTag } from './src/main/ets/agent/AgentReplyTag';
 export {

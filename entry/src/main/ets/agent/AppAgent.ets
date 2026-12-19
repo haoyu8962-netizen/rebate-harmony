@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AgentBuyTap, AgentConsentVersion, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
+  AgentClaimDay, AgentClaimView, AgentBuyTap, AgentConsentVersion, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
   RouteDestination, AgentController, AgentDeps, AgentHttpResult, AgentIdentity, AgentJson, AgentJsonObject, AgentPageTicket,
   AgentProductRef, AgentRetryTap, AgentRunTicket, AgentSnapshot, AgentTap, AgentWithdrawFlow, AgentWithdrawOutcome,
   AmountMaskStore, ApiClient, ApiOutcome, ApiRequest, ApiResult,
@@ -106,6 +106,18 @@ class AgentControllerPort implements AgentScreenPort {
 
   chip(t: AgentChipTap): void {
     this.agent.controller?.chip(t);
+  }
+
+  chooseClaimDate(view: AgentClaimView, date: string): void {
+    this.agent.controller?.chooseClaimDate(view, date);
+  }
+
+  submitClaim(view: AgentClaimView): void {
+    this.agent.controller?.submitClaim(view);
+  }
+
+  openClaimRecord(view: AgentClaimView): void {
+    this.agent.controller?.openClaimRecord(view);
   }
 
   tap(t: AgentTap): void {
@@ -252,6 +264,8 @@ export class AppAgent {
   private ownership: AgentOwnershipStop | null = null;
   private unsubscribeConfig: (() => void) | null = null;
   /** 撤回 AI 同意 / 撤回隐私 / 退出登录流程在途（harmony-review-r1 R1-03）：在途期间不重建控制器、不准入任何页面归属的 agent 请求。 */
+  private claimDay: AgentClaimDay = new AgentClaimDay();
+  private claimOwner: string = '';
   private readonly identityChange: AgentIdentityChange = new AgentIdentityChange();
   /** 当前控制器构建时的配置可用性（Config 变化时与此刻比较，R1-07）。 */
   private builtAvailable: boolean = false;
@@ -483,6 +497,22 @@ export class AppAgent {
   private build(identity: AgentIdentity): void {
     const gate: RetryAfterGate = this.gate as RetryAfterGate;
     const deps: AgentDeps = new AgentDeps(identity, (): string => this.identityKey(), gate);
+    if (this.claimOwner !== identity.ownerKey) {
+      this.claimDay = new AgentClaimDay();
+      this.claimOwner = identity.ownerKey;
+    }
+    deps.claimDay = this.claimDay;
+    deps.claimPlatform = (platform: string): boolean => {
+      const status: string = AppTrade.shared.platformStatus(platform);
+      return status !== 'not_launched' && status !== 'maintenance';
+    };
+    deps.claimRequest = (request: ApiRequest): Promise<ApiResult> => {
+      const client: ApiClient | null = AppNetwork.client;
+      if (client === null || this.identityKey() !== identity.key || !this.requestsAllowed()) {
+        return Promise.resolve(ApiResult.rejected('not_allowed'));
+      }
+      return client.request(request);
+    };
     // APP-10b：真实端口（Debug / Staging 的假服务在传输入口接管）；入口开关、agent.enabled 关闭时没有端口（「未开放」、不发请求）。
     this.builtAvailable = this.available();
     deps.contract = this.builtAvailable ? this.port : null;

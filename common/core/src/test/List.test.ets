@@ -1,5 +1,6 @@
 import walletCurrentTest from './WalletCurrent.test';
 import h5ScreenTest from './H5Screen.test';
+import agentOrderClaimTest from './AgentOrderClaim.test';
 import agentStreamDiagnosticsTest from './AgentStreamDiagnostics.test';
 import agentConsentVersionTest from './AgentConsentVersion.test';
 import shareActivityTest from './ShareActivity.test';
@@ -424,6 +425,7 @@ export default function testsuite() {
   pddInstalledTest();
   walletCurrentTest();
   h5ScreenTest();
+  agentOrderClaimTest();
   agentStreamDiagnosticsTest();
   agentConsentVersionTest();
   shareActivityTest();
