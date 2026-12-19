@@ -5,6 +5,14 @@ import { OAuthLoginService } from './OAuthLoginService';
 
 /** Account Kit 仅作匿名号码预取与授权。B1-33 没有真实接口时不触发授权，不把授权码转交普通 OAuth。 */
 export class HuaweiAccountRules {
+  static reverifyLive(): boolean {
+    const check = ApiOperations.byId('reverifyByOauth');
+    const attempt = ApiOperations.byId(OAuthLoginService.CREATE_OPERATION);
+    return check !== undefined && !check.planned && check.method === 'POST' && check.signed && check.idempotent
+      && check.auth === 'login' && check.pathTemplate === '/v1/me/reverify/oauth'
+      && attempt !== undefined && !attempt.planned && attempt.signed && attempt.method === 'POST';
+  }
+
   static ordinaryLive(): boolean {
     const login = ApiOperations.byId('loginByHuawei');
     const attempt = ApiOperations.byId(OAuthLoginService.CREATE_OPERATION);

@@ -698,7 +698,7 @@ export class PendingKeyStore {
       return false;
     }
     const code: number = Number(m[1]);
-    const ends: number[] = [42901, 40901, 20001, 20002, 20003, 44001, 10001, 10004, 10005];
+    const ends: number[] = [42901, 40901, 20001, 20002, 20003, 44001, 10001, 10004, 10005, 10010];
     return ends.indexOf(code) < 0;
   }
 

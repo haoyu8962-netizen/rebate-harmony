@@ -213,6 +213,16 @@ export class ErrorActionMapper {
   /** LinkLanding 的 30144 空态文案（BR-TEXT-14）。 */
   static readonly LINK_LANDING_INVALID: string = 'link_landing.invalid';
 
+  static reverifySource(operation: string): string {
+    switch (operation) {
+      case 'createWithdrawal': return 'Withdraw';
+      case 'savePayoutAccount': return 'PayoutAccount';
+      case 'submitRealname': return 'RealName';
+      case 'requestDeletion': return 'DeleteAccount';
+      default: return '';
+    }
+  }
+
   static map(input: ErrorActionInput): ErrorEffect {
     const code: number = input.code;
     const op: ApiOperation = input.operation;
@@ -295,6 +305,10 @@ export class ErrorActionMapper {
         return new ErrorEffect(EffectKind.GUIDE_ONLY, prerequisite.route, textKey, ReplayKind.NONE, false);
       }
       return new ErrorEffect(prerequisite.effectKind, prerequisite.route, textKey, ReplayKind.NEW_KEY, true);
+    }
+    // 并号不进入加验；加验页自身的 manual 转换留给本页。任何情况都不登记重放。
+    if (code === 10010 && ErrorActionMapper.reverifySource(op.operationId) !== '') {
+      return new ErrorEffect(EffectKind.NAVIGATE, 'Reverify', textKey, ReplayKind.NONE, false);
     }
     const navigation: string | undefined = ErrorActionMapper.NAVIGATIONS.get(code);
     if (navigation !== undefined) {

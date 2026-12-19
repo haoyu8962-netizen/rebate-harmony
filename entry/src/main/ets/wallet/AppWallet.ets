@@ -342,6 +342,7 @@ export class AppWallet {
 
   deps(): WalletDeps {
     const d: WalletDeps = new WalletDeps(this.api, this.session);
+    d.reverifyAvailable = (): boolean => AppMe.routeAvailable('Reverify');
     d.scope = (): string => AppWallet.scopeKey();
     d.account = (): string | null => AppWallet.account();
     d.config = this.config;

@@ -280,6 +280,8 @@ export class WithdrawBlockGuide {
       return out;
     }
     switch (blockCode) {
+      case 10010:
+        return WithdrawBlockGuide.route(out, 'Reverify', 'error.10010', 'reverify.title');
       case 30304:
         return WithdrawBlockGuide.route(out, 'RealName', 'error.30304', 'withdraw.guide.realname');
       case 30305:
@@ -443,6 +445,11 @@ export class SensitiveOutcome {
           : SensitiveOutcome.SHOW_ERROR_KEY_ENDS, !unknownKey, !unknownKey, 'error.50001');
       }
       return SensitiveOutcome.make(SensitiveOutcome.STEP_UP, false, false, 'error.10003');
+    }
+    if (code === 10010) {
+      // 首次被拦下的键结束。已经未知的结果仍需确认。导航由网络层按发起页统一处理。
+      return SensitiveOutcome.make(unknownKey ? SensitiveOutcome.SHOW_ERROR_KEEP_PENDING :
+        SensitiveOutcome.SHOW_ERROR_KEY_ENDS, submitNew, submitNew, 'error.10010');
     }
     if (code === 10002 || code === 10402) {
       return SensitiveOutcome.make(SensitiveOutcome.AUTO_RESEND, false, false, null);

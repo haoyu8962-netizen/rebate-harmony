@@ -12,12 +12,15 @@ export class HuaweiAccountAuth implements ThirdPartyAuthAdapter {
   readonly provider: string = OAuthProvider.HUAWEI;
   private readonly consented: () => boolean;
 
-  constructor(consented: () => boolean) {
+  private readonly reverify: boolean;
+
+  constructor(consented: () => boolean, reverify: boolean = false) {
     this.consented = consented;
+    this.reverify = reverify;
   }
 
   adapterAvailable(): boolean {
-    return this.consented() && HuaweiAccountRules.ordinaryLive();
+    return this.consented() && (this.reverify ? HuaweiAccountRules.reverifyLive() : HuaweiAccountRules.ordinaryLive());
   }
 
   installed(): boolean | null {

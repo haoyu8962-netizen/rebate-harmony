@@ -2,7 +2,7 @@
 // 新接页面时同步加这里（tools/ci/homeapi/check_home_page_api.py H9 双向核对）。
 export const NATIVE_ROUTE_HOSTS: string[] = [
   'ForceUpdate', 'WebPage', 'ExternalPage', 'Login', 'BindPhone', 'Search', 'ProductDetail', 'OrderDetail', 'Wallet', 'Withdraw',
-  'WithdrawRecords', 'PayoutAccount', 'RealName', 'LaborAgreement', 'AuthManage', 'Settings', 'PrivacyCenter', 'DeleteAccount',
+  'WithdrawRecords', 'PayoutAccount', 'RealName', 'Reverify', 'LaborAgreement', 'AuthManage', 'Settings', 'PrivacyCenter', 'DeleteAccount',
   'About', 'RiskNotice', 'Appeal', 'Home', 'AgentChat', 'OrderList', 'Me', 'ProductShare', 'ShareHub', 'HotRankList', 'Favorites',
   'InviteBackfill', 'InviteLink'
 ];

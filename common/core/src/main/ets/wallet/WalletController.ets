@@ -15,6 +15,7 @@ import { StepUpDeps } from '../stepup/StepUpPorts';
 
 /** 钱包类执行器的依赖（App 注入；测试用同一套接线）。 */
 export class WalletDeps implements StepUpDeps {
+  reverifyAvailable: () => boolean = (): boolean => false;
   readonly api: WalletApiPort;
   readonly session: WalletSession;
   clock: () => number = Date.now;

@@ -490,3 +490,5 @@ export { CashierTexts } from './src/main/ets/payment/CashierTexts';
 export { PhotoAsset, PhotoResult, PhotoSummary, PhotoBatchPort, PhotoBatch } from './src/main/ets/share/PhotoBatch';
 export { PushMessageReader } from './src/main/ets/push/PushMessageReader';
 export { PublicPhotoUrl } from './src/main/ets/share/PublicPhotoUrl';
+
+export { Reverify } from './src/main/ets/me/Reverify';

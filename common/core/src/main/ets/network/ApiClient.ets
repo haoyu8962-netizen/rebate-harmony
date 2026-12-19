@@ -210,6 +210,10 @@ export class ApiClientDeps {
   riskNotice: (generation: number, navigationMark: string, permit: (() => boolean) | null) => void =
     (_g: number, _m: string, _p: (() => boolean) | null) => {
     };
+  /** 10010 只通知发起操作仍在栈顶的页面，不重放。 */
+  reverify: (source: string, generation: number, navigationMark: string, permit: (() => boolean) | null) => void =
+    (_s: string, _g: number, _m: string, _p: (() => boolean) | null) => {
+    };
   /**
    * APP-12 R1-08、R2-03：调用入口时的导航票据（App 给真正的导航世代：导航栈每次改动、切 Tab、进后台都推进，另含栈的页面名）。
    * 每个逻辑调用入口（request、confirmPending、abandonPending、受限会话刷新）在 bind 里同步记下，重放、刷新屏障后的续发沿用原票据；
@@ -2516,6 +2520,14 @@ export class ApiClient {
         this.deps.update.on10405(ErrorActionMapper.minSupportedVersion(failed.data));
         return failed;
       case EffectKind.NAVIGATE: {
+        if (failed.code === 10010 && this.ownershipLost(ctx) === null) {
+          try {
+            this.deps.reverify(ErrorActionMapper.reverifySource(op.operationId), ctx.generation,
+              ctx.navigationMark, ctx.navigationPermit);
+          } catch (e) {
+            // 页面若已经失效，仍按本次真实响应结算，不发起额外操作。
+          }
+        }
         // APP-12 G09：10006 统一落到 RiskNotice（只在调用归属仍有效时；旧世代 / 别的账号的迟到响应不打开）。
         if (failed.code === 10006 && this.ownershipLost(ctx) === null) {
           try {

@@ -304,6 +304,8 @@ export class AppMe {
     AppLogin.guestPreference = (): Record<string, Object> | null => this.store.guestPreference();
     AppLogin.onPersonalization = (off: boolean): void => this.preference.accepted(off);
     AppNetwork.personalizationOff = (): boolean => !this.store.personalizationOn();
+    AppNetwork.reverify = (source: string, generation: number, mark: string, permit: (() => boolean) | null): void =>
+      this.onReverify(source, generation, mark, permit);
     // G09：10006 统一落点。
     AppNetwork.riskNotice = (generation: number, mark: string, permit: (() => boolean) | null): void =>
       this.on10006(generation, mark, permit);
@@ -688,6 +690,16 @@ export class AppMe {
   /** 只跳系统里本 App 的通知设置（不经 PermissionRequester 申请）。 */
   openSystemNotificationSettings(): void {
     AppClientCore.shared.openPermissionSettings(PermissionTypeRaw.PUSH);
+  }
+
+  private onReverify(source: string, generation: number, mark: string, permit: (() => boolean) | null): void {
+    const paths = AppRouting.shared.navigator.pathNames();
+    if (!source || paths[paths.length - 1] !== source || !this.foreground || AppUpdate.shared.belowMin ||
+      !AppPrivacy.shared.credentialsReadable() || !AppMe.routeAvailable('Reverify') ||
+      AppNetwork.client?.sessionGenerationId() !== generation || !Route10006.allowed(mark, AppMe.navigationMark(), permit)) {
+      return;
+    }
+    AppRouting.shared.openInApp('Reverify');
   }
 
   // ---------------------------------------------------------------- 10006 统一落点（G09）

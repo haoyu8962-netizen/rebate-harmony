@@ -1,6 +1,7 @@
 import operationSlotsTest from './OperationSlots.test';
 import sensitiveContractTest from './SensitiveContract.test';
 import productExtrasTest from './ProductExtras.test';
+import reverifyTest from './Reverify.test';
 import pushMessageReaderTest from './PushMessageReader.test';
 import externalProductTest from './ExternalProduct.test';
 import bridgeTradeTest from './BridgeTrade.test';
@@ -402,6 +403,7 @@ export default function testsuite() {
   pddInstalledTest();
   operationSlotsTest();
   sensitiveContractTest();
+  reverifyTest();
   pushMessageReaderTest();
   externalProductTest();
   bridgeTradeTest();

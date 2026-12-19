@@ -773,7 +773,7 @@ export class InviteCodeExtractor {
  * 集中放这一处，Router（当前路由）与浮层（当前浮层）都按它判断。
  */
 export class ClipboardSensitive {
-  static readonly ROUTES: string[] = ['Login', 'BindPhone', 'RealName', 'PayoutAccount', 'Withdraw', 'LaborAgreement',
+  static readonly ROUTES: string[] = ['Login', 'BindPhone', 'RealName', 'Reverify', 'DataCopy', 'PayoutAccount', 'Withdraw', 'LaborAgreement',
     'DeleteAccount', 'FindOrder', 'ForceUpdate', 'InviteBackfill'];
 
   static readonly OVERLAY_NONE: string = 'none';

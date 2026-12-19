@@ -23,6 +23,12 @@ export class MeDraftTexts {
 
   private static build(): Map<string, string> {
     const m: Map<string, string> = new Map<string, string>();
+    // 账户核实补充文案（代拟，正式上线前由字典覆盖）。
+    m.set('reverify.provider.wechat', '微信');
+    m.set('reverify.provider.huawei', '华为账号');
+    m.set('reverify.loading', '正在查询核实方式');
+    m.set('reverify.return', '返回原页面');
+    m.set('reverify.done', '已完成核实，请返回原页面重新操作');
     // ---- 「我的」（Me、MeGuest、MeHidden；BR-TEXT-14 表 C invite.copy_code.done）
     m.set('me.title', '我的');
     m.set('me.guest.title', '还没有登录');

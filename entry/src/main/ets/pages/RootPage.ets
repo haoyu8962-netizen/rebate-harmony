@@ -9,6 +9,7 @@ import { DefaultTexts } from 'generated';
 import { BuildVariant, VariantDestination } from 'entry/ets/variant/BuildVariant';
 import { PermissionPrompt } from '../permission/PermissionPrompt';
 import { PermissionPromptModel } from '../permission/PermissionPromptModel';
+import { AppReverifyPage } from '../me/IdentityPages';
 import { AppPrivacy } from '../privacy/AppPrivacy';
 import { PrivacyPrompt } from '../privacy/PrivacyPrompt';
 import { AppRouting, UPGRADE_PROMPT_PAGE } from '../routing/AppRouting';
@@ -240,6 +241,8 @@ struct RootPage {
     } else if (name === 'RiskNotice') {
       // 封禁 / 冻结说明（APP-12）：10006 的统一落点。
       AppRiskNoticePage()
+    } else if (name === 'Reverify') {
+      AppReverifyPage()
     } else if (name === 'Appeal') {
       // 账户申诉（APP-12）：提交、进度、结果同一页。
       AppAppealPage()

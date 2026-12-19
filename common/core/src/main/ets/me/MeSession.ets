@@ -407,7 +407,7 @@ export class MeSnapshotRef {
  */
 export class MeSession {
   /** 会话换代时移出导航栈的路由页（需要登录）。 */
-  static readonly LOGIN_ROUTES: string[] = ['RiskNotice', 'Appeal', 'InviteBackfill'];
+  static readonly LOGIN_ROUTES: string[] = ['RiskNotice', 'Appeal', 'InviteBackfill', 'Reverify', 'DataCopy'];
   readonly readGate: RetryAfterGate;
   readonly nicknameGate: RetryAfterGate;
   readonly appealGate: RetryAfterGate;
