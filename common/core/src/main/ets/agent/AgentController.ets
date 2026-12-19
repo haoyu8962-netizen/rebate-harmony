@@ -17,6 +17,7 @@
 import { ClientEvent, ClientEvents, DefaultTexts, EventRouteEntryBlockedEntry, RouteSpec, Routes } from 'generated';
 import { ApiRequest, ApiResult } from '../network/ApiClient';
 import { AgentClaimDay, AgentClaimTicket, AgentClaimView, AgentOrderClaim, ClaimCalendar } from './AgentOrderClaim';
+import { VisibleCards } from '../clientcore/VisibleCards';
 import { AgentMaterial } from './AgentMaterial';
 import { AgentStreamDiagnostics } from './AgentStreamDiagnostics';
 import { RetryAfterGate } from '../network/RetryAfterGate';
@@ -633,6 +634,7 @@ export class AgentDeps {
   Promise.resolve(AgentHttpResult.notSentResult());
   /** entry 仅在可读取凭据且已同意时提供诊断配置版本。未接入或撤回返回 null，不记录对话诊断。 */
   streamDiagnosticVersion: () => string | null = (): string | null => null;
+  interaction: (slot: string, click: boolean) => boolean = (_slot: string, _click: boolean): boolean => false;
   track: (event: ClientEvent) => void = (_e: ClientEvent) => {
   };
   toast: (text: string) => void = (_t: string) => {
@@ -804,6 +806,8 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
   private entry: number = 0;
   /** 卡片动作世代：【停止】、【新对话】+1（R1-03）。 */
   private cardEpoch: number = 0;
+  private readonly visibleCards: VisibleCards;
+  private overlay: boolean = false;
   private claimTimer: number = -1;
   private claimCards: boolean = false;
   private claimInFlight: AgentOrderClaim | null = null;
@@ -841,6 +845,9 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     AgentController.serials++;
     this.serial = AgentController.serials;
     this.deps = deps;
+    this.visibleCards = new VisibleCards(deps.clock, (ms: number, run: () => void): number =>
+      deps.timer.schedule(ms, run), (id: number): void => deps.timer.cancel(id),
+      (spm: string): boolean => this.cardEvent(spm, false));
     // 构造时一次性固定身份（之后只比较）。
     this.identity = deps.identity;
     this.identityKey = deps.identity.key;
@@ -1318,6 +1325,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
       return;
     }
     this.visible = visible;
+    this.visibleCards.visibility(visible, this.overlay);
     if (visible) {
       if (this.publishGate.setVisible(true) || this.claimCards) {
         this.emitSnapshot();
@@ -2362,6 +2370,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
   private replaceTurn(turn: Turn, match: AgentTurnMatch): void {
     const group: AgentHistoryGroup = match.group as AgentHistoryGroup;
     const reply: AgentHistoryItem | null = match.reply;
+    this.visibleCards.reset(false);
     this.revokeCardActions();
     turn.products.clear();
     turn.revoked = false;
@@ -2740,6 +2749,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     // harmony-review-r1 R1-11：同步取消旧对话页面归属的在途历史 / 翻页 / 反馈 / 举报 / 建会话请求，再推进对话世代（应用级 cancel 不在其中）。
     this.cancelOwnedNow('');
     this.active = null;
+    this.visibleCards.reset(true);
     this.turns = [];
     this.conversation++;
     this.historySerial++;
@@ -3083,6 +3093,42 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
 
   // ---------------------------------------------------------------- 卡片动作（只在用户点击时）
 
+  setCardOverlay(blocked: boolean): void {
+    this.overlay = blocked;
+    this.visibleCards.visibility(this.visible, this.overlay);
+  }
+
+  /** 仅本地按消息和卡片去重。上报的坑位是类型和显示顺序，不含会话、消息、卡片或商品的标识。 */
+  cardArea(view: AgentCardView, ratio: number): void {
+    if (!view.card.known || !this.alive() || this.identity.basic) {
+      return;
+    }
+    for (const turn of this.turns) {
+      const index = turn.state.cards.indexOf(view.card);
+      if (index >= 0) {
+        const key = (turn.state.messageId ?? turn.run.run) + ':' + view.card.cardId;
+        this.visibleCards.area(key, 'agent.' + view.card.type + '.' + (index + 1).toString(), ratio);
+        return;
+      }
+    }
+  }
+
+  private cardEvent(spm: string, click: boolean): boolean {
+    try {
+      return this.alive() && !this.identity.basic && this.visible && !this.overlay && this.foregroundNow()
+        && this.consentGate === AgentConsentGate.CLEAR && this.allowedNow() && this.deps.interaction(spm, click);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private cardClick(turn: Turn, card: AgentCard): void {
+    const slot = turn.state.cards.indexOf(card) + 1;
+    if (slot > 0 && card.known) {
+      this.cardEvent('agent.' + card.type + '.' + slot.toString(), true);
+    }
+  }
+
   /** 配置变化时刷新已渲染的找回按钮与素材参考价，不触发新的请求。 */
   refreshCardConfig(): void {
     if (this.turns.length > 0 && this.alive()) {
@@ -3255,6 +3301,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     if (card === null || !card.known) {
       return;
     }
+    this.cardClick(turn, card);
     switch (t.kind) {
       case AgentTapKind.GUIDE:
       case AgentTapKind.EARNINGS: {
@@ -3306,9 +3353,11 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
       return;
     }
     const turn: Turn | null = this.cardTurnOf(t.controller, t.conversation, t.run, t.epoch);
-    if (turn === null || AgentController.cardIn(turn, t.cardId) === null) {
+    const card = turn === null ? null : AgentController.cardIn(turn, t.cardId);
+    if (turn === null || card === null) {
       return;
     }
+    this.cardClick(turn, card);
     this.deps.buy(t.product, new AgentProductRef(t.controller, t.conversation, t.run, t.cardId, t.itemCardId, t.epoch));
   }
 
@@ -3533,6 +3582,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     this.historySerial++;
     this.pager = null;
     this.reportTurn = null;
+    this.visibleCards.reset(true);
     this.turns = [];
     this.active = null;
     this.consent = null;

@@ -3,6 +3,7 @@ import { ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
 import { GuardDecision, GuardDecisionKind, GuardReason } from '../router/GuardDecision';
 import { GuardState, UpdateState } from '../router/GuardState';
 import { RouteRequest } from '../router/RouteRequest';
+import { UsageLocation } from '../clientcore/ClientUsage';
 import { BridgeCall, BridgeHandler, BridgeHost, BridgeResult } from './BridgeHost';
 import { BridgeCode, BridgeProtocol } from './BridgeProtocol';
 import { BridgeJson, BridgeSchema } from './BridgeSchema';
@@ -341,12 +342,8 @@ export class BridgeHandlers {
       return null;
     }
     const props: BridgeJson = BridgeSchema.objectOf(params['props']) ?? {};
-    const pageValue: Object | undefined = props['page'];
-    const page: string = typeof pageValue === 'string' && (pageValue as string).length > 0
-      && (pageValue as string).length <= 64 ? pageValue as string : defaultPage;
-    const spmValue: Object | undefined = props['spm'];
-    const spm: string | null = typeof spmValue === 'string' && (spmValue as string).length <= 128 ?
-      spmValue as string : null;
+    const page: string = UsageLocation.page(props['page'], defaultPage);
+    const spm: string | null = UsageLocation.spm(props['spm']);
     switch (name as string) {
       case 'page_view':
         return ClientEvents.pageView(page, spm);

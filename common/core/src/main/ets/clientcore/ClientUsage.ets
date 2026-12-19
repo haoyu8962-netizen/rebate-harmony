@@ -1,4 +1,26 @@
-import { ClientEvent, ClientEvents, Routes } from 'generated';
+import { ClientEvent, ClientEvents, RouteKind, Routes } from 'generated';
+
+/** SPM 只允许页面名、模块名和可选位置。不能用原始输入、定位参数、链接或大串数字作标签。 */
+export class UsageLocation {
+  static spm(value: Object | undefined): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const slot: string = value as string;
+    return /^[A-Za-z][A-Za-z0-9_-]{0,38}\.[A-Za-z][A-Za-z0-9_-]{0,60}(\.[0-9]{1,5})?$/.test(slot)
+      && !/[0-9]{7}/.test(slot) && !/^www\./i.test(slot) ? slot : null;
+  }
+
+  static page(value: Object | undefined, fallback: string): string {
+    if (typeof value === 'string') {
+      const spec = Routes.spec(value as string);
+      if (spec !== undefined && !spec.debugOnly && spec.kind === RouteKind.H5) {
+        return value as string;
+      }
+    }
+    return fallback;
+  }
+}
 
 /**
  * 只消费可见时的路由名。未同意 / 设备未就绪 / 后台时不读取导航栈，也不缓存等待补记的操作。
@@ -45,6 +67,53 @@ export class ClientUsage {
   deviceReady(): void {
     this.registered = this.consent;
     this.shown();
+  }
+
+  /** 发送前再确认当前显示页，不从失效回调补记。 */
+  private current(page: string): boolean {
+    if (!this.consent || !this.registered || !this.active || this.source === null) {
+      return false;
+    }
+    const names = this.source();
+    return this.visible === page + ':' + names.length.toString() && names[names.length - 1] === page;
+  }
+
+  home(slot: string, click: boolean): boolean {
+    try {
+      const spm = UsageLocation.spm(slot);
+      return spm !== null && spm.startsWith('home.') && this.current('Home')
+        && this.emit(click ? ClientEvents.click('Home', spm) : ClientEvents.exposure('Home', spm));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  agent(slot: string, click: boolean): boolean {
+    try {
+      const spm = UsageLocation.spm(slot);
+      return spm !== null && spm.startsWith('agent.') && this.current('AgentChat')
+        && this.emit(click ? ClientEvents.click('AgentChat', spm) : ClientEvents.exposure('AgentChat', spm));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  search(): boolean {
+    try {
+      return this.current('Search') && this.emit(ClientEvents.search('Search', 'search.input.1'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  converted(page: string): boolean {
+    try {
+      const spec = Routes.spec(page);
+      return spec !== undefined && !spec.debugOnly && spec.kind === RouteKind.H5 && this.current(page)
+        && this.emit(ClientEvents.convert(page));
+    } catch (_) {
+      return false;
+    }
   }
 
   shown(): void {

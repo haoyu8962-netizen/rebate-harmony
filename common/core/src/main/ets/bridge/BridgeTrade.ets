@@ -29,6 +29,9 @@ export class BridgeTrade {
   private readonly owner: () => boolean;
   private closed: boolean = false;
 
+  onConverted: () => void = (): void => {
+  };
+
   constructor(call: BridgeCall, port: WebTradePort) {
     this.call = call;
     this.port = port;
@@ -199,6 +202,11 @@ export class BridgeTrade {
         if (id === null || TradeJson.text(result.data, 'attempt_id') === null ||
           TradeJson.object(result.data, 'jump') === null || !this.port.allowed(platform)) {
           return BridgeResult.fail(BridgeCode.NATIVE_ERROR);
+        }
+        try {
+          this.onConverted();
+        } catch (_) {
+          // 观测失败不能改变用户已确认的跳转。
         }
         const converted = TradeJson.with(card, 'link_id', id);
         const jump = await this.port.purchase(converted, result);

@@ -1,5 +1,6 @@
 import walletCurrentTest from './WalletCurrent.test';
 import h5ScreenTest from './H5Screen.test';
+import cardUsageTest from './CardUsage.test';
 import agentMaterialTest from './AgentMaterial.test';
 import agentOrderClaimTest from './AgentOrderClaim.test';
 import agentStreamDiagnosticsTest from './AgentStreamDiagnostics.test';
@@ -426,6 +427,7 @@ export default function testsuite() {
   pddInstalledTest();
   walletCurrentTest();
   h5ScreenTest();
+  cardUsageTest();
   agentMaterialTest();
   agentOrderClaimTest();
   agentStreamDiagnosticsTest();

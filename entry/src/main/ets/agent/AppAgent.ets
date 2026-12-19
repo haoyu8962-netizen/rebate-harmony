@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AgentMaterial, AgentClaimDay, AgentClaimView, AgentBuyTap, AgentConsentVersion, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
+  AgentCardView, AgentMaterial, AgentClaimDay, AgentClaimView, AgentBuyTap, AgentConsentVersion, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
   RouteDestination, AgentController, AgentDeps, AgentHttpResult, AgentIdentity, AgentJson, AgentJsonObject, AgentPageTicket,
   AgentProductRef, AgentRetryTap, AgentRunTicket, AgentSnapshot, AgentTap, AgentWithdrawFlow, AgentWithdrawOutcome,
   AmountMaskStore, ApiClient, ApiOutcome, ApiRequest, ApiResult,
@@ -106,6 +106,10 @@ class AgentControllerPort implements AgentScreenPort {
 
   chip(t: AgentChipTap): void {
     this.agent.controller?.chip(t);
+  }
+
+  cardArea(view: AgentCardView, ratio: number): void {
+    this.agent.controller?.cardArea(view, ratio);
   }
 
   chooseClaimDate(view: AgentClaimView, date: string): void {
@@ -554,6 +558,7 @@ export class AppAgent {
     deps.streamDiagnosticVersion = (): string | null =>
       AppRouting.shared.privacyState === PrivacyState.CONSENTED && AppPrivacy.shared.credentialsReadable()
         ? EventDiagnostics.configVersionOf(AppClientCore.shared.config) : null;
+    deps.interaction = (slot: string, click: boolean): boolean => AppClientCore.shared.usage.agent(slot, click);
     deps.track = (e: ClientEvent): void => {
       AppClientCore.shared.track(e);
     };
@@ -580,6 +585,7 @@ export class AppAgent {
     this.current = c;
     this.model.snapshot = c.snapshot();
     // 可见性在构造后立即同步写入（R1-02）；可见才取当前会话。
+    c.setCardOverlay(this.model.blocked);
     c.setVisible(this.visibleNow());
     c.start();
     hilog.info(DOMAIN, TAG, 'agent controller level=%{public}s phase=%{public}s', identity.level, c.currentPhase);
@@ -688,6 +694,7 @@ export class AppAgent {
   /** 阻挡层变化（R1-10）。 */
   private overlaysChanged(): void {
     this.model.blocked = AppHome.overlays().length > 0;
+    this.current?.setCardOverlay(this.model.blocked);
   }
 
   onAppForeground(): void {

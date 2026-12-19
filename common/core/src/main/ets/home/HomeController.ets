@@ -6,13 +6,14 @@
 // 每次异步等待（网络、读 LKG、读包内默认、图片加载、1.5 秒计时）结束后复核控制器仍在、身份仍一致（APP-04 第 30、60 条）。
 import { SessionIdentity } from '../session/SessionIdentity';
 import { ClientEvent, ClientEvents } from 'generated';
+import { VisibleCards } from '../clientcore/VisibleCards';
 import { EventDiagnostics } from '../clientcore/EventDiagnostics';
 import { ApiClient, ApiRequest, ApiResult, ApiOutcome } from '../network/ApiClient';
 import { TransportFailure } from '../network/HttpTransport';
 import { RetryAfterGate } from '../network/RetryAfterGate';
 import { ErrorActionMapper, ErrorEffect } from '../network/ErrorActionMapper';
 import { disableMillisOf } from '../search/SearchController';
-import { HomeJson, HomeJsonRead } from './HomeJson';
+import { HomeJson, HomeJsonRead, HomeSpm } from './HomeJson';
 import {
   HomeAction, HomeActivityItem, HomeBannerItem, HomeCard, HomeCardType, HomeDecoded, HomeDropped, HomeIconItem,
   HomeJsonObject, HomeJsonValue, HomeNoticeItem, HomeSourceKind
@@ -290,6 +291,8 @@ export class HomeDeps {
   dedupe: CardErrorDedupe = new CardErrorDedupe();
   /** 草稿预览（HomePreview）：只读、不发埋点、不写本机数据（G24 ⑥）。 */
   preview: boolean = false;
+  screenVisible: () => boolean = (): boolean => false;
+  interaction: (slot: string, click: boolean) => boolean = (_slot: string, _click: boolean): boolean => false;
   track: (event: ClientEvent) => void = (_e: ClientEvent) => {
   };
   /** sdui_card_error 的 config_version（events v6 诊断字段，03 §4.7）：entry 接生效配置；没接或取不到为 unknown。 */
@@ -561,6 +564,11 @@ export class HomeController {
     // 构造时一次性固定身份（之后只比较）。
     this.identity = deps.identity;
     this.identityKey = deps.identity.key;
+    this.visibleCards = new VisibleCards(deps.clock,
+      (ms: number, run: () => void): number => deps.timer.schedule(ms, run),
+      (id: number): void => deps.timer.cancel(id),
+      (slot: string): boolean => this.alive() && this.popup === null && this.deps.blockers().length === 0
+        && this.interaction(slot, false));
     this.ownerGuard = (): boolean => this.alive();
     this.gateUnsubscribe = deps.gate.subscribe((): void => this.publish());
   }
@@ -855,8 +863,32 @@ export class HomeController {
     this.publish();
   }
 
+  private readonly visibleCards: VisibleCards;
+
+  private syncArea(): void {
+    this.visibleCards.visibility(this.deps.screenVisible(), this.popup !== null || this.deps.blockers().length > 0);
+  }
+
+  exposure(t: HomeTap, ratio: number): void {
+    if (this.readonlyMode() || !this.current(t.owner, t.render) || t.slot < 1) {
+      return;
+    }
+    this.syncArea();
+    const slot = HomeSpm.of(t.sectionId, t.slot);
+    this.visibleCards.area(slot, slot, ratio);
+  }
+
+  private interaction(slot: string, click: boolean): boolean {
+    try {
+      return !this.readonlyMode() && this.deps.interaction(slot, click);
+    } catch (_) {
+      return false;
+    }
+  }
+
   private render(decoded: HomeDecoded, origin: string): void {
     this.decoded = decoded;
+    this.visibleCards.reset(false);
     this.renderSerial++;
     this.sections = new Map<string, HomeSectionData>();
     // 换了一份页面：旧候选与它的图片就绪状态一并作废（旧图片结果按候选编号与内容换代拒绝，R1-03）。
@@ -1216,6 +1248,7 @@ export class HomeController {
     if (!this.alive()) {
       return;
     }
+    this.syncArea();
     if (this.popup !== null) {
       if (this.deps.blockers().length > 0) {
         this.suspendPopup();
@@ -1287,7 +1320,9 @@ export class HomeController {
     for (const k of Object.keys(t.action.params)) {
       params[k] = t.action.params[k];
     }
-    this.deps.open(t.action.route, params, 'home.' + t.sectionId + '.' + t.slot);
+    const spm = HomeSpm.of(t.sectionId, t.slot);
+    this.interaction(spm, true);
+    this.deps.open(t.action.route, params, spm);
   }
 
   // ---------------------------------------------------------------- 作废
@@ -1301,6 +1336,7 @@ export class HomeController {
       return;
     }
     this.disposed = true;
+    this.visibleCards.reset(true);
     this.policy.step('identity_changed', {});
     if (this.waitTimer >= 0) {
       this.deps.timer.cancel(this.waitTimer);
@@ -1405,6 +1441,9 @@ export class HomeController {
   }
 
   publish(): void {
+    if (this.alive()) {
+      this.syncArea();
+    }
     if (this.disposed) {
       return;
     }
@@ -1439,6 +1478,10 @@ export class HomeTicketPort {
   private ctl(owner: number): HomeController | null {
     const c: HomeController | null = this.source();
     return c !== null && c.serial === owner ? c : null;
+  }
+
+  exposure(t: HomeTap, ratio: number): void {
+    this.ctl(t.owner)?.exposure(t, ratio);
   }
 
   open(t: HomeTap): void {

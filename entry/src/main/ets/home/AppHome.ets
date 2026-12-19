@@ -221,6 +221,10 @@ export class HomeControllerPort implements HomeScreenPort {
     this.core = core;
   }
 
+  exposure(t: HomeTap, ratio: number): void {
+    this.core.exposure(t, ratio);
+  }
+
   open(t: HomeTap): void {
     this.core.open(t);
   }
@@ -486,6 +490,9 @@ export class AppHome {
     deps.defaultJson = (): string | null => BuildVariant.homeDefaultOverride() ?? DefaultHomePage.DATA_JSON;
     deps.appVersion = BuildVariant.homeAppVersion(AppRouting.shared.appVersionName);
     deps.clock = (): number => BuildVariant.homeClock();
+    deps.screenVisible = (): boolean => this.visibility.visible;
+    deps.interaction = (slot: string, click: boolean): boolean =>
+      this.visibility.visible && AppClientCore.shared.usage.home(slot, click);
     deps.track = (e: ClientEvent): void => {
       AppClientCore.shared.track(e);
     };

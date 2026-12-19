@@ -40,7 +40,7 @@ export class NativeWebActions {
     };
     host.onPageChanged = (): void => this.clear();
     const purchase = (call: BridgeCall): Promise<BridgeResult> => this.free(call) ?
-      this.trade.start(call, ui, AppBridge.linkPatterns()) : Promise.resolve(BridgeResult.fail(BridgeCode.NATIVE_ERROR));
+      this.trade.start(call, ui, AppBridge.linkPatterns(), host.page) : Promise.resolve(BridgeResult.fail(BridgeCode.NATIVE_ERROR));
     host.register('trade.authorize', purchase);
     host.register('trade.convertAndOpen', purchase);
     host.register('media.saveImage', (call: BridgeCall): Promise<BridgeResult> => this.save(context, ui, call));

@@ -355,6 +355,9 @@ export class AppSearch {
     const purchase: AppPurchasePort = new AppPurchasePort();
     const controller: SearchController = new SearchController(this.port(), () => this.statusLayers(),
       new AppSearchConfigPort(), Date.now, (platform: string): string => purchase.status(platform));
+    controller.onSubmit = (): void => {
+      AppClientCore.shared.usage.search();
+    };
     const config: SearchPageConfig = new SearchPageConfig(controller, this.texts);
     config.placement = AppSlots.make('search', (): boolean => config.life.alive);
     config.lookupHint = (text: string): string => LookupEntry.lookupHint(text);

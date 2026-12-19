@@ -771,6 +771,9 @@ export struct AgentTurnItemView {
           }
           ForEach(this.turn.cards, (c: AgentCardView, i: number) => {
             AgentCardItem({ view: c, port: this.port, disabled: this.busy || this.limited })
+              .onVisibleAreaChange([0.0, 0.5], (visible: boolean, ratio: number) => {
+                this.port?.cardArea(c, visible ? ratio : 0);
+              })
           }, (c: AgentCardView, i: number) => c.card.cardId + ':' + String(i))
           if (this.turn.streaming && this.turn.statusText.length === 0) {
             Row({ space: CouliSpacing.space2 }) {

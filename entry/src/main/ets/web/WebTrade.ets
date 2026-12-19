@@ -4,6 +4,7 @@ import {
   withTrace6
 } from 'core';
 import { CouliToast } from 'designsystem';
+import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppClipboard } from '../clipboard/AppClipboard';
 import { AppRouting } from '../routing/AppRouting';
 import { AppTrade } from '../trade/AppTrade';
@@ -37,7 +38,7 @@ export class WebTrade implements WebTradePort {
     }
   };
 
-  async start(call: BridgeCall, ui: UIContext, patterns: string | null): Promise<BridgeResult> {
+  async start(call: BridgeCall, ui: UIContext, patterns: string | null, page: string): Promise<BridgeResult> {
     if (!this.visible || !call.valid() || this.busy || !AppTrade.shared.beginWeb(this.background)) {
       // 锁定契约未定义 90409，沿用其已有的原生拒绝码。
       return BridgeResult.fail(BridgeCode.NATIVE_ERROR);
@@ -46,6 +47,9 @@ export class WebTrade implements WebTradePort {
     this.current = call;
     this.ui = ui;
     const session = new BridgeTrade(call, this);
+    session.onConverted = (): void => {
+      AppClientCore.shared.usage.converted(page);
+    };
     this.session = session;
     // 长时间未返回也不能永久占用购买入口；失效后用户重新点击。
     this.timer = setTimeout((): void => this.cancel(), 600000);

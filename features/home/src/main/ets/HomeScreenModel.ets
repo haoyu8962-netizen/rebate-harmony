@@ -9,6 +9,7 @@ import { ProductCardData } from 'designsystem';
  * 界面不在回调执行时重新读当前快照（鸿蒙第 1 轮评审 R1-02，APP-09 第 63 条，FU-CLIP 第 3 条）。
  */
 export interface HomeScreenPort {
+  exposure(t: HomeTap, ratio: number): void;
   open(t: HomeTap): void;
 
   closeNotice(t: HomeNoticeCloseTicket): void;
@@ -52,6 +53,9 @@ export interface HomeScreenPort {
 }
 
 class NoopPort implements HomeScreenPort {
+  exposure(_t: HomeTap, _ratio: number): void {
+  }
+
   open(_t: HomeTap): void {
   }
 
