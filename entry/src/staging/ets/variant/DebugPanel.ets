@@ -1,5 +1,6 @@
 // 调试面板（只在 Debug / Staging 编译）：显示并切换服务器环境（选择跨重启持久化）。
 // 当前环境是 prod 时只剩「切换服务器地址」，其余调试能力（含 debug_only 路由列表）一律不可达（03 §3.6）。
+import { CASHIER_PREVIEW_LABEL, CashierPreview } from './CashierPreview';
 import { DiscoveryPreview } from '../discovery/DiscoveryPreview';
 import { PreviewTexts } from '../discovery/PreviewTexts';
 import { BackfillPreview } from '../share/BackfillPreview';
@@ -44,6 +45,7 @@ function launchSummary(): string {
 export struct DebugPanel {
   /** 用于进入组件目录页（DS-01）。 */
   @Param pathStack: NavPathStack | undefined = undefined;
+  @Local private cashier: boolean = false;
   @Local private preview: boolean = false;
   @Local current: string = currentName();
   @Local apiBase: string = currentApiBase();
@@ -93,7 +95,9 @@ export struct DebugPanel {
   }
 
   build() {
-    if (this.preview && this.capable(DebugCapability.MOCK_DATA)) {
+    if (this.cashier && this.capable(DebugCapability.MOCK_DATA)) {
+      CashierPreview({ onExit: (): void => { this.cashier = false; } })
+    } else if (this.preview && this.capable(DebugCapability.MOCK_DATA)) {
       DiscoveryPreview({ onExit: () => {
         this.preview = false;
       } })
@@ -147,6 +151,8 @@ export struct DebugPanel {
             onTap: () => {
               this.preview = this.capable(DebugCapability.MOCK_DATA);
             } })
+          CouliButton({ text: CASHIER_PREVIEW_LABEL, buttonId: 'cashier_preview', fullWidth: true,
+            onTap: (): void => { this.cashier = this.capable(DebugCapability.MOCK_DATA); } })
           BackfillPreview()
           Text(AppVersionCheckExample.MARKER)
             .fontSize(CouliTypography.caption.fontSize)

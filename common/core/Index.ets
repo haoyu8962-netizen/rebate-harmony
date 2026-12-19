@@ -484,3 +484,6 @@ export { MePrivacyReader } from './src/main/ets/me/MePrivacyReader';
 export { InviteBackfill, InviteOptions } from './src/main/ets/invite/InviteBackfill';
 export { ProductRef, FavoriteEditor, DailyPrice, PriceHistory, PriceHistoryReader } from './src/main/ets/search/ProductExtras';
 export { ProductFeedback, FeedbackQuote } from './src/main/ets/search/ProductFeedback';
+export { PaySubject, PayChannel, PayOrder, PayLaunch, PayProvider } from './src/main/ets/payment/PayOrder';
+export { NativeCashier, CashierDeps, CashierPhase } from './src/main/ets/payment/NativeCashier';
+export { CashierTexts } from './src/main/ets/payment/CashierTexts';
