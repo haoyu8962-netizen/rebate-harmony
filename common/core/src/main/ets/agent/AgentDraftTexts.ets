@@ -25,7 +25,13 @@ export class AgentDraftTexts {
     m.set('agent.draft.input_label', '给 AI 助手发消息');
     m.set('agent.draft.ask_ai', '问问 AI');
     // 素材报价（BR-PRICE-10）。
-    m.set('agent.draft.material.title', '素材参考');
+    m.set('agent.draft.material.conditional', '素材参考价 {amount}（需 {conditions}，仅供参考，以下单页为准）');
+    m.set('agent.draft.material.plain', '素材参考价 {amount}（仅供参考，以下单页为准）');
+    m.set('agent.draft.material.88vip', '88VIP');
+    m.set('agent.draft.material.taojinbi', '淘金币');
+    m.set('agent.draft.material.taolijin', '淘礼金');
+    m.set('agent.draft.material.plus', '京东 PLUS');
+    m.set('agent.draft.material.cross_store', '跨店满减');
     // ---- AgentConsent（G16：照稿；待法务定稿，不得提审）
     m.set('agent.draft.consent.title', '使用 AI 助手前，请先确认');
     m.set('agent.draft.consent.line1', '对话内容和搜索词将发送给阿里云通义千问');

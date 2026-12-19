@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AgentClaimDay, AgentClaimView, AgentBuyTap, AgentConsentVersion, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
+  AgentMaterial, AgentClaimDay, AgentClaimView, AgentBuyTap, AgentConsentVersion, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
   RouteDestination, AgentController, AgentDeps, AgentHttpResult, AgentIdentity, AgentJson, AgentJsonObject, AgentPageTicket,
   AgentProductRef, AgentRetryTap, AgentRunTicket, AgentSnapshot, AgentTap, AgentWithdrawFlow, AgentWithdrawOutcome,
   AmountMaskStore, ApiClient, ApiOutcome, ApiRequest, ApiResult,
@@ -369,6 +369,7 @@ export class AppAgent {
     AgentEntryVisibility.shared.bind(store, (): boolean => AppAgent.entryVisible());
     this.unsubscribeConfig = (store as ConfigStore).subscribe((): void => {
       this.sync();
+      this.current?.refreshCardConfig();
     });
   }
 
@@ -502,6 +503,7 @@ export class AppAgent {
       this.claimOwner = identity.ownerKey;
     }
     deps.claimDay = this.claimDay;
+    deps.materialEnabled = (): boolean => AgentMaterial.enabled(AppClientCore.shared.config?.value('features') ?? null);
     deps.claimPlatform = (platform: string): boolean => {
       const status: string = AppTrade.shared.platformStatus(platform);
       return status !== 'not_launched' && status !== 'maintenance';

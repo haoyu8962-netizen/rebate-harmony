@@ -17,6 +17,7 @@
 import { ClientEvent, ClientEvents, DefaultTexts, EventRouteEntryBlockedEntry, RouteSpec, Routes } from 'generated';
 import { ApiRequest, ApiResult } from '../network/ApiClient';
 import { AgentClaimDay, AgentClaimTicket, AgentClaimView, AgentOrderClaim, ClaimCalendar } from './AgentOrderClaim';
+import { AgentMaterial } from './AgentMaterial';
 import { AgentStreamDiagnostics } from './AgentStreamDiagnostics';
 import { RetryAfterGate } from '../network/RetryAfterGate';
 import { CreditPeriodText, OrderStatusText } from '../orders/OrderPresentation';
@@ -602,6 +603,7 @@ export class AgentDeps {
   contract: AgentContractPort | null = null;
   gate: RetryAfterGate;
   claimRequest: ((request: ApiRequest) => Promise<ApiResult>) | null = null;
+  materialEnabled: () => boolean = (): boolean => true;
   claimDay: AgentClaimDay = new AgentClaimDay();
   claimPlatform: (platform: string) => boolean = (_platform: string): boolean => false;
   timer: AgentTimer = new SystemAgentTimer();
@@ -3081,6 +3083,13 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
 
   // ---------------------------------------------------------------- 卡片动作（只在用户点击时）
 
+  /** 配置变化时刷新已渲染的找回按钮与素材参考价，不触发新的请求。 */
+  refreshCardConfig(): void {
+    if (this.turns.length > 0 && this.alive()) {
+      this.publish();
+    }
+  }
+
   private cancelClaimTimer(): void {
     if (this.claimTimer >= 0) {
       this.deps.timer.cancel(this.claimTimer);
@@ -3896,20 +3905,8 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         return;
       }
       case AgentCardType.REBATE_QUOTE: {
-        // 素材行（G22）：没有 BR-PRICE-10 的已有组件，只显示 title_hint 与 conditions 原样，不显示 claimed_* 金额与口令。
-        const m: AgentJsonObject | null = AgentJson.objectOf(d['material']);
-        if (m !== null) {
-          v.title = AgentDraftTexts.text('agent.draft.material.title');
-          const parts: string[] = [];
-          const hint: string | null = AgentJson.stringOf(m['title_hint']);
-          if (hint !== null) {
-            parts.push(hint);
-          }
-          for (const cnd of AgentJson.arrayOf(m['conditions']) ?? []) {
-            parts.push(cnd as string);
-          }
-          v.lines = parts.length > 0 ? [parts.join(' · ')] : [];
-        }
+        const line = AgentMaterial.line(d, this.deps.materialEnabled(), this.deps.money);
+        v.lines = line ? [line] : [];
         return;
       }
       default:
