@@ -1,4 +1,4 @@
-import { ExternalPageOptions, RouteDestination } from 'core';
+import { ClientEvents, ExternalPageOptions, H5Route, RouteDestination } from 'core';
 import {
   CouliButton, CouliColors, CouliShadowMask, CouliSpacing
 } from 'designsystem';
@@ -9,6 +9,7 @@ import { ShareDraftTexts } from '../share/ShareDraftTexts';
 import { NativeWebActions } from './NativeWebActions';
 import { WebDraftTexts } from './WebDraftTexts';
 import { ExternalWebConfig, ExternalWebView, TrustedWebConfig, TrustedWebView } from 'web';
+import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppBridge } from './AppBridge';
 
 /** RouteDestination 里的 url 参数（Router 已按 routes.json 与目标白名单校验）。 */
@@ -37,6 +38,12 @@ export struct AppWebPage {
       this.queryNavigationInfo()?.pathStack.pop();
     });
     this.config.host.page = this.route;
+    if (H5Route.matches(this.route)) {
+      const page: string = this.route;
+      this.config.onBlank = (): void => {
+        AppClientCore.shared.track(ClientEvents.h5WhiteScreen(page));
+      };
+    }
     this.actions.bind(this.config.host, this.getUIContext());
   }
 
