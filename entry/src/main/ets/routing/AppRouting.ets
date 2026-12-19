@@ -65,7 +65,7 @@ export class RoutingPlaceholders {
   // 强更检查已接 AppUpdate（APP-02c）：readiness() / guardState() 读 AppUpdate.shared.routerStatus()。
   // 会话（APP-05a）：EntryAbility 接上 AppLogin.sessionState（游客 / 已绑手机 / 受限会话，按 ApiClient 的有效会话现算）。
   session: () => SessionState = () => SessionState.GUEST;
-  // TODO(APP-05): 接实名结论；未知按未实名（auth=realname 进实名前置）。
+  // AppWallet 在会话同步时提供实名结论；未知按未实名。
   realnameVerified: boolean = false;
   /**
    * ExternalPage / WebPage 的目标白名单（APP-04 起由 AppBridge.routeTargets 接 /v1/config：external_hosts 与
@@ -183,14 +183,44 @@ export class AppRouting {
     return this.router.open(RouteRequest.of(route, RouteSource.IN_APP, params));
   }
 
-  /**
-   * 商品回流意图（BR-ATTR-29 ②(a)；APP-04 R1-08）：ExternalWebView 取消了去往商品页的导航，交来去掉 # 之后的地址。
-   * 返回 true 表示已接手（识别并打开原生 ProductDetail，压在容器之上）；false 表示现在处理不了，容器给出
-   * external_page.product_unresolved 的失败提示，原页面不动。
-   * TODO(APP-08)：POST /v1/inputs/parse 识别出 platform 与 product_key 后，经 openInApp('ProductDetail', …) 打开；在此之前
-   * 拿不到 ProductDetail 的必填参数，一律按处理不了返回 false（不打开占位详情、不加载平台页面）。
-   */
-  productIntent(_urlWithoutFragment: string): boolean {
+  /** 仅在内存按路由参数对象标识一次来源。不改路由协议，不把渠道归因交给网页指定。 */
+  private externalParams: Record<string, Object> | null = null;
+  private backgroundEpoch: number = 0;
+  private foreground: boolean = true;
+
+  setForeground(visible: boolean): void {
+    this.foreground = visible;
+    if (!visible) {
+      this.backgroundEpoch++;
+      this.externalParams = null;
+    }
+  }
+
+  externalLifetime(): () => boolean {
+    const generation = this.backgroundEpoch;
+    return (): boolean => this.foreground && generation === this.backgroundEpoch;
+  }
+
+  productIntent(params: Record<string, Object>): boolean {
+    if (!this.foreground || this.privacyState !== PrivacyState.CONSENTED || !this.presentationReady) {
+      return false;
+    }
+    this.externalParams = params;
+    const request = RouteRequest.of('ProductDetail', RouteSource.BRIDGE, params);
+    const decision = this.router.open(request);
+    const shown = decision.route === 'ProductDetail' &&
+      (decision.kind === GuardDecisionKind.OPEN || decision.kind === GuardDecisionKind.OPEN_READONLY);
+    if (!shown) {
+      this.externalParams = null;
+    }
+    return shown;
+  }
+
+  consumeExternalProduct(destination: Object): boolean {
+    if (destination instanceof RouteDestination && destination.params === this.externalParams) {
+      this.externalParams = null;
+      return true;
+    }
     return false;
   }
 

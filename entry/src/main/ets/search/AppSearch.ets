@@ -471,7 +471,7 @@ export class AppSearch {
     };
     config.purchase.onRetryTimeout = (): void => timeout.retry();
     config.onBuyIntent = (product: Record<string, Object>, _publicMode: boolean): void => {
-      binder.controller.buy(product, 'ProductDetail.bottom.buy');
+      binder.controller.buy(product, config.fromExternalPage ? 'external_page.bottom.buy' : 'ProductDetail.bottom.buy');
     };
     binder.controller.shopCurrent = (product: Record<string, Object>): boolean => !controller.isLeft
       && controller.snapshot.product === product && controller.snapshot.purchaseStatus === 'on';
@@ -508,7 +508,8 @@ export class AppSearch {
     config.productKey = stringParam(param, 'product_key') ?? '';
     config.itemRef = stringParam(param, 'item_ref');
     // APP-07 G09：从剪贴板 parse 打开的详情，以进程内的卡片种子显示（不重取，购买沿用 parse 卡的 link_id）
-    config.seed = AppClipboard.shared.takeSeed(param);
+    config.fromExternalPage = AppRouting.shared.consumeExternalProduct(param);
+    config.seed = config.fromExternalPage ? null : AppClipboard.shared.takeSeed(param);
     // APP-10 G27 / R1-04：来源页构造时固定归属键与页面票据，商品标识在构造时固定（product_key 来自路由参数）；点击时只比较。
     const agentSource: AgentContextSource = AppAgent.shared.contextSource((): boolean => !controller.isLeft);
     let askContext: Record<string, Object | null> | null = null;

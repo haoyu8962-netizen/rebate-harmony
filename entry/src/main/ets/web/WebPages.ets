@@ -125,6 +125,7 @@ export struct AppExternalPage {
     .backgroundColor(CouliColors.backgroundCanvas)
     .onBackPressed((): boolean => this.config !== null && this.config.systemBack())
     // 共性 47：路由一确定出栈就同步撤销调用、停止加载（onWillDisappear 早于退场动画；只被盖住时不触发）。
+    .onHidden((): void => this.config?.hooks.cancelProduct())
     .onWillDisappear((): void => {
       this.config?.teardown();
     })

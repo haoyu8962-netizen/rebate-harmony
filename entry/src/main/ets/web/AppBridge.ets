@@ -3,7 +3,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ApiClient, ApiRequest, ClipboardController, ApiResult, AppConfig, BridgeBinding, BridgeLoginWait, LoginService, RouterLoginHost, BridgeHandlers, BridgeHost, BridgeRouteOpening,
+  ApiClient, ApiClientSearchPort, ApiRequest, ClipboardController, ExternalProduct, ApiResult, AppConfig, BridgeBinding, BridgeLoginWait, LoginService, RouterLoginHost, BridgeHandlers, BridgeHost, BridgeRouteOpening,
   BridgeStatePort, ClientEvent, ConfigSnapshot, ConfigStore, EnvironmentGate, EnvironmentSwitchGate, EventDiagnostics,
   ExternalNavDecision, ExternalNavEvents, ExternalNavHooks, ExternalNavPolicy, ExternalPageOptions, GuardDecision,
   GuardState, LocalRejectReason, OriginRules, PermissionResult,
@@ -530,9 +530,32 @@ export class AppBridge {
     // 商品页按 (b) 拦下，绝不加载）。
     hooks.productIntercept = (): boolean => AppRouting.shared.privacyState === PrivacyState.CONSENTED
       && AppBridge.flag('external_page.product_intercept');
-    // 商品回流意图交 Router 的后续处理入口（R1-08）；处理不了时容器出 product_unresolved 提示。
-    hooks.dispatchProduct = (urlWithoutFragment: string): boolean =>
-    AppRouting.shared.productIntent(urlWithoutFragment);
+    let active: ExternalProduct | null = null;
+    hooks.cancelProduct = (): void => {
+      active?.cancel();
+      active = null;
+    };
+    hooks.resolveProduct = async (url: string, platform: string): Promise<boolean | null> => {
+      hooks.cancelProduct();
+      const client = AppNetwork.client;
+      if (client === null) {
+        return false;
+      }
+      const state = new AppBridgeState(false);
+      const binding = state.binding();
+      const lifetime = AppRouting.shared.externalLifetime();
+      const task = new ExternalProduct(new ApiClientSearchPort(client),
+        (): boolean => lifetime() && binding === state.binding() && hooks.productIntercept(),
+        (): void => AppUpdate.shared.onServerForced());
+      active = task;
+      const decision = await task.resolve(url, platform,
+        (params: Record<string, Object>): boolean => AppRouting.shared.productIntent(params));
+      if (active !== task) {
+        return null;
+      }
+      active = null;
+      return decision;
+    };
     // 埋点：框架类型（initial / main / subframe / new_window）在 core ExternalNavEvents 里逐一映射（R2-08）。
     hooks.blockedNav = (kind: string, frame: string): void => {
       AppClientCore.shared.track(ExternalNavEvents.blockedNav('ExternalPage', kind, frame));

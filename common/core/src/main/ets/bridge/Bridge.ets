@@ -34,3 +34,4 @@ export {
 } from './WebChrome';
 export { BridgeDevice } from './BridgeDevice';
 export { BridgeTrade, WebTradePort } from './BridgeTrade';
+export { ExternalProduct } from './ExternalProduct';

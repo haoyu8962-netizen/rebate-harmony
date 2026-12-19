@@ -157,6 +157,17 @@ export struct ExternalWebView {
     this.navigator = navigator;
     this.state.host = ExternalWebView.hostOf(this.config.url);
     // 第一个 URL 就命中：不进入网页（03 §5.1「容器要打开的第一个 URL 就命中时，不进入容器」）。
+    this.config.hooks.productResult = (ok: boolean | null): void => {
+      if (this.navigator === null || ok !== false) {
+        return;
+      }
+      if (this.state.blockedPage) {
+        this.state.blockedKey = ExternalNoticeKey.PRODUCT_UNRESOLVED;
+        this.state.blockedSearch = false;
+      } else {
+        this.showNotice(DefaultTexts.text(ExternalNoticeKey.PRODUCT_UNRESOLVED) ?? '', false);
+      }
+    };
     const first: ExternalNavOutcome = navigator.navigate(this.config.url, ExternalFrame.INITIAL);
     if (first.cancel) {
       this.state.blockedPage = true;
@@ -164,6 +175,7 @@ export struct ExternalWebView {
       this.state.blockedSearch = first.offerSearch;
     }
     this.config.teardown = (): void => {
+      this.config.hooks.cancelProduct();
       this.navigator = null;
       try {
         this.controller.stop();
@@ -178,6 +190,7 @@ export struct ExternalWebView {
   }
 
   aboutToDisappear(): void {
+    this.config.hooks.cancelProduct();
     // 路由出栈（清栈、被替换、强更替换导航栈）时 teardown：停止加载（APP-04 共性 28，F-HM-07）。只被别的页面盖住时
     // Navigation 不销毁本组件，不会走到这里。
     try {
@@ -231,6 +244,9 @@ export struct ExternalWebView {
     const navigator: ExternalPageNavigator | null = this.navigator;
     if (navigator === null) {
       return true;
+    }
+    if (isMainFrame) {
+      this.config.hooks.cancelProduct();
     }
     const outcome: ExternalNavOutcome = isMainFrame ? navigator.mainFrame(url, method) :
       navigator.navigate(url, ExternalFrame.SUBFRAME);

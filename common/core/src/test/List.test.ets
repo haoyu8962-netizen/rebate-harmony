@@ -1,6 +1,7 @@
 import operationSlotsTest from './OperationSlots.test';
 import sensitiveContractTest from './SensitiveContract.test';
 import productExtrasTest from './ProductExtras.test';
+import externalProductTest from './ExternalProduct.test';
 import bridgeTradeTest from './BridgeTrade.test';
 import bridgeDeviceTest from './BridgeDevice.test';
 import photoBatchTest from './PhotoBatch.test';
@@ -400,6 +401,7 @@ export default function testsuite() {
   pddInstalledTest();
   operationSlotsTest();
   sensitiveContractTest();
+  externalProductTest();
   bridgeTradeTest();
   bridgeDeviceTest();
   photoBatchTest();

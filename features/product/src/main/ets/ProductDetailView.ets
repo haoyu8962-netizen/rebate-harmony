@@ -40,6 +40,7 @@ export class ProductPageConfig {
   platform: string = '';
   productKey: string = '';
   itemRef: string | null = null;
+  fromExternalPage: boolean = false;
   /** 进程内的卡片种子（APP-07 剪贴板 parse 的卡，G09）：有就直接显示它、不重取，购买沿用卡上的 link_id。 */
   seed: Record<string, Object> | null = null;
   onBack: () => void = () => {
