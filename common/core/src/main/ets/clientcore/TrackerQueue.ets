@@ -9,12 +9,13 @@ export type EventSink = (events: string[]) => boolean;
 
 /**
  * 交给异步上报 sink 的批次归属（cross-platform-lessons 16）：valid 为 false 表示这一批已被撤回同意、切换环境或清理作废，
- * sink 不得再提交（TODO(N-20)：接 ApiClient 时把它设为 ApiRequest.owner，ApiClient 在实际发送前核对、作废时取消）。
+ * ApiEventSink 把它接到 ApiRequest.owner，在实际写出前再次核对，作废时还会取消在途传输。
  */
 export class UploadTicket {
   private readonly check: () => boolean;
   /** 这一批已结束（sink 同步拒收、兑现了结果或被取消）：之后一律无效（F-ALL-08 / APP-03b 共性 26，I-R2-03）。 */
   private ended: boolean = false;
+  private cancel: (() => void) | null = null;
 
   constructor(check: () => boolean) {
     this.check = check;
@@ -37,8 +38,31 @@ export class UploadTicket {
   }
 
   /** 结束这张票据（只由 TrackerQueue 调用）。 */
+  /** 一个批次同一时间只发一个请求。返回的解注册函数只移除自己的回调。 */
+  onEnd(cancel: () => void): () => void {
+    if (this.ended) {
+      cancel();
+    } else {
+      this.cancel = cancel;
+    }
+    return (): void => {
+      if (this.cancel === cancel) {
+        this.cancel = null;
+      }
+    };
+  }
+
   end(): void {
     this.ended = true;
+    const cancel = this.cancel;
+    this.cancel = null;
+    if (cancel !== null) {
+      try {
+        cancel();
+      } catch (error) {
+        // 取消传输若失败，票据也已经作废，之后的回包不消费队列。
+      }
+    }
   }
 }
 

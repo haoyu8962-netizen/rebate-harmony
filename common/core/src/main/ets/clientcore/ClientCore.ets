@@ -7,6 +7,7 @@ export {
   ConfigReply, ConfigSourceRaw, ConfigSnapshot, ConfigListener, ConfigFetcher, ConfigLayers, ConfigStore
 } from './ConfigStore';
 export { AsyncEventSink, EventSink, TrackerQueue, UploadTicket } from './TrackerQueue';
+export { ApiEventSink } from './ApiEventSink';
 export {
   TrackerQueueCleaner, RepeatingTimer, SystemRepeatingTimer, TrackerFlushScheduler
 } from './TrackerLifecycle';

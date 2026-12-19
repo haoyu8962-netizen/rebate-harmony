@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ApiClient, ApiConfigFetcher, AppConfig, BridgeOriginsCheck, BridgeOriginsWiring, ClientEvent, ClientPlatformRaw,
+  ApiClient, ApiConfigFetcher, ApiEventSink, AppConfig, BridgeOriginsCheck, BridgeOriginsWiring, ClientEvent, ClientPlatformRaw,
   ConfigFetcher, ConfigSignKeys, ConfigStore, CryptoKitEs256, DeviceRegistry, EnvironmentSource, EnvironmentSwitchGate,
   EventSink, FileSlot, LocalDataCleaner, PermissionRequester, PermissionResult, PrivacyState, PrivacyStateRaw,
   SystemRepeatingTimer, TrackerFlushScheduler, TrackerQueue, TrackerQueueCleaner
@@ -20,11 +20,8 @@ const PERMISSION_THROTTLE_FILE: string = 'couli_permission_throttle.json';
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CouliConfig';
 
-/**
- * 埋点上报 sink：openapi 还没有 /v1/events（needs.md N-20）。TODO(N-20)：契约补上后改为经 ApiClient 上报；在那之前不上报，
- * 返回 false（未确认），事件留在本地队列里（上限 500 条，离线缓存规则同 03 §4.7），接上后再发。
- */
-const PENDING_EVENTS_SINK: EventSink = (_events: string[]): boolean => false;
+// 生产队列只用异步回执；尚未装配时同步入口不确认，保留原批次。
+const KEEP_UNCONFIRMED: EventSink = (_events: string[]): boolean => false;
 
 /** 环境切换清 LKG（03 §3.6）。「清除缓存」不清它（03 §4.3）。 */
 class ConfigLkgCleaner implements LocalDataCleaner {
@@ -56,7 +53,7 @@ class ConfigLkgCleaner implements LocalDataCleaner {
  *   完成经 privacyChanged 通知（撤回同意立即清空队列、不再上报）。队列登记在撤回清理名单与切换环境清理里（tracker_queue，
  *   R1-06）。每 10 秒由 TrackerFlushScheduler 定时 flush（lessons 8）；是否上报由队列里同一套检查决定：已同意且撤回清理完成、
  *   强更检查有结果、环境 SETTLED 且闸门打开；每批绑定隐私、环境、队列世代（lessons 16）。冷启动（lessons 15）：compose 里
- *   启动定时器，AppPrivacy.start 读出隐私结论时显式创建队列（已同意则加载旧队列），之后每 10 秒按同一套检查提交。user_id 取 ApiClient.sessionAccount（经过会话隔离判断，lessons 9）。生产 sink 待 N-20。
+ *   启动定时器，AppPrivacy.start 读出隐私结论时显式创建队列（已同意则加载旧队列），之后每 10 秒按同一套检查提交。user_id 取 ApiClient.sessionAccount（经过会话隔离判断，lessons 9）。每批交给 ApiEventSink，按实际响应确认或重投。
  * - PermissionRequester：原生入口与以后的桥方法 perm.request 都只走 AppClientCore.requestPermission；系统调用经
  *   HarmonyPermissionSystem，用途说明与去设置引导经 PermissionPromptModel（RootPage 盖在最上层显示）。节流记录在沙盒文件里，
  *   「清除缓存」与切换环境都不清。
@@ -182,7 +179,7 @@ export class AppClientCore {
       return;
     }
     const queue: TrackerQueue = new TrackerQueue((): string | null => slot.read(),
-      (value: string | null): void => slot.write(value), PENDING_EVENTS_SINK, raw,
+      (value: string | null): void => slot.write(value), KEEP_UNCONFIRMED, raw,
       (): string | null => AppClientCore.userId(), '', ClientPlatformRaw.HARMONY, AppNetwork.appVersion, this.sessionId,
       (): number => Date.now(), (): boolean => AppClientCore.uploadAllowed());
     // FU-HM-0711b R2-01：deviceId() 先过统一凭据判定（环境就绪、隐私 full、撤回清理完成），不成立时零读取返回 null，
@@ -196,6 +193,8 @@ export class AppClientCore {
     // 同步）时取消在途上报。
     queue.privacyEpoch = (): number => this.consentCycle();
     queue.attachEnvironment(EnvironmentSwitchGate.shared);
+    queue.asyncSink = ApiEventSink.create((): ApiClient | null => AppNetwork.client,
+      (): boolean => AppClientCore.uploadAllowed());
     this.tracker = queue;
   }
 

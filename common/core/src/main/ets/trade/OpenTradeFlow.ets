@@ -415,7 +415,7 @@ export class LinkJumpEvents {
    * 执行器仍用自己的结果词（JumpTypes.LAUNCHED / COPIED / FAILED / SDK_INIT_FAILED，购买流程与 build 的向量靠它们），只在上报前换成契约取值：
    * 拉起与已复制口令都记 requested；已初始化但这一步明确失败记 failed + step_failed；百川初始化失败记 failed + sdk_init_failed。
    * 失败一律带 failure_reason、绝不记成 requested；契约的 requested、unknown 原样认；其余取值（含 null）为 null（不上报）。
-   * TODO(N-20)：接上报 sink 时由交易模块直接产契约新取值（含 unknown），并删掉本映射。
+   * 上报由 TrackerLinkJumpSink 在生成事件前做一次映射，持久化队列与网络重试只使用契约取值。
    */
   static toContract(raw: string | null): LinkJumpContractResult | null {
     switch (raw) {

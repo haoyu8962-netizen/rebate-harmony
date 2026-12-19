@@ -294,6 +294,8 @@ export class ApiRequest {
    * 满足五类条件的声明请求不等刷新屏障（D10-2108 Q2、D10-1658 ④）。
    */
   sendsWhenIdentityUnknown: boolean = false;
+  /** 只用于 ingestEvents。undefined 沿用通用规则，null 为游客；只有事件发生账号与当前令牌一致才带本人令牌。 */
+  eventAccount: string | null | undefined = undefined;
   /**
    * 「必须有本人会话」（LOCK-harmony 段 3；03 §4.2 第四条、D10-1703 末句，同安卓 ApiCall.requiresSession、iOS 段 2 S2-1）。缺省 false。
    * 只给二次验证面板的 step_up 发码（x-auth=optional）：组好的请求没有本人令牌（确认游客、没有会话）时本地拒 session_unreadable、零写出，
@@ -2127,7 +2129,10 @@ export class ApiClient {
     const allowed: boolean = this.credentialsAllowed();
     // 令牌、作用域与读取状态取自同一次读取（D10-1931 ③）。
     const read: SessionRead = this.readSession(allowed);
-    const accessToken: string | null = read.access;
+    // 队列可能跨越登录、退出或切号。后台从令牌而非埋点中的 user_id 认人。每次准备请求时重新核对。
+    const eventGuest: boolean = op.operationId === 'ingestEvents' && request.eventAccount !== undefined &&
+      (request.eventAccount === null || request.eventAccount !== read.account || read.access === this.failedAccessToken);
+    const accessToken: string | null = eventGuest ? null : read.access;
     const deviceId: string | null = allowed ? this.deps.credentials.deviceId() : null;
     const scope: string = read.scope;
     const endpoints: EnvironmentEndpoints | undefined = this.deps.context.endpoints();
@@ -2633,6 +2638,7 @@ export class ApiClient {
     // LOCK-harmony 段 3（评审 S3-3）：刷新 / 重新注册后的重放沿用调用点的会话开关。
     copy.requiresSession = request.requiresSession;
     copy.sendsWhenIdentityUnknown = request.sendsWhenIdentityUnknown;
+    copy.eventAccount = request.eventAccount;
     return copy;
   }
 

@@ -54,14 +54,14 @@ class LiveTradePort implements SearchApiPort {
   }
 }
 
-/** link_jump → Tracker 本地队列（业务代码只能调生成函数，03 §4.7；上报 sink 仍为 TODO(N-20)）。字段不在枚举里的不上报。 */
+/** link_jump → Tracker 本地队列（业务代码只能调生成函数，03 §4.7；由 ApiEventSink 异步上报）。字段不在枚举里的不上报。 */
 class TrackerLinkJumpSink implements LinkJumpSink {
   report(fields: Record<string, Object>, receipt?: BaichuanStepReport): void {
     const phase: EventLinkJumpPhase | null = TrackerLinkJumpSink.phase(TradeJson.text(fields, 'phase'));
     const platform: EventLinkJumpUnionPlatform | null =
       TrackerLinkJumpSink.platform(TradeJson.text(fields, 'union_platform'));
     const step: EventLinkJumpStep | null = TrackerLinkJumpSink.step(TradeJson.text(fields, 'step'));
-    // events version 6：步骤结果词经 core 纯函数换成契约 result + failure_reason（LOCK-harmony Q8；TODO(N-20) 见 LinkJumpEvents.toContract）。
+    // events version 6：步骤结果词经 core 纯函数换成契约 result + failure_reason（LOCK-harmony Q8，见 LinkJumpEvents.toContract）。
     const result: LinkJumpContractResult | null = LinkJumpEvents.toContract(TradeJson.text(fields, 'result'));
     if (phase === null || platform === null || step === null || result === null) {
       return;
@@ -255,7 +255,7 @@ class LiveController {
  * App 侧的购买、外跳与授权接线（APP-06b）：
  * - 每个发起页（商品详情、搜索结果）一份 OpenPurchaseController，共用本进程的百川适配层、外跳执行器、AuthSheet 计数、JumpTip 已读与
  *   购买 pending_action（Router 的同一份本地记录）；
- * - link_jump 经 Tracker 本地队列（ClientEvents 生成函数；上报 sink 仍为 TODO(N-20)）；
+ * - link_jump 经 Tracker 本地队列（ClientEvents 生成函数；由 ApiEventSink 异步上报）；
  * - 登录完成后：登记了购买待办的发起页回到前台时自动执行一次 open（页面 onShown → resumeAfterLogin，BR-ID-10）；
  * - 基本模式下点购买：登记待办后弹补同意；同意会清栈回首页（AppPrivacy 结论变化），这时重开那件商品的详情并自动执行一次购买（H01）；
  * - 平台购买状态：点击结果确认的 50301（overrides，新配置到达前有效，共性第 5、6 条）优先，其次 features.platform_status。
