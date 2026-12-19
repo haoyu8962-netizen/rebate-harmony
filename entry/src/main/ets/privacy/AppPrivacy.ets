@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AppConfig, CleanReport, LegalVersions, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
+  AppConfig, CleanReport, FirstConsent, LegalVersions, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
   PrivacyGate, PrivacyGateState, PrivacyInitSteps, PrivacyPromptCover, PrivacyPromptStage, RouteDestination,
   WithdrawalCleanupRun
 } from 'core';
@@ -124,7 +124,8 @@ export class AppPrivacy {
   }
 
   private static createGate(context: common.Context, cleanup: WithdrawalCleanupRun): PrivacyGate {
-    const gate: PrivacyGate = new PrivacyGate(new PreferencesPrivacyStore(context), (): number => Date.now(),
+    const store = new PreferencesPrivacyStore(context);
+    const gate: PrivacyGate = new PrivacyGate(store, (): number => Date.now(),
       BundledLegal.PRIVACY_POLICY_VERSION);
     // 撤回同意：跑撤回清理名单（清理前第一步里各模块的本机偏好 / 草稿删除 + 令牌、设备身份、埋点队列，BR-ID-13、G29）。全部成功才清除
     // 撤回痕迹；失败则痕迹保留，冷启动 / 回前台重试，痕迹在时 gate.credentialsReadable() 为 false，会话层不得读凭据。
@@ -151,7 +152,22 @@ export class AppPrivacy {
     gate.registerInitStep(PrivacyInitSteps.PUSH, (): void => AppPrivacy.pushStart());
     gate.registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk());
     // 设备注册（APP-03b）：DeviceRegistry.register 是异步的，PrivacyGate 按 1s、2s、4s…上限 60s 退避重试到成功。
-    gate.registerDeviceRegistration((): Promise<boolean> => AppNetwork.registerDevice());
+    const consent = new FirstConsent(store, store, (): string | null => {
+      const env = AppConfig.environment();
+      if (env === undefined || gate.state().decision !== PrivacyDecision.CONSENTED || !gate.credentialsReadable()) {
+        return null;
+      }
+      const device = AppNetwork.devices?.deviceId();
+      return device ? String(env.current) + '|' + device : null;
+    });
+    gate.registerDeviceRegistration(async (): Promise<boolean> => {
+      const cycle: number = gate.consentCycle;
+      const env = AppConfig.environment()?.current;
+      if (!await AppNetwork.registerDevice() || cycle !== gate.consentCycle || env !== AppConfig.environment()?.current) {
+        return false;
+      }
+      return consent.report(AppNetwork.client);
+    });
     return gate;
   }
 

@@ -2125,6 +2125,19 @@ export class ApiClient {
   }
 
   /** 发送前的全部判定与凭据（每次实际发送前都重新取：重试、重签、重放都不复用旧请求，lessons R1-01）。 */
+  /** 首启首条记录的主体是这次安装。退避期间若用户已经登录，仍不能把原点击绑定到新账号。 */
+  private static installationConsent(request: ApiRequest): boolean {
+    if (request.operationId !== 'recordConsent' || request.body === null || request.requiresSession) {
+      return false;
+    }
+    try {
+      const body = JSON.parse(request.body) as Record<string, Object>;
+      return body['type'] === 'privacy' && body['accepted'] === true && body['channel'] === 'first_launch';
+    } catch (_) {
+      return false;
+    }
+  }
+
   private prepare(op: ApiOperation, request: ApiRequest, fixedKey: string | null): Prepared {
     const allowed: boolean = this.credentialsAllowed();
     // 令牌、作用域与读取状态取自同一次读取（D10-1931 ③）。
@@ -2132,8 +2145,12 @@ export class ApiClient {
     // 队列可能跨越登录、退出或切号。后台从令牌而非埋点中的 user_id 认人。每次准备请求时重新核对。
     const eventGuest: boolean = op.operationId === 'ingestEvents' && request.eventAccount !== undefined &&
       (request.eventAccount === null || request.eventAccount !== read.account || read.access === this.failedAccessToken);
-    const accessToken: string | null = eventGuest ? null : read.access;
+    const deviceOnly: boolean = ApiClient.installationConsent(request);
+    const accessToken: string | null = eventGuest || deviceOnly ? null : read.access;
     const deviceId: string | null = allowed ? this.deps.credentials.deviceId() : null;
+    if (deviceOnly && !deviceId) {
+      return Prepared.reject(LocalRejectReason.DEVICE_NOT_READY);
+    }
     const scope: string = read.scope;
     const endpoints: EnvironmentEndpoints | undefined = this.deps.context.endpoints();
     const state: NetworkRequestState = new NetworkRequestState(this.deps.context.privacy(), scope,
