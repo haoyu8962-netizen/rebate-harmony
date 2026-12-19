@@ -2,7 +2,8 @@ import { MeDraftTexts, Reverify } from 'core';
 import {
   CouliButton, CouliColors, CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography
 } from 'designsystem';
-import { MeCard, MeLink, MePageFrame } from './MeKit';
+import { IdentityContent } from './IdentityContent';
+import { MeCard, MeLink } from './MeKit';
 
 @ComponentV2
 export struct ReverifyView {
@@ -118,8 +119,8 @@ export struct ReverifyView {
   }
 
   build() {
-    MePageFrame({
-      title: MeDraftTexts.text('reverify.title'), backLabel: MeDraftTexts.text('me.back'), scrollId: 'reverify_scroll',
+    IdentityContent({
+      scrollId: 'reverify_scroll',
       content: () => {
         MeCard({ cardId: 'reverify_card', vertical: CouliSpacing.space4, content: () => { this.form() } })
       }

@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { ApiClientSearchPort, DataCopies, DataCopySaver, MeLevel, PurchaseDeps, Reverify, ThirdPartyAuthAdapter } from 'core';
+import { ApiClientSearchPort, DataCopies, DataCopySaver, MeDraftTexts, MeLevel, PurchaseDeps, Reverify, ThirdPartyAuthAdapter } from 'core';
 import { CouliColors } from 'designsystem';
 import { DataCopyView, ReverifyView } from 'me';
 import { BuildVariant } from 'entry/ets/variant/BuildVariant';
@@ -52,7 +52,7 @@ export struct AppReverifyPage {
         })
       }
     }
-    .hideTitleBar(true)
+    .title(MeDraftTexts.text('reverify.title'))
     .backgroundColor(CouliColors.backgroundCanvas)
     .onShown(() => {
       this.visible = true;
@@ -98,7 +98,7 @@ export struct AppDataCopyPage {
         DataCopyView({ flow: this.flow, contact: () => AppMe.shared.openCustomerService() })
       }
     }
-    .hideTitleBar(true)
+    .title(MeDraftTexts.text('data_copy.title'))
     .backgroundColor(CouliColors.backgroundCanvas)
     .onShown(() => {
       if (this.flow === null) {

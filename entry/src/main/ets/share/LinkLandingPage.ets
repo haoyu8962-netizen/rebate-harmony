@@ -113,7 +113,7 @@ export struct AppLinkLandingPage {
       .width('100%')
       .height('100%')
     }
-    .hideTitleBar(true)
+    .title(SearchDraftTexts.text('product.title'))
     .backgroundColor(CouliColors.backgroundCanvas)
     .onBackPressed((): boolean => AppPrivacy.shared.blocksBack || (this.trade !== null && this.trade.overlay.back()))
     .onShown(() => {

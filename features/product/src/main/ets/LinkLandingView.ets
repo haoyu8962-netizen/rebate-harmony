@@ -1,7 +1,7 @@
 import { LinkLanding, ProductDetailState, TradeJson } from 'core';
 import {
   CouliButton, CouliColors, CouliFormat, CouliLayout, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography,
-  ImagePlaceholder, ImagePlaceholderState, NavBar, PlatformBadge, PriceTag, PriceTagSize, ProductCardData
+  ImagePlaceholder, ImagePlaceholderState, PlatformBadge, PriceTag, PriceTagSize, ProductCardData
 } from 'designsystem';
 
 /** 公开卡片只展示商品、平台、取价、券与价格口径。没有转链、收藏、分享赚入口。 */
@@ -121,7 +121,6 @@ export struct LinkLandingView {
 
   build() {
     Column() {
-      NavBar({ title: this.text('product.title'), backLabel: this.text('product.back') })
       Scroll() {
         Column({ space: CouliSpacing.space4 }) {
           if (this.flow.phase === 'ready' && this.flow.card !== null) {

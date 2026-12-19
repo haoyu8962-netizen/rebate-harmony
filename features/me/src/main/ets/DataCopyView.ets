@@ -2,7 +2,8 @@ import { DataCopies, DataCopyItem, MeDraftTexts } from 'core';
 import {
   CouliButton, CouliColors, CouliFormat, CouliSpacing, CouliTextModifier, CouliTypography
 } from 'designsystem';
-import { MeCard, MeLink, MePageFrame } from './MeKit';
+import { IdentityContent } from './IdentityContent';
+import { MeCard, MeLink } from './MeKit';
 
 @ComponentV2
 export struct DataCopyView {
@@ -67,8 +68,8 @@ export struct DataCopyView {
   }
 
   build() {
-    MePageFrame({
-      title: MeDraftTexts.text('data_copy.title'), backLabel: MeDraftTexts.text('me.back'), scrollId: 'data_copy_scroll',
+    IdentityContent({
+      scrollId: 'data_copy_scroll',
       content: () => { this.content() }
     })
   }
