@@ -41,11 +41,19 @@ export default function legalBundleTest() {
       for (const kind of ['privacy', 'agreement', 'sdk_list', 'collect_list']) {
         const params: Record<string, Object> = {};
         params['type'] = kind;
-        expect(bundle?.select(params, true, null)?.html).assertEqual(DOCUMENT);
+        expect(bundle?.select(params, true, null)?.text).assertEqual('<script> #标题 %');
         expect(bundle?.select(params, false, null) === null).assertTrue();
       }
       expect(bundle?.get('labor_agreement') === null).assertTrue();
       expect(bundle?.select({}, true, null)?.kind).assertEqual('agreement');
+    });
+    it('bundle_decodes_entities_once_and_cannot_hide_extra_markup', 0, () => {
+      const html = DOCUMENT.replace('#标题 %', '&amp;lt; &quot;&#x27;&amp;');
+      const page = read(row('privacy', html))?.get('privacy');
+      expect(page?.text).assertEqual("<script> &lt; \"'&");
+      for (const value of ['<b>hidden</b>', '&bogus;', '</main><main>', '<br>']) {
+        expect(read(row('privacy', DOCUMENT.replace('#标题 %', value))) === null).assertTrue();
+      }
     });
     it('bundle_cross_environment_duplicate_and_incomplete_rejected', 0, () => {
       expect(read(row('privacy'), 'prod') === null).assertTrue();

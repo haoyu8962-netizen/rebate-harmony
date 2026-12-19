@@ -6,13 +6,13 @@ export class LegalPage {
   readonly kind: string;
   readonly version: number;
   readonly title: string;
-  readonly html: string;
+  readonly text: string;
 
-  constructor(kind: string, version: number, title: string, html: string) {
+  constructor(kind: string, version: number, title: string, text: string) {
     this.kind = kind;
     this.version = version;
     this.title = title;
-    this.html = html;
+    this.text = text;
   }
 
   static validVersion(value: Object | null | undefined): boolean {
@@ -78,7 +78,23 @@ export class LegalBundle {
       hash(html) !== digest) {
       return null;
     }
-    return new LegalPage(kind, version as number, title, html);
+    const body = LegalBundle.extract(html);
+    return body === null ? null : new LegalPage(kind, version as number, title, body);
+  }
+
+  /** 构建工具只产出一个不含子标签的 main。严格按 html.escape 的五种实体解一次，保留原文中的实体与换行。 */
+  private static extract(html: string): string | null {
+    const begin = html.indexOf('<main>');
+    const end = html.indexOf('</main>');
+    if (begin < 0 || begin !== html.lastIndexOf('<main>') || end !== html.length - '</main></body></html>'.length) {
+      return null;
+    }
+    const escaped = html.substring(begin + '<main>'.length, end);
+    if (escaped.trim().length === 0 || /[<>]|&(?!(amp|lt|gt|quot|#x27);)/.test(escaped)) {
+      return null;
+    }
+    return escaped.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
   }
 
   get(kind: string): LegalPage | null {

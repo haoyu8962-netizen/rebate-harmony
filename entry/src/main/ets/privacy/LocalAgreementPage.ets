@@ -1,42 +1,30 @@
-import { webview } from '@kit.ArkWeb';
-import { util } from '@kit.ArkTS';
-import { LegalPage, RequestSigner } from 'core';
-import { DefaultTexts } from 'generated';
-import { CouliColors, CouliSpacing } from 'designsystem';
+import { LegalPage } from 'core';
+import { CouliColors, CouliSpacing, CouliTextModifier, CouliTypography } from 'designsystem';
 
-/** 不接受远端 URL、不开 JS 桥。由已安装且摘要匹配的静态 HTML 生成内存文档。 */
+/** 静态页只取已校验、已转义的正文。首启与基本模式下阅读不创建 Web，也不注入桥。 */
 @ComponentV2
 export struct LocalAgreementPage {
   @Param @Require page: LegalPage;
-  @Local failed: boolean = false;
-  private controller: webview.WebviewController = new webview.WebviewController();
-
-  private display(): void {
-    try {
-      const data = new util.Base64Helper().encodeToStringSync(RequestSigner.utf8(this.page.html));
-      this.controller.loadData(data, 'text/html', 'base64');
-    } catch (_) {
-      this.failed = true;
-    }
-  }
 
   build() {
     NavDestination() {
-      if (this.failed) {
-        Text(DefaultTexts.text('state.load_failed.desc') ?? '')
-          .fontColor(CouliColors.textPrimary)
-          .padding(CouliSpacing.space4)
-      } else {
-        Web({ src: 'about:blank', controller: this.controller })
-          .javaScriptAccess(false)
-          .fileAccess(false)
-          .domStorageAccess(false)
-          .blockNetwork(true)
-          .onControllerAttached((): void => this.display())
-          .width('100%')
-          .height('100%')
-          .id('agreement_offline_text')
+      Scroll() {
+        Column({ space: CouliSpacing.space4 }) {
+          Text(this.page.title + ' · v' + this.page.version)
+            .attributeModifier(new CouliTextModifier(CouliTypography.title, CouliColors.textPrimary))
+            .width('100%')
+          Text(this.page.text)
+            .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary))
+            .width('100%')
+            .id('agreement_offline_text')
+        }
+        .width('100%')
+        .padding(CouliSpacing.space5)
       }
+      .align(Alignment.TopStart)
+      .width('100%')
+      .height('100%')
+      .scrollBar(BarState.Auto)
     }
     .title(this.page.title)
     .backgroundColor(CouliColors.backgroundCanvas)
