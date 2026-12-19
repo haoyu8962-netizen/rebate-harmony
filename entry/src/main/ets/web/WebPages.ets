@@ -27,14 +27,32 @@ export function destinationUrl(param: Object): string {
 @ComponentV2
 export struct AppWebPage {
   @Param url: string = '';
+  @Param route: string = 'WebPage';
+  @Param fromForceUpdate: boolean = false;
   private config: TrustedWebConfig | null = null;
   private readonly actions: NativeWebActions = new NativeWebActions();
 
   aboutToAppear(): void {
-    this.config = AppBridge.trustedConfig(this.url, false, (): void => {
+    this.config = AppBridge.trustedConfig(this.url, this.fromForceUpdate, (): void => {
       this.queryNavigationInfo()?.pathStack.pop();
     });
+    this.config.host.page = this.route;
     this.actions.bind(this.config.host, this.getUIContext());
+  }
+
+  aboutToDisappear(): void {
+    this.dispose();
+  }
+
+  private dispose(): void {
+    const current: TrustedWebConfig | null = this.config;
+    if (current !== null) {
+      this.config = null;
+      this.actions.show(false);
+      current.teardown();
+      this.actions.clear();
+      AppBridge.trustedClosed(current);
+    }
   }
 
   build() {
@@ -88,15 +106,7 @@ export struct AppWebPage {
       this.config?.hostVisible(false);
     })
     // 共性 47：路由一确定出栈就同步撤销调用、停止加载（onWillDisappear 早于退场动画；只被盖住时不触发）。
-    .onWillDisappear((): void => {
-      this.actions.show(false);
-      this.config?.teardown();
-      this.actions.clear();
-      // APP-07 G06：容器出栈，clipboard.setAutoDetect 的临时抑制随之失效。
-      if (this.config !== null) {
-        AppBridge.trustedClosed(this.config);
-      }
-    })
+    .onWillDisappear((): void => this.dispose())
   }
 }
 

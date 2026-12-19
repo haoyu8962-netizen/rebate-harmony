@@ -1,6 +1,6 @@
 import {
   AppConfig, EnvironmentGate, ExternalPageOptions, PrivacyDecision, PrivacyPromptStage, RouteDestination, RoutePolicy,
-  RouteTable, UpdateStatusRaw
+  H5Route, RouteTable, UpdateStatusRaw
 } from 'core';
 import {
   CouliColors, CouliFontWeight, CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography
@@ -19,7 +19,7 @@ import { ShellDraftTexts } from '../shell/ShellDraftTexts';
 import { AppUpdate } from '../update/AppUpdate';
 import { ForceUpdatePage } from '../update/ForceUpdatePage';
 import { UpdatePrompt } from '../update/UpdatePrompt';
-import { RoutePlaceholderPage } from './RoutePlaceholderPage';
+import { AppH5Destination, RouteStatusPage } from '../web/AppH5Destination';
 import { AppLogin } from '../login/AppLogin';
 import { AppBindPhonePage, AppLoginPage, destinationReadonly } from '../login/LoginPages';
 import { AppExternalPage, AppWebPage, destinationUrl } from '../web/WebPages';
@@ -254,14 +254,14 @@ struct RootPage {
     } else if (BuildVariant.ownsRoute(name)) {
       // Debug / Staging 的调试专用页（APP-11 HomePreview 等，debug_only）：Release 的同名函数恒为 false。
       VariantDestination(name, param)
-    } else if (name === UPGRADE_PROMPT_PAGE || RouteTable.has(name)) {
-      // 业务路由与内置升级提示页：占位页（各 Feature 的入口视图接入前）。参数只认 Router 放进来的 RouteDestination。
-      // 强更状态下守卫只放行从强更页进入的次要入口，所以 below_min 时出现的这几页都来自强更页：带强更状态 / 受限登录标记。
-      RoutePlaceholderPage({
-        route: name,
-        readonlyMode: param instanceof RouteDestination ? (param as RouteDestination).readonly : false,
-        fromForceUpdate: AppUpdate.shared.belowMin && RoutePolicy.FORCE_UPDATE_SECONDARY_ROUTES.indexOf(name) >= 0
+    } else if (H5Route.matches(name)) {
+      AppH5Destination({
+        name: name,
+        destination: param instanceof RouteDestination ? param as RouteDestination : null,
+        fromForceUpdate: AppUpdate.shared.belowMin && name === 'Agreement'
       })
+    } else if (name === UPGRADE_PROMPT_PAGE || RouteTable.has(name)) {
+      RouteStatusPage({ messageKey: name === UPGRADE_PROMPT_PAGE ? 'error.10405' : 'web_page.maintenance' })
     } else {
       VariantDestination(name, param)
     }
