@@ -27,6 +27,11 @@ export class PublicImage {
     return PublicPhotoUrl.allowed(value);
   }
 
+  static sizeAllowed(width: number, height: number): boolean {
+    return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 &&
+      width <= 16384 && height <= 16384 && width * height <= MAX_PIXELS;
+  }
+
   static async inspect(data: ArrayBuffer, mime: string): Promise<PublicImage> {
     if (data.byteLength > IMAGE_MAX_BYTES) {
       return PublicImage.fail('too_large');
@@ -43,7 +48,7 @@ export class PublicImage {
       const info = await source.getImageInfo();
       const width = info.size.width;
       const height = info.size.height;
-      if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || width * height > MAX_PIXELS) {
+      if (!PublicImage.sizeAllowed(width, height)) {
         return PublicImage.fail('too_large');
       }
       const scale = Math.min(1, 128 / Math.max(width, height));

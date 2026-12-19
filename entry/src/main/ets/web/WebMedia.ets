@@ -10,6 +10,7 @@ import { PublicImage, RcpShareImageFetcher } from '../network/PublicImages';
 import { AppShare, ShareFiles } from '../share/AppShare';
 import { ShareDraftTexts } from '../share/ShareDraftTexts';
 import { WebDraftTexts } from './WebDraftTexts';
+import { LinkThumbnail } from './LinkThumbnail';
 
 /** 预览只读取当前一张，离开或切换页面即取消。网址不直接交给 Image，避免自动跟随重定向。 */
 @ObservedV2
@@ -108,6 +109,7 @@ export class WebPreview {
 
 /** 只有系统完成事件才确认交接。原生不向网页透露目标设备、目标应用、临时 URI 或底层异常。 */
 export class WebShare {
+  private thumb: LinkThumbnail | null = null;
   private readonly fetcher = new RcpShareImageFetcher();
   private stopped: boolean = false;
   private dismiss: (() => void) | null = null;
@@ -115,6 +117,8 @@ export class WebShare {
 
   cancel(): void {
     this.stopped = true;
+    this.thumb?.cancel();
+    this.thumb = null;
     this.fetcher.close();
     if (this.dismiss !== null) {
       this.dismiss();
@@ -140,6 +144,15 @@ export class WebShare {
           title: content['title'] as string,
           description: (content['desc'] as string | undefined) ?? ''
         };
+        const url = content['thumb'];
+        if (typeof url === 'string' && url.length > 0 && this.current(call)) {
+          const thumb = new LinkThumbnail();
+          this.thumb = thumb;
+          const bytes = await thumb.read(url, (): boolean => this.current(call));
+          if (bytes !== null && this.current(call)) {
+            record.thumbnail = bytes;
+          }
+        }
         records.push(record);
       } else {
         const ok = await this.images(context, call, content, records);

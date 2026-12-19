@@ -15,3 +15,12 @@
 ## 运营位图标
 
 复用分享模块独立的 @kit.RemoteCommunicationKit RCP 取图逻辑，不携带业务凭据。仅在用户已同意、前台页面仍有效时处理图片。字节先限大小并核对下发的 SHA-256，再经 openharmony/ets/api/@ohos.util.d.ts 中 util.Base64Helper.encodeToStringSync(Uint8Array)（API 12）在内存编码交给 ArkUI Image。图标不可用时保留入口和内置图标。离开页面丢弃内容，不写相册或磁盘。
+
+## 网页链接缩略图
+
+2026-12-20 以本机 DevEco SDK 6.1.1 API 24 复核，以下接口均满足最低 API 20。
+
+- [系统分享](https://developer.huawei.com/consumer/cn/doc/harmonyOS-references/share-system-share/) 的 `systemShare.SharedRecord.thumbnail` 可接收可选的 `Uint8Array`，见 HMS `@hms.collaboration.systemShare.d.ts` 第 125–132 行，自 API 11 起提供。
+- [解码](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/arkts-apis-image-imagesource/)及[裁剪](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/arkts-apis-image-pixelmap/)使用 `@kit.ImageKit`。见 OpenHarmony `@ohos.multimedia.image.d.ts` 第 2684、3579、3618、5597、6455、11326、11379 行。设置 `editable` 与 `desiredSize`，以解码后的宽高为准，在内存中居中裁去长边多余部分，核对成品尺寸。
+- [图片编码](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/arkts-apis-image-imagepacker/)见同一声明第 3177–3271、5021、12546、12697 行。`createImagePacker()` 创建的编码器自 API 13 支持 `packToData(pixelMap, options)`，以 JPEG 重新编码，`needsPackProperties` 设为 false。按顺序释放编码器、位图与源。
+- 仅在已允许的 `share.open` 链接提供合法公开 HTTPS 缩略图时请求。沿用公开图片的大小、格式、像素数与重定向限制。按分享卡片目标限制成品为 32 KiB 以内的方形 JPEG。超时或失败时保留原链接，用户退出或页面失效时停止分享。无相册读写、磁盘缩略图、外部凭据或第三方 SDK。
