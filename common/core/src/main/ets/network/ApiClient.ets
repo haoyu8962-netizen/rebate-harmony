@@ -211,6 +211,7 @@ export class ApiClientDeps {
     (_g: number, _m: string, _p: (() => boolean) | null) => {
     };
   /** 10010 只通知发起操作仍在栈顶的页面，不重放。 */
+  renewConsent: ((kind: string, generation: number, valid: () => boolean) => Promise<boolean>) | null = null;
   reverify: (source: string, generation: number, navigationMark: string, permit: (() => boolean) | null) => void =
     (_s: string, _g: number, _m: string, _p: (() => boolean) | null) => {
     };
@@ -474,6 +475,7 @@ class SessionRead {
 }
 
 class CallContext {
+  consentRequested: boolean = false;
   /** 逻辑调用标识（未决键的占用绑定它，lessons 26）。 */
   readonly id: number;
   /** 入口时有会话且这个接口带 Authorization：要核对账号与会话世代。 */
@@ -2486,11 +2488,54 @@ export class ApiClient {
    * 执行 mapper 给出的、网络层自己完成的动作（刷新重放、重新注册重放、强更、清会话）。每个异步等待之后、每个会话级
    * 副作用之前都核对调用归属（R2-08，lessons 30、34）。
    */
+  private async renew(attempt: Attempt, effect: ErrorEffect, failed: ApiResult, key: string | null,
+    usedToken: string | null): Promise<ApiResult> {
+    const ctx = attempt.ctx;
+    const op = attempt.operation;
+    const kind = failed.data['consent_type'];
+    const prompt = this.deps.renewConsent;
+    if (failed.code !== 10004 || typeof kind !== 'string' || (kind !== 'privacy' && kind !== 'agreement') || prompt === null ||
+      usedToken === null || !ctx.bound || ctx.consentRequested || op.operationId === 'recordConsent' ||
+      op.operationId === 'getAgreementVersion' || op.operationId === 'getArticle') {
+      return failed;
+    }
+    const valid = (): boolean => {
+      try {
+        return this.ownershipLost(ctx) === null && ctx.navigationMark.length > 0 &&
+          ctx.navigationMark === this.deps.navigationMark() && (ctx.navigationPermit === null || ctx.navigationPermit());
+      } catch (_) {
+        return false;
+      }
+    };
+    if (!valid()) {
+      return failed;
+    }
+    ctx.consentRequested = true;
+    try {
+      const accepted: boolean = await prompt(kind, ctx.generation, valid);
+      const lost: string | null = this.ownershipLost(ctx);
+      if (lost !== null) {
+        return this.lostResult(lost);
+      }
+      // 敏感动作及作废请求只引导。流式调用由流控制器按自身重放规则处理，绝不从普通 HTTP 通道代发。
+      if (!accepted || !valid() || op.sensitiveAction !== null || effect.effectKindRaw !== EffectKind.CONSENT ||
+        effect.replayRaw !== ReplayKind.SAME_KEY || ApiStreamOperations.isStreaming(op.operationId)) {
+        return failed;
+      }
+      return this.execute(new Attempt(ApiClient.sameKey(attempt.request, key), op, true, false, ctx));
+    } catch (_) {
+      return failed;
+    }
+  }
+
   private async applyEffect(attempt: Attempt, effect: ErrorEffect, failed: ApiResult, key: string | null,
     usedToken: string | null, usedDeviceId: string | null): Promise<ApiResult> {
     const op: ApiOperation = attempt.operation;
     const ctx: CallContext = attempt.ctx;
     switch (effect.effectKindRaw) {
+      case EffectKind.CONSENT:
+      case EffectKind.GUIDE_ONLY:
+        return this.renew(attempt, effect, failed, key, usedToken);
       case EffectKind.REFRESH_REPLAY: {
         const outcome: RefreshOutcome = await this.singleFlightRefresh(usedToken, ctx);
         const lost: string | null = this.ownershipLost(ctx);

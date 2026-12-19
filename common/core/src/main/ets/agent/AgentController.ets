@@ -1272,7 +1272,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
 
   /**
    * 统一分流（R1-05）：10001 → Login、10005 → BindPhone、10004 按 consent_type（labor_agreement → LaborAgreement、id_verification →
-   * RealName；privacy / agreement 没有可调用的统一入口，同钱包 H05 只提示 error.10004）——复用 SensitiveOutcome.prereqRoute 同一张表。
+   * RealName；privacy / agreement 由 ApiClient 统一处理，未能继续时提示 error.10004）——复用 SensitiveOutcome.prereqRoute 同一张表。
    * 只在发起时的进入世代仍有效、页面可见时打开（调用方已核对），in_app、参数为空。
    */
   private unified(r: AgentHttpResult): void {

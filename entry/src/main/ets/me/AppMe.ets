@@ -22,6 +22,7 @@ import { AppClipboard } from '../clipboard/AppClipboard';
 import { AppPendingInvite } from '../invite/AppPendingInvite';
 import { AppLogin } from '../login/AppLogin';
 import { AppNetwork } from '../network/AppNetwork';
+import { AppConsentRenewal } from '../privacy/AppConsentRenewal';
 import { AppPrivacy, BundledLegal } from '../privacy/AppPrivacy';
 import { AppRouting } from '../routing/AppRouting';
 import { ShellState } from '../shell/ShellState';
@@ -304,6 +305,8 @@ export class AppMe {
     AppLogin.guestPreference = (): Record<string, Object> | null => this.store.guestPreference();
     AppLogin.onPersonalization = (off: boolean): void => this.preference.accepted(off);
     AppNetwork.personalizationOff = (): boolean => !this.store.personalizationOn();
+    AppNetwork.renewConsent = (kind: string, generation: number, valid: () => boolean): Promise<boolean> =>
+      AppConsentRenewal.request(this.ui, kind, generation, (): boolean => this.foreground && valid());
     AppNetwork.reverify = (source: string, generation: number, mark: string, permit: (() => boolean) | null): void =>
       this.onReverify(source, generation, mark, permit);
     // G09：10006 统一落点。

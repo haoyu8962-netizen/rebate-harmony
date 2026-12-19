@@ -499,3 +499,4 @@ export { LinkLanding } from './src/main/ets/share/LinkLanding';
 export { H5Route } from './src/main/ets/bridge/H5Route';
 export { LegalPage, LegalBundle } from './src/main/ets/privacy/LegalBundle';
 export { FirstConsent, ConsentReceipt } from './src/main/ets/privacy/FirstConsent';
+export { ConsentRenewal, RenewalPrompt } from './src/main/ets/privacy/ConsentRenewal';

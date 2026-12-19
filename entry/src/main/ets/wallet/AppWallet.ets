@@ -367,7 +367,7 @@ export class AppWallet {
     d.forceUpdate = (): void => AppUpdate.shared.onServerForced();
     // 统一客服出口（客服任务接入前打开帮助中心，同 APP-08 G09）。
     d.customerService = (): void => AppLogin.openCustomerService();
-    // TODO(N-32) rule-gaps H05：privacy / agreement 的重新同意没有可供资金页调用的统一入口，只提示 error.10004。
+    // privacy / agreement 在 ApiClient 统一处理，资金操作始终回本页由用户重新提交。
     d.reconsent = (_type: string): void => {
     };
     // 发码槽位（LOCK-harmony 段 3，D10-1658 ①）：只作重发计时的键、不上送；Release 有账号时为不含数字的占位，Debug 假服务用测试号码。
