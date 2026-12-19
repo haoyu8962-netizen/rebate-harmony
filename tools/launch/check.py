@@ -24,11 +24,15 @@ def check(manifest, inbound, variant, debug=False):
             continue
         for uri in skill.get('uris', []):
             scheme, host = uri.get('scheme'), uri.get('host')
-            if scheme == 'https' and host == LINK_HOST:
+            if scheme == 'http' or (scheme == 'https' and host != LINK_HOST):
+                errors.append('HAP 含明文、通配或未登记的网页入口')
+            elif scheme == 'https':
                 if 'entity.system.browsable' not in skill.get('entities', []) or skill.get('domainVerify') is not True:
                     errors.append('HTTPS 入口未开启域名校验或缺少 browsable')
                 else:
                     links.add(uri.get('pathStartWith') or '')
+            elif scheme in ('couli', 'couli-debug') and host != 'r':
+                errors.append('自有 scheme 缺少 r 主机限定')
             elif host == 'r':
                 schemes.add(scheme)
     if debug:
@@ -47,11 +51,12 @@ def check(manifest, inbound, variant, debug=False):
         errors.append('正式 HAP 含测试 scheme')
     prefixes = {x['path_prefix'] for x in ours if x['kind'] == 'verified_link'
                 and x.get('verified') is True and x.get('host') == LINK_HOST
-                and isinstance(x.get('path_prefix'), str) and x['path_prefix'].startswith('/')}
+                and isinstance(x.get('path_prefix'), str)
+                and re.fullmatch(r'/(?:[A-Za-z0-9_-]+/)+', x['path_prefix'])}
     for path in PATHS:
-        if not any(path.startswith(prefix) for prefix in prefixes):
+        if path not in prefixes:
             errors.append('契约未验证 ' + LINK_HOST + path)
-        if not any(prefix and path.startswith(prefix) for prefix in links):
+        if path not in links:
             errors.append('正式 HAP 缺少已校验的 ' + LINK_HOST + path + ' 入口')
     if links - prefixes:
         errors.append('正式 HAP 存在未经契约登记的 HTTPS 路径前缀')
