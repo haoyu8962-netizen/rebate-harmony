@@ -33,7 +33,6 @@ const AUTH_MANAGE_ROUTE: string = 'AuthManage';
 const IMAGE_DIR: string = 'share_images';
 /** 交给系统分享的临时文件（每次交接前清空重写，文件名按分享顺序 1、2…）。 */
 const HANDOFF_DIR: string = 'share_handoff';
-/** 单张图上限（字节）：超过按加载失败（联盟主图通常在几百 KB 内）。 */
 /** 【分享】连点合并：上一次调起后这段时间内的点击不再调起。 */
 const HANDOFF_DEBOUNCE_MS: number = 1000;
 /** 批量模式退路里的文案文件名（与图片同一个交接目录）。 */
@@ -104,7 +103,7 @@ class FileShareImagePort implements ShareImagePort {
 }
 
 /** 文件小工具（fileIo 同步接口，API 20 以内）。 */
-class ShareFiles {
+export class ShareFiles {
   static exists(path: string): boolean {
     try {
       return fileIo.accessSync(path);
@@ -143,7 +142,9 @@ class ShareFiles {
     const file: fileIo.File = fileIo.openSync(path,
       fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
     try {
-      fileIo.writeSync(file.fd, bytes);
+      if (fileIo.writeSync(file.fd, bytes) !== bytes.byteLength) {
+        throw new Error('incomplete image');
+      }
     } finally {
       fileIo.closeSync(file);
     }

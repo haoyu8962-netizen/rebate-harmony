@@ -487,3 +487,4 @@ export { ProductFeedback, FeedbackQuote } from './src/main/ets/search/ProductFee
 export { PaySubject, PayChannel, PayOrder, PayLaunch, PayProvider } from './src/main/ets/payment/PayOrder';
 export { NativeCashier, CashierDeps, CashierPhase } from './src/main/ets/payment/NativeCashier';
 export { CashierTexts } from './src/main/ets/payment/CashierTexts';
+export { PhotoAsset, PhotoResult, PhotoSummary, PhotoBatchPort, PhotoBatch } from './src/main/ets/share/PhotoBatch';

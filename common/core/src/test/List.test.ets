@@ -1,6 +1,7 @@
 import operationSlotsTest from './OperationSlots.test';
 import sensitiveContractTest from './SensitiveContract.test';
 import productExtrasTest from './ProductExtras.test';
+import photoBatchTest from './PhotoBatch.test';
 import cashierTest from './Cashier.test';
 import huaweiAccountTest from './HuaweiAccount.test';
 import productActionsTest from './ProductActions.test';
@@ -397,6 +398,7 @@ export default function testsuite() {
   pddInstalledTest();
   operationSlotsTest();
   sensitiveContractTest();
+  photoBatchTest();
   cashierTest();
   huaweiAccountTest();
   productActionsTest();

@@ -50,10 +50,13 @@ export class AppSlots {
     reader.open = (action: HomeAction): void => {
       AppRouting.shared.openInApp(action.route, action.params);
     };
-    const fetcher = new RcpShareImageFetcher();
-    reader.cancelImages = (): void => fetcher.close();
+    let fetcher = new RcpShareImageFetcher();
+    reader.cancelImages = (): void => {
+      fetcher.close();
+      fetcher = new RcpShareImageFetcher();
+    };
     reader.image = async (item: SlotItem): Promise<string> => {
-      const buffer = await fetcher.fetch(item.picture);
+      const buffer = (await fetcher.read(item.picture, true)).body;
       if (buffer === null || buffer.byteLength > 512 * 1024) {
         return '';
       }

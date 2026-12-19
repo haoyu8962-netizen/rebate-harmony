@@ -1,6 +1,7 @@
+import { AlbumSaver } from './PhotoLibrary';
 import { common } from '@kit.AbilityKit';
 import { RouteDestination, ShareHandoffPayload, ShareImageLoader } from 'core';
-import { CouliColors } from 'designsystem';
+import { CouliColors, CouliToast } from 'designsystem';
 import { ProductShareKeys, ProductShareView } from 'product';
 import { AppMe } from '../me/AppMe';
 import { AppRouting } from '../routing/AppRouting';
@@ -17,6 +18,7 @@ import { ShareDraftTexts } from './ShareDraftTexts';
 @ComponentV2
 export struct AppProductSharePage {
   @Param param: Object = new RouteDestination(PRODUCT_SHARE_ROUTE);
+  private readonly album = new AlbumSaver();
   private binding: SharePageBinding | null = null;
   private off: (() => void) | null = null;
 
@@ -37,6 +39,28 @@ export struct AppProductSharePage {
         AppShare.shared.copy(this.getUIContext(), text);
       }
     };
+    binding.config.cancelSave = (): void => this.album.cancel();
+    binding.config.onSave = async (loader: ShareImageLoader, selection: number[]): Promise<void> => {
+      const ability = this.abilityContext();
+      const source = binding.controller.snapshot.materials;
+      if (ability === null || source === null || !canHandOff()) {
+        return;
+      }
+      const urls = source.materialUrls();
+      const chosen = selection.map((i: number): string => urls[i]);
+      const valid = (): boolean => this.binding === binding && binding.controller.snapshot.materials === source
+        && canHandOff();
+      try {
+        const summary = await this.album.save(ability, chosen, valid, loader, selection);
+        if (valid() && summary !== null && summary.cancelled !== summary.total) {
+          CouliToast.show(this.getUIContext(), ShareDraftTexts.format(summary.key, summary.vars()));
+        }
+      } catch (error) {
+        if (valid()) {
+          CouliToast.show(this.getUIContext(), ShareDraftTexts.text('share.save_images.failed'));
+        }
+      }
+    };
     binding.config.onShare = (payload: ShareHandoffPayload, loader: ShareImageLoader | null): void => {
       if (canHandOff()) {
         AppShare.shared.share(this.abilityContext(), this.getUIContext(), payload, loader);
@@ -46,6 +70,7 @@ export struct AppProductSharePage {
     const owner: string = AppMe.scopeKey();
     this.off = AppMe.shared.session.subscribe((): void => {
       if (owner !== AppMe.scopeKey() || !AppShare.shared.available()) {
+        this.album.cancel();
         binding.controller.leave();
         AppRouting.shared.navigator.remove(PRODUCT_SHARE_ROUTE);
       }
@@ -81,6 +106,7 @@ export struct AppProductSharePage {
       }
     })
     .onWillDisappear((): void => {
+      this.album.cancel();
       this.off?.();
       this.off = null;
       if (this.binding !== null) {

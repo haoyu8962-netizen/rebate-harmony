@@ -84,6 +84,8 @@ export class ProductShareConfig {
   onCopy: (text: string) => void = (_t: string) => {
   };
   /** 【分享】：交给系统分享（载荷只读，取消面板后页面不变）。 */
+  onSave: ((loader: ShareImageLoader, selection: number[]) => Promise<void>) | null = null;
+  cancelSave: () => void = (): void => {};
   onShare: (payload: ShareHandoffPayload, loader: ShareImageLoader | null) => void =
     (_p: ShareHandoffPayload, _l: ShareImageLoader | null) => {
     };
@@ -109,6 +111,7 @@ export class ProductShareModel {
   @Trace materials: ShareMaterial[] = [];
   @Trace orderHints: string[] = [];
   @Trace countText: string = '';
+  @Trace selectionCount: number = 0;
   @Trace allSelected: boolean = false;
   @Trace fullText: string = '';
   @Trace tailText: string = '';
@@ -138,12 +141,14 @@ export class ProductShareModel {
  * 顺序：预估推广收益提示（只在本页）→ 商品摘要 → 商品图网格（已选 n / N、【全选】，点格子看大图）→ 分享文案（勾选、编辑，末尾口令 / 链接
  * 与口径句固定）→ 口令 / 链接卡【复制】→ 规则说明；底栏【只复制淘口令 / 只复制链接】【复制文案】与主按钮【分享】。
  * 生成中按本端整页加载（转圈 + 说明 +【取消】）；失败【知道了】【重试】，30101 / 30111【去授权】。
- * 本切片不显示：微信好友 / 朋友圈（未接微信 SDK）、【保存图片】与「保存到手机」（相册权限流另单）、其他未登记的外部动作。
+ * 保存图片使用系统批量确认。未接微信 SDK 前不显示直接发微信好友 / 朋友圈。
  */
 @ComponentV2
 export struct ProductShareView {
   @Param @Require config: ProductShareConfig;
   @Local model: ProductShareModel = new ProductShareModel();
+  @Local saving: boolean = false;
+  private saveRevision: number = 0;
   private loader: ShareImageLoader | null = null;
   private loadedFor: ShareMaterials | null = null;
 
@@ -156,6 +161,8 @@ export struct ProductShareView {
   }
 
   aboutToDisappear(): void {
+    this.saveRevision++;
+    this.config.cancelSave();
     this.loader?.dispose();
   }
 
@@ -276,6 +283,7 @@ export struct ProductShareView {
     countVars.set('total', String(total));
     m.countText = this.config.texts.format(ProductShareKeys.IMAGES_COUNT, countVars);
     m.allSelected = c.selection.allSelected() || total === 0;
+    m.selectionCount = c.selection.count;
     m.editing = c.editing;
     m.actionsEnabled = c.actionsEnabled();
     m.fullText = c.currentText();
@@ -507,6 +515,28 @@ export struct ProductShareView {
     .id('share_summary')
   }
 
+  private async saveImages(): Promise<void> {
+    if (this.saving) {
+      this.config.cancelSave();
+      return;
+    }
+    const action = this.config.onSave;
+    const loader = this.loader;
+    const selection = this.config.controller.selection.ordered();
+    if (action === null || loader === null || selection.length === 0 || !this.config.controller.actionsEnabled()) {
+      return;
+    }
+    const revision = ++this.saveRevision;
+    this.saving = true;
+    try {
+      await action(loader, selection);
+    } finally {
+      if (this.saveRevision === revision) {
+        this.saving = false;
+      }
+    }
+  }
+
   @Builder
   imagesCard() {
     Column({ space: CouliSpacing.space3 }) {
@@ -519,7 +549,7 @@ export struct ProductShareView {
         Blank()
         CouliButton({
           text: this.t(ProductShareKeys.SELECT_ALL), variant: CouliButtonVariant.TEXT, buttonSize: CouliButtonSize.COMPACT,
-          disabled: this.model.allSelected,
+          disabled: this.model.allSelected || this.saving,
           buttonId: 'share_select_all',
           onTap: () => this.config.controller.selectAll()
         })
@@ -544,6 +574,15 @@ export struct ProductShareView {
             }
           }
         })
+        .enabled(!this.saving)
+        if (this.config.onSave !== null) {
+          CouliButton({
+            text: this.t(this.saving ? 'share.cancel' : 'share.save_images'),
+            variant: CouliButtonVariant.SECONDARY, fullWidth: true,
+            disabled: !this.saving && (!this.model.actionsEnabled || this.model.selectionCount === 0),
+            buttonId: 'share_save_images', onTap: () => { this.saveImages(); }
+          })
+        }
       }
       Text(this.t(ProductShareKeys.IMAGES_NOTE))
         .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
@@ -718,7 +757,7 @@ export struct ProductShareView {
       }
       .width('100%')
       CouliButton({
-        text: this.t('share.review.title'), fullWidth: true, disabled: !this.model.actionsEnabled,
+        text: this.t('share.review.title'), fullWidth: true, disabled: this.saving || !this.model.actionsEnabled,
         buttonId: 'share_system', onTap: () => this.config.controller.openReview()
       })
     }

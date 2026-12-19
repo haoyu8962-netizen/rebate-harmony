@@ -220,6 +220,11 @@ export class AppClientCore {
     return requester.request(permission, fromSettings, valid, purposeShown);
   }
 
+  photoTargets(valid: () => boolean, ask: () => Promise<string[]>): Promise<string[]> {
+    const requester = this.permissions;
+    return requester === null ? Promise.resolve<string[]>([]) : requester.photoTargets(valid, ask);
+  }
+
   /** APP-12：只查系统当前状态（不申请、不弹框、不改节流）。compose 之前为 unavailable。 */
   permissionStatus(permission: string): string {
     const requester: PermissionRequester | null = this.permissions;
