@@ -7,7 +7,7 @@ import {
   ApiClient, ApiClientMePort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AppealController, AppVersion, CacheClear, CacheFs,
   ClipboardController, ConfigStore, CustomerServiceEntry, CustomerServicePorts, Diagnostics, FileSlot, MeApiPort,
   MeClearMark, MeDeps, MeLevel, MeLocalBackend, MeLocalStore, MeMessage, MePlatform, MeRecord,
-  MeSession, InviteBackfill, MeSettingsRemote, MeTabController, MeTabSync, NicknameController, NotifyGuideBar, NotifySettingsController, PermissionStatusRaw,
+  MeSession, InviteBackfill, MePrivacyReader, MeSettingsRemote, MeTabController, MeTabSync, NicknameController, NotifyGuideBar, NotifySettingsController, PermissionStatusRaw,
   PermissionTypeRaw, PrivacyCenterController, PrivacyCenterPorts, PrivacyState, PrivacyWithdrawOutcomes, PushReportState,
   PushSessionTracker,
   PushTokenReporter, PushTokenSource, ResetTipRunner, RiskNoticeController, RootShownRegistry, Route10006, RouteDestination,
@@ -181,6 +181,9 @@ export class AppMe {
   /** 撤回同意结果的应用级接收方（R2-04）：不随隐私中心出栈销毁；落盘失败在当前可见界面提示并可重试。 */
   readonly withdrawOutcomes: PrivacyWithdrawOutcomes = new PrivacyWithdrawOutcomes();
   private readonly api: MeApiPort = new LiveMePort();
+  private readonly preference: MePrivacyReader = new MePrivacyReader(this.api, this.store,
+    (): string => AppMe.level() === MeLevel.MEMBER && AppMe.sessionFull() && !AppUpdate.shared.belowMin
+      && !this.withdrawOutcomes.inFlight ? AppMe.scopeKey() : '');
   private context: common.UIAbilityContext | null = null;
   private tabInstance: MeTabController | null = null;
   private reporterInstance: PushTokenReporter | null = null;
@@ -291,6 +294,8 @@ export class AppMe {
     // 统一客服出口：AppLogin.openCustomerService（授权管理、钱包、订单、登录页等已有调用方不改）委托到这里。
     AppLogin.customerServiceHandler = (): void => this.openCustomerService();
     // G03：关闭个性化期间请求带 X-Personalization: off（网络层只读本机偏好）。
+    AppLogin.guestPreference = (): Record<string, Object> | null => this.store.guestPreference();
+    AppLogin.onPersonalization = (off: boolean): void => this.preference.accepted(off);
     AppNetwork.personalizationOff = (): boolean => !this.store.personalizationOn();
     // G09：10006 统一落点。
     AppNetwork.riskNotice = (generation: number, mark: string, permit: (() => boolean) | null): void =>
@@ -358,6 +363,7 @@ export class AppMe {
   /** 每次状态同步（AppRouting.stateChanged）：会话归属变了就作废并清空；推送上报按会话换代结算；身份档变了「我的」重画。 */
   sync(): void {
     const changed: boolean = this.session.sync();
+    this.preference.sync();
     this.syncPush();
     // 已创建的「我的」Tab 按新身份自动读取；受限会话（deletion_only）不读 /v1/me（FU-HM-0721 R1-01），会话清理照常（上面的 session.sync）。
     if (this.tabSync.sync(changed)) {
@@ -413,6 +419,9 @@ export class AppMe {
 
   /** 隐私中心（R2-04、R2-05）：撤回结果交应用级接收方；fromForceUpdate = 从强更页进入（受限上下文）。 */
   privacyCenter(fromForceUpdate: boolean): PrivacyCenterController {
+    if (!fromForceUpdate) {
+      this.preference.sync(true);
+    }
     return new PrivacyCenterController(this.deps(), new AppPrivacyPorts(), this.store, this.withdrawOutcomes,
       fromForceUpdate, (): boolean => AppUpdate.shared.belowMin);
   }

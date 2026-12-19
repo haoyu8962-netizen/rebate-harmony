@@ -437,6 +437,11 @@ export class SensitiveOutcome {
     const payout: boolean = op === SensitiveOutcome.OP_PAYOUT;
     const submitNew: boolean = !unknownKey;
     if (code === 10003) {
+      // 提现不再接受短信二次验证。意外响应不启动验证、不自动重发，已未知的键继续保留。
+      if (op === SensitiveOutcome.OP_WITHDRAW) {
+        return SensitiveOutcome.make(unknownKey ? SensitiveOutcome.SHOW_ERROR_KEEP_PENDING
+          : SensitiveOutcome.SHOW_ERROR_KEY_ENDS, !unknownKey, !unknownKey, 'error.50001');
+      }
       return SensitiveOutcome.make(SensitiveOutcome.STEP_UP, false, false, 'error.10003');
     }
     if (code === 10002 || code === 10402) {

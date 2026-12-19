@@ -31,7 +31,7 @@
                                                               （FU-HM-PDD-INSTALLED：安装检测 canOpenLink 的查询表；candidate 不收）
     entry/src/main/module.json5 的 module.querySchemes        同一份 scheme 并集（只改这一个键，清单为空时不出现；文件其余内容不归生成器）
     common/generated/src/main/ets/ApiOperations.ets           openapi 操作登记表（APP-03a：operationId → method、路径、x-auth、
-                                                              x-signed、x-idempotent、x-step-up、x-error-codes、x-session-scopes、
+                                                              x-signed、x-idempotent、x-sensitive-operation、x-step-up、x-error-codes、x-session-scopes、
                                                               x-min-version-gate、x-implementation）
     common/core/src/test/NetworkVectorsData.ets               specs/network-vectors.json 全文（APP-03a，网络向量单测用）
     common/core/src/test/RequestSignVectorsData.ets           契约快照 specs/request-sign.vectors.json 全文（APP-03a，签名向量单测用）
@@ -1588,6 +1588,15 @@ X_AUTH_VALUES = ("none", "optional", "login", "phone", "realname")
 SESSION_SCOPES = ("full", "deletion_only")
 
 
+# 按已审定的敏感操作校对契约。第二项是二次验证动作，不能由作废动作反推。
+SENSITIVE_ACTIONS = {
+    "createWithdrawal": ("withdraw", None),
+    "savePayoutAccount": ("payout_account_change", "payout_account_change"),
+    "bindPhone": ("phone_change", "phone_change"),
+    "requestDeletion": ("account_deletion", "account_deletion"),
+}
+
+
 def gen_api_operations():
     """openapi 的每个 operation → ApiOperation（网络层按它决定公共头、签名、幂等键、受限会话放行与恢复规则）。
     不生成请求 / 响应模型（另立任务）。缺省：x-signed / x-idempotent 缺省 false；x-step-up 缺省 null；
@@ -1618,7 +1627,7 @@ def gen_api_operations():
             if auth not in X_AUTH_VALUES:
                 raise GenError("%s 的 x-auth 未知：%r" % (where, auth))
             flags = {}
-            for key in ("x-signed", "x-idempotent"):
+            for key in ("x-signed", "x-idempotent", "x-sensitive-operation"):
                 value = op.get(key, False)
                 if not isinstance(value, bool):
                     raise GenError("%s 的 %s 不是布尔" % (where, key))
@@ -1626,6 +1635,16 @@ def gen_api_operations():
             step_up = op.get("x-step-up")
             if step_up is not None and (not isinstance(step_up, str) or not re.fullmatch(r"[a-z_]+", step_up)):
                 raise GenError("%s 的 x-step-up 非法：%r" % (where, step_up))
+            # BR-ID-10：敏感操作按 x-sensitive-operation 落未决记录。提现保留 withdraw 作废动作，
+            # 但从 2026-11-14 起不申请、不发送二次验证令牌。新增动作未映射时禁止静默丢掉幂等保护。
+            sensitive = flags["x-sensitive-operation"]
+            action, expected_step = SENSITIVE_ACTIONS.get(op_id, (None, None))
+            abandon_actions = (data.get("components", {}).get("schemas", {})
+                               .get("IdempotencyAbandonAction", {}).get("enum", []))
+            if sensitive != (action is not None) or step_up != expected_step or (sensitive and (
+                    not flags["x-idempotent"] or not flags["x-signed"] or
+                    not isinstance(abandon_actions, list) or action not in abandon_actions)):
+                raise GenError("%s 的敏感操作标记、签名、幂等、二次验证或作废动作有误" % where)
             codes = op.get("x-error-codes", [])
             if not isinstance(codes, list) or not all(isinstance(c, int) and not isinstance(c, bool) for c in codes):
                 raise GenError("%s 的 x-error-codes 不是整数列表" % where)
@@ -1646,15 +1665,15 @@ def gen_api_operations():
             impl = op.get("x-implementation")
             if impl not in (None, "planned"):
                 raise GenError("%s 的 x-implementation 未知：%r" % (where, impl))
-            rows.append("    ApiOperations.put(all, new ApiOperation(%s, %s, %s, %s, %s, %s, %s, [%s], [%s], %s, %s));" % (
+            rows.append("    ApiOperations.put(all, new ApiOperation(%s, %s, %s, %s, %s, %s, %s, [%s], [%s], %s, %s, %s));" % (
                 ts_str(op_id), ts_str(method.upper()), ts_str(path), ts_str(auth),
                 "true" if flags["x-signed"] else "false", "true" if flags["x-idempotent"] else "false",
                 ts_nullable_str(step_up), ", ".join(str(c) for c in codes), ", ".join(ts_str(s) for s in scopes),
-                ts_str(gate_raw), "true" if impl == "planned" else "false"))
+                ts_str(gate_raw), "true" if impl == "planned" else "false", ts_nullable_str(action)))
     if not rows:
         raise GenError("openapi.json 没有任何 operation")
     lines = [HEADER, "// 操作登记表（APP-03a）：contracts/openapi.yaml 的每个 operation 与扩展字段。不含请求 / 响应模型。\n"]
-    lines.append("""/** 一个 openapi operation（03 §4.2：签名只看 signed，受限会话只看 sessionScopes，不自动恢复只看 stepUp）。 */
+    lines.append("""/** 一个 openapi operation（03 §4.2：签名只看 signed，受限会话只看 sessionScopes，未决键只看 sensitiveAction）。 */
 export class ApiOperation {
   readonly operationId: string;
   /** 大写 HTTP 方法。 */
@@ -1667,8 +1686,10 @@ export class ApiOperation {
   readonly signed: boolean;
   /** x-idempotent（缺省 false）。 */
   readonly idempotent: boolean;
-  /** x-step-up 的 step_up_action（四个需二次验证的操作）；其余为 null。 */
+  /** x-step-up 的 step_up_action（只有确需二次验证的操作）；其余为 null。 */
   readonly stepUp: string | null;
+  /** x-sensitive-operation 为 true 时的作废动作，对应 IdempotencyAbandonAction。 */
+  readonly sensitiveAction: string | null;
   /** x-error-codes（公共码之外可能返回的业务码）。 */
   readonly errorCodes: number[];
   /** x-session-scopes（缺省 [full]）。 */
@@ -1680,7 +1701,8 @@ export class ApiOperation {
 
   constructor(operationId: string, method: string, pathTemplate: string, auth: string, signed: boolean,
     idempotent: boolean, stepUp: string | null, errorCodes: number[], sessionScopes: string[], minVersionGate: string,
-    planned: boolean) {
+    planned: boolean, sensitiveAction: string | null = null) {
+    this.sensitiveAction = sensitiveAction;
     this.operationId = operationId;
     this.method = method;
     this.pathTemplate = pathTemplate;

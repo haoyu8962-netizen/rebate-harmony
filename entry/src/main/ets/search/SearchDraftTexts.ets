@@ -104,6 +104,9 @@ export class SearchDraftTexts {
     m.set('search.fallback.note', '{platform_name}推荐商品，不受当前关键词和价格区间限制');
     // ---- 分页（设计稿无文字，按 GUIDE §3 列表底部写法）
     m.set('search.load_more', '加载更多');
+    m.set('search.placement_more', '更多');
+    m.set('search.placement_ad', '推荐活动');
+    m.set('search.placement_products', '推荐商品');
     m.set('search.loading', '加载中');
     m.set('search.end', '没有更多了');
     // ---- 缓存降级（BR-PROD-07 降级表「结果顶部显示」）

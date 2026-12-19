@@ -131,7 +131,7 @@ export class TradeJumpExecutor {
   async execute(plan: Record<string, Object>, platform: string, installed: string, identity: PurchaseIdentity | null,
     allowed: () => boolean = (): boolean => true,
     confirmBrowser: () => Promise<boolean> = (): Promise<boolean> => Promise.resolve(true),
-    reportable: () => boolean = allowed): Promise<JumpOutcome> {
+    reportable: () => boolean = allowed, shop: boolean = false): Promise<JumpOutcome> {
     const st: RunState = new RunState();
     const app: boolean | null = InstalledState.asBoolean(installed);
     const expireAt: number | null = TradeJumpExecutor.expireAtMillis(plan);
@@ -155,6 +155,11 @@ export class TradeJumpExecutor {
       }
       const type: string = TradeJson.text(step, 'type') ?? '';
       const value: string = TradeJson.text(step, 'value') ?? '';
+      // 进店不存在口令，与商品降级不同。淘宝网页不得进店，京东未装只执行下发的浏览器步骤。
+      if (shop && (type === JumpTypes.COPY_TPWD || (platform === 'taobao' && type === JumpTypes.H5)
+        || (platform === 'jd' && installed === InstalledState.FALSE && type !== JumpTypes.H5))) {
+        continue;
+      }
       executed.push(type);
       const started: number = this.elapsed();
       let result: string = JumpTypes.FAILED;

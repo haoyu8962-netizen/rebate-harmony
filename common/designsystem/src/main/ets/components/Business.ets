@@ -212,11 +212,10 @@ export struct ShareOrderBadge {
 
   build() {
     Button({ type: ButtonType.Circle, stateEffect: true }) {
-      if (this.selected && this.order > 0) {
-        Text(String(this.order))
-          .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textInverse))
-          .accessibilityLevel('no')
-      }
+      Text(this.selected && this.order > 0 ? String(this.order) : '')
+        .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textInverse))
+        .focusable(true)
+        .accessibilityLevel('no')
     }
     .width(ORDER_BADGE_SIZE)
     .height(ORDER_BADGE_SIZE)

@@ -173,6 +173,7 @@ export struct ShareImageViewer {
           Button({ type: ButtonType.Circle, stateEffect: true }) {
             Text(ShareViewerLayout.badgeText(this.current().selected, this.current().order))
               .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textInverse))
+              .focusable(true)
               .accessibilityLevel('no')
           }
           .width(VIEWER_BADGE_SIZE)

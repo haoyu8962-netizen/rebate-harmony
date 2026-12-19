@@ -4,7 +4,7 @@ import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { rcp } from '@kit.RemoteCommunicationKit';
+import { RcpShareImageFetcher } from '../network/PublicImages';
 import { systemShare } from '@kit.ShareKit';
 import {
   ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, ClipboardController, NativeRouteHosts,
@@ -34,9 +34,6 @@ const IMAGE_DIR: string = 'share_images';
 /** 交给系统分享的临时文件（每次交接前清空重写，文件名按分享顺序 1、2…）。 */
 const HANDOFF_DIR: string = 'share_handoff';
 /** 单张图上限（字节）：超过按加载失败（联盟主图通常在几百 KB 内）。 */
-const IMAGE_MAX_BYTES: number = 10 * 1024 * 1024;
-const IMAGE_CONNECT_MS: number = 10000;
-const IMAGE_TRANSFER_MS: number = 20000;
 /** 【分享】连点合并：上一次调起后这段时间内的点击不再调起。 */
 const HANDOFF_DEBOUNCE_MS: number = 1000;
 /** 批量模式退路里的文案文件名（与图片同一个交接目录）。 */
@@ -76,55 +73,6 @@ class ShareClientPort implements SearchApiPort {
   cancelOwned(owner: () => boolean): number {
     const client: ApiClient | null = AppNetwork.client;
     return client === null ? 0 : client.cancelOwned(owner);
-  }
-}
-
-/**
- * 生产取图：RCP GET（只认 https，200 且有 body，不超过上限）。不带任何凭据与 Cookie（图片地址是联盟商品接口原样给的公开地址）。
- */
-export class RcpShareImageFetcher implements ShareImageFetcher {
-  private session: rcp.Session | null = null;
-
-  fetch(url: string): Promise<ArrayBuffer | null> {
-    if (!/^https:\/\//i.test(url)) {
-      return Promise.resolve<ArrayBuffer | null>(null);
-    }
-    try {
-      if (this.session === null) {
-        const timeout: rcp.Timeout = {
-          connectMs: IMAGE_CONNECT_MS,
-          transferMs: IMAGE_TRANSFER_MS
-        };
-        const transfer: rcp.TransferConfiguration = {
-          timeout: timeout
-        };
-        const configuration: rcp.Configuration = {
-          transfer: transfer
-        };
-        const sessionConfig: rcp.SessionConfiguration = {
-          requestConfiguration: configuration
-        };
-        this.session = rcp.createSession(sessionConfig);
-      }
-      return this.session.get(url).then((response: rcp.Response): ArrayBuffer | null => {
-        const body: ArrayBuffer | undefined = response.body;
-        if (response.statusCode !== 200 || body === undefined || body.byteLength === 0 || body.byteLength > IMAGE_MAX_BYTES) {
-          return null;
-        }
-        return body;
-      }, (_e: BusinessError): ArrayBuffer | null => null);
-    } catch (e) {
-      return Promise.resolve<ArrayBuffer | null>(null);
-    }
-  }
-
-  close(): void {
-    try {
-      this.session?.close();
-    } catch (e) {
-      // 关闭失败不影响页面离开。
-    }
-    this.session = null;
   }
 }
 

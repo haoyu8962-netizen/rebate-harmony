@@ -465,6 +465,7 @@ export class OAuthLoginService {
     if (!this.session.submit(handle)) {
       return new OAuthLoginOutcome(LoginOutcome.STALE);
     }
+    this.login.appendPreference(body);
     const request: ApiRequest = new ApiRequest(operationId, {}, '', JSON.stringify(body));
     request.owner = ticket.owner;
     // FU-HM-0729 评审 r1（R1-01）：同意检查接到每一次实际发送（首发、10401 校时重签、10402 重新注册后的重放都经网络层发送闸门）——

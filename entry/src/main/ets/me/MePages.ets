@@ -11,6 +11,7 @@ import { BuildVariant } from 'entry/ets/variant/BuildVariant';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppClipboard } from '../clipboard/AppClipboard';
 import { ClipboardDraftTexts } from '../clipboard/ClipboardDraftTexts';
+import { AppSlots } from '../home/AppSlots';
 import { AppLogin } from '../login/AppLogin';
 import { AppNetwork } from '../network/AppNetwork';
 import { AppPrivacy } from '../privacy/AppPrivacy';
@@ -66,6 +67,7 @@ export struct AppMeTab {
   aboutToAppear(): void {
     AppMe.shared.attachUi(this.getUIContext());
     const config: MeTabConfig = new MeTabConfig(AppMe.shared.tab());
+    config.services = AppSlots.make('me', (): boolean => !this.readonlyMode);
     config.texts = new AppMeTexts();
     config.availableRoutes = (): string[] => AppMe.availableRoutes();
     config.earningsFlag = (): boolean | null => AppMe.earningsFlag();

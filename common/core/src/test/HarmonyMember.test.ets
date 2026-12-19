@@ -2,7 +2,7 @@
 import { describe, expect, it } from '@ohos/hypium';
 import {
   AgreementText, ApiClientMePort, DeepLinkConfig, DeepLinkParser, InviteBackfill, InviteOptions, MeTabController, LaborAgreementController, LaborRemote, MeSettingsRemote,
-  MeGridGroups, MeRecord, MeView, OrderPageLinks, OrderListEntries, OrderDetailActions, TransportRequest, WalletDeps
+  MeLocalStore, MePrivacyReader, MeGridGroups, MeRecord, MeView, OrderPageLinks, OrderListEntries, OrderDetailActions, TransportRequest, WalletDeps
 } from '../../Index';
 import { envelope, header } from './NetworkTestRig';
 import { MeFixture, NOW, meJson } from './MeIntegration.test';
@@ -193,6 +193,68 @@ export default function harmonyMemberTest() {
       const none = MeView.forApp('member', null, false, ['FindOrder'], false);
       expect((none['grid'] as MeRecord[]).length).assertEqual(1);
       expect((none['grid'] as MeRecord[])[0]['cs']).assertEqual(true);
+    });
+    it('privacy_guest_preference_omits_never_changed_and_never_leaks_member_value', 0, () => {
+      const store = new MeLocalStore();
+      expect(store.guestPreference() === null).assertTrue();
+      store.setPersonalization(false, NOW);
+      const body = store.guestPreference();
+      expect(body?.['off'] === true).assertTrue();
+      expect(body?.['switched_at']).assertEqual(new Date(NOW).toISOString());
+      store.useMember('A');
+      store.setPersonalization(true, NOW + 1);
+      expect(store.personalizationOn()).assertTrue();
+      store.useMember('');
+      expect(store.personalizationOn()).assertFalse();
+      expect(store.guestPreference()?.['switched_at']).assertEqual(new Date(NOW).toISOString());
+      store.clearDevice();
+      expect(store.guestPreference() === null).assertTrue();
+    });
+    it('privacy_remote_account_result_is_read_once_and_never_persisted_as_guest', 0, async () => {
+      const f = new WalletFixture();
+      const store = new MeLocalStore();
+      let scope = '';
+      const privacy = new MePrivacyReader(new ApiClientMePort(f.rig.client), store, (): string => scope);
+      const key = 'GET /v1/me/privacy-settings';
+      f.reply(key, (_: TransportRequest) => envelope(0,
+        '{"personalization_off":true,"personalization_switched_at":"2026-10-01T11:00:00+08:00"}'));
+      await privacy.sync(true);
+      expect(f.count(key)).assertEqual(0);
+      scope = 'A';
+      await privacy.sync();
+      await privacy.sync();
+      expect(store.personalizationOn()).assertFalse();
+      expect(f.count(key)).assertEqual(1);
+      f.reply(key, (_: TransportRequest) => envelope(0, '{"personalization_off":"false"}'));
+      await privacy.sync(true);
+      expect(store.personalizationOn()).assertFalse();
+      scope = '';
+      await privacy.sync();
+      expect(store.personalizationOn()).assertTrue();
+      expect(store.guestPreference() === null).assertTrue();
+    });
+    it('privacy_remote_cannot_overwrite_new_toggle_or_new_session', 0, async () => {
+      const f = new MeFixture();
+      const store = new MeLocalStore();
+      let scope = 'A';
+      const privacy = new MePrivacyReader(f.deps().api, store, (): string => scope);
+      const key = 'GET /v1/me/privacy-settings';
+      const reply = '{"personalization_off":false,"personalization_switched_at":null}';
+      f.reply(key, (_: TransportRequest) => null);
+      const first = privacy.sync();
+      await settle();
+      store.setPersonalization(false, NOW);
+      f.held[0].resolve(envelope(0, reply));
+      await first;
+      expect(store.personalizationOn()).assertFalse();
+      const late = privacy.sync(true);
+      await settle();
+      scope = 'B';
+      privacy.accepted(true);
+      f.held[1].resolve(envelope(0, reply));
+      await late;
+      expect(store.personalizationOn()).assertFalse();
+      expect(store.guestPreference() === null).assertTrue();
     });
     it('member_nickname_patch_and_scope', 0, async () => {
       const f = new WalletFixture();

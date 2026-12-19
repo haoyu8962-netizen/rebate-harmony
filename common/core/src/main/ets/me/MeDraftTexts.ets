@@ -38,6 +38,7 @@ export class MeDraftTexts {
     m.set('me.group.orders_wallet', '订单与钱包');
     m.set('me.group.promo', '推广与邀请');
     m.set('me.group.more', '更多服务');
+    m.set('me.more.dot', '有更新');
     m.set('me.grid.orders', '我的订单');
     m.set('me.grid.wallet', '钱包');
     m.set('me.grid.ledger', '余额流水');

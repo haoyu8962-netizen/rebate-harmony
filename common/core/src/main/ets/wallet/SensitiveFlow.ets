@@ -276,7 +276,9 @@ export class SensitiveFlow {
     request.summary = summary;
     request.idempotencyKey = replayKey;
     // LOCK-harmony 段 3：改收款的缓存 token 只在摘要与这次请求体相同时复用。
-    request.stepUpToken = token ?? (account === null ? null : this.cachedToken(account, this.summaryKey(body)));
+    if (this.op === SensitiveOutcome.OP_PAYOUT) {
+      request.stepUpToken = token ?? (account === null ? null : this.cachedToken(account, this.summaryKey(body)));
+    }
     // B 类写请求：不设 owner（离开页面不取消）；42901 闸门与点击身份在每次实际发包前核对。
     request.sendAllowed = this.sendGuard(click);
     // 二次验证后原键重放至多一次，预算按一次用户提交计（共性第 16 条）：用户的新提交（replayKey 为 null）重置预算。
@@ -297,11 +299,12 @@ export class SensitiveFlow {
     // 共性第 52 条：凭据按点击身份（表单所属账号）读取，不取执行时的当前会话。
     const account: string | null = click !== null ? click.account : this.fallbackAccount();
     // LOCK-harmony 段 3：改收款的缓存 token 只在摘要与未决记录原体相同时复用（原体取不到时摘要键按 null）。
-    const pendingSummary: StepUpBusinessSummary | null = token === null ? this.pendingStepUpSummary(key) : null;
-    const t: string | null = token ?? (account === null ? null
+    const payout = this.op === SensitiveOutcome.OP_PAYOUT;
+    const pendingSummary: StepUpBusinessSummary | null = payout && token === null ? this.pendingStepUpSummary(key) : null;
+    const t: string | null = !payout ? null : token ?? (account === null ? null
       : this.cachedToken(account, pendingSummary === null ? null : pendingSummary.key));
     // 用户点的确认重置重放预算；二次验证后带 token 的续发占用这次预算（共性第 16 条）。
-    this.replayedKey = token !== null ? key : null;
+    this.replayedKey = t !== null && token !== null ? key : null;
     return this.d.api.confirmPending(key, t, this.sendGuard(click)).then((result: ApiResult) =>
     this.judge(SensitiveOutcome.CONFIRM, true, result, key));
   }

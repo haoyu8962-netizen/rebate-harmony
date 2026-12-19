@@ -9,3 +9,7 @@
 | ArkUI SymbolGlyph | openharmony/ets/component/symbolglyph.d.ts，系统符号由 restool 解析 | 收藏态使用 sys.symbol.star 与 sys.symbol.star_fill，同时保留文字、读屏状态与点击操作。 |
 
 复核时同时检查 Debug 与 Release 的资源编译结果、API 兼容警告，以及实机的查询权限、分享取消与目标应用接收结果。编译通过只覆盖声明和资源解析。
+
+## 运营位图标
+
+复用分享模块独立的 @kit.RemoteCommunicationKit RCP 取图逻辑，不携带业务凭据。仅在用户已同意、前台页面仍有效时处理图片。字节先限大小并核对下发的 SHA-256，再经 openharmony/ets/api/@ohos.util.d.ts 中 util.Base64Helper.encodeToStringSync(Uint8Array)（API 12）在内存编码交给 ArkUI Image。图标不可用时保留入口和内置图标。离开页面丢弃内容，不写相册或磁盘。

@@ -6,8 +6,10 @@ export class SearchResultLayout {
   readonly leading: number;
   readonly count: number;
   readonly columns: number;
+  readonly placementRows: number;
 
-  constructor(leading: number, count: number, columns: number) {
+  constructor(leading: number, count: number, columns: number, placementRows: number = 0) {
+    this.placementRows = placementRows;
     this.leading = leading;
     this.count = count;
     this.columns = columns;
@@ -15,14 +17,16 @@ export class SearchResultLayout {
 
   physical(logical: number): number {
     if (logical < this.leading) {
-      return logical;
+      return logical + this.placementRows;
     }
     const index: number = logical - this.leading;
-    return index < this.count ? this.leading + Math.floor(index / this.columns)
-      : this.leading + Math.ceil(this.count / this.columns) + index - this.count;
+    return this.placementRows + (index < this.count ? this.leading + Math.floor(index / this.columns)
+      : this.leading + Math.ceil(this.count / this.columns) + index - this.count);
   }
 
-  logical(row: number, end: boolean = false): number {
+  /** 置顶位是独立物理行，不参与商品编号、滚动锚点、比价和返利说明计算。 */
+  logical(physical: number, end: boolean = false): number {
+    const row = physical - this.placementRows;
     if (row < this.leading) {
       return row;
     }

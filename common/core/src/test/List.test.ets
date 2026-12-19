@@ -1,4 +1,7 @@
+import operationSlotsTest from './OperationSlots.test';
+import sensitiveContractTest from './SensitiveContract.test';
 import productExtrasTest from './ProductExtras.test';
+import productActionsTest from './ProductActions.test';
 import harmonyMemberTest from './HarmonyMember.test';
 import authChangeDecisionTest from './AuthChangeDecision.test';
 import fx05aClipboardBadgeTest from './Fx05aClipboardBadge.test';
@@ -390,6 +393,9 @@ export default function testsuite() {
   sdkBaichuanAdapterR3Test();
   // FU-HM-PDD-INSTALLED（D10-2818）：安装检测读生成的 AppQueries（verified 的鸿蒙 query_schemes）+ canOpenLink；空表 unknown。
   pddInstalledTest();
+  operationSlotsTest();
+  sensitiveContractTest();
+  productActionsTest();
   harmonyMemberTest();
   productExtrasTest();
   // APP-13s / HM-10s（只加）：分享页选图序号、页面实例幂等键与迟到回包、预览前后状态不变、文案勾选与编辑覆盖、交接载荷、取图状态。

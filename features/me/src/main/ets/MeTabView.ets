@@ -1,7 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
   MeDraftTexts, MeGridColumns, MeGridGroups, MeGuideText, MeLevel, MeMaskAnnounce, MeNoticeAnnounce, MePhase, MeRecord,
-  MeTabController, MeTabSnapshot, MeView
+  MeTabController, MeTabSnapshot, MeView, SlotItem, SlotReader, SlotSnapshot
 } from 'core';
 import {
   CouliAnnounce, CouliButton, CouliButtonVariant, CouliColors, CouliFocus, CouliFontScale, CouliFontWeight, CouliFormat, CouliInteraction,
@@ -18,6 +18,7 @@ const INVITER_GAP: number = 16.5;
 
 /** 「我的」Tab 的出口（entry 接 Router、统一客服出口、APP-07 统一剪贴板写入口与引导条偏好）。 */
 export class MeTabConfig {
+  services: SlotReader | null = null;
   readonly controller: MeTabController;
   texts: MeTexts = new DraftMeTexts();
   /** 本端路由表里有、since 满足的路由（宫格裁剪，G31）。 */
@@ -76,6 +77,12 @@ class GridCell {
   readonly route: string | null;
   readonly cs: boolean;
   readonly bound: Bound;
+  remote: SlotItem | null = null;
+  snapshot: SlotSnapshot | null = null;
+  badgeText: string = '';
+  badgeDot: boolean = false;
+  picture: string = '';
+  order: number = -1;
 
   constructor(group: string, label: string, icon: string, route: string | null, cs: boolean, bound: Bound) {
     this.group = group;
@@ -104,6 +111,11 @@ export struct MeTabView {
   /** APP-12v 视图层状态（不进执行器、不进快照）：字号比例、宫格可用宽、邀请码行几何、上一条已播的刷新失败文字。 */
   @Local fontScale: CouliFontScale = CouliFontScale.shared();
   @Local gridWidth: number = 0;
+  @Local services: SlotSnapshot | null = null;
+  @Local brokenIcons: string[] = [];
+  private servicesShown: boolean = false;
+  private servicesKey: string = '';
+  private serviceTurn: number = 0;
   /** 邀请码流式行（HM6 / 评审 r1 S1-1 方案 A）的几何：行宽、码段框、码段末行（右端、上缘、行高）、邀请人尺寸（vp）。 */
   @Local flowWidth: number = 0;
   @Local codeFrameH: number = 0;
@@ -121,7 +133,31 @@ export struct MeTabView {
   }
 
   aboutToDisappear(): void {
+    this.servicesShown = false;
+    this.syncServices();
     this.maskUi.dispose();
+  }
+
+  private syncServices(refresh: boolean = false): void {
+    const model = this.model;
+    const active = this.servicesShown && model.identity.length > 0 && !model.blocked && model.level !== MeLevel.BASIC;
+    const key = active ? model.level + '|' + model.identity : '';
+    if (this.servicesKey === key && !refresh) {
+      return;
+    }
+    this.servicesKey = key;
+    const turn = ++this.serviceTurn;
+    this.brokenIcons = [];
+    this.services = null;
+    if (key === '') {
+      this.config.services?.clear();
+      return;
+    }
+    this.config.services?.load((snapshot: SlotSnapshot | null): void => {
+      if (turn === this.serviceTurn && this.servicesShown) {
+        this.services = snapshot;
+      }
+    });
   }
 
   private t(key: string): string {
@@ -130,6 +166,7 @@ export struct MeTabView {
 
   private apply(s: MeTabSnapshot): void {
     const m: MeTabModel = this.model;
+    const finishedRefresh = m.refreshing && !s.refreshing;
     m.phase = s.phase;
     m.level = s.level;
     m.blocked = s.blocked;
@@ -144,6 +181,7 @@ export struct MeTabView {
     m.unread = s.unreadCount;
     m.backfill = s.level === MeLevel.MEMBER && this.config.allowBackfill(s.me);
     m.version = s.version;
+    this.syncServices(finishedRefresh);
     if (s.error !== null && s.error.seq !== this.lastErrorSeq) {
       // 整页加载失败 assertive 播报，焦点移到【重试】（APP-06a 第 16 条）。
       this.lastErrorSeq = s.error.seq;
@@ -218,10 +256,36 @@ export struct MeTabView {
       out.push(new GridCell(group, this.t(key), this.icon(key), route, c['cs'] === true,
         new Bound(this.model.identity, this.model.version, route ?? 'cs')));
     }
-    return out;
+    const snapshot = this.services;
+    if (group !== MeView.GROUP_MORE || snapshot === null || snapshot.content.items.length === 0) {
+      return out;
+    }
+    const dynamic: GridCell[] = [];
+    snapshot.content.items.forEach((item: SlotItem, index: number): void => {
+      const id = 'more_' + index + '_' + snapshot.revision;
+      const cell = new GridCell(group, item.title, 'help', item.action.route, false,
+        new Bound(this.model.identity, this.model.version, id));
+      cell.remote = item;
+      cell.snapshot = snapshot;
+      cell.order = index;
+      cell.picture = item.verifiedImage;
+      cell.badgeText = item.badge?.text ?? '';
+      cell.badgeDot = item.badge?.kind === 'dot';
+      dynamic.push(cell);
+    });
+    // 核心入口不可隐藏或改序。内置帮助和收藏格在配置为空时整组恢复。
+    const fixed = out.filter((cell: GridCell): boolean =>
+      cell.cs || cell.route === 'AuthManage' || cell.route === 'Settings');
+    return dynamic.concat(fixed);
   }
 
   private tapCell(cell: GridCell): void {
+    if (cell.remote !== null) {
+      if (cell.bound.identity === this.model.identity && cell.snapshot === this.services) {
+        this.config.services?.tap(cell.snapshot, cell.remote.action);
+      }
+      return;
+    }
     if (cell.cs) {
       this.config.customerService();
       return;
@@ -458,13 +522,15 @@ export struct MeTabView {
             SymbolGlyph(this.symbolOf(cell.icon))
               .fontSize('22vp')
               .fontColor([CouliColors.textPrimary])
+              .focusable(true)
               .accessibilityLevel('no')
           }
           .id('me_grid_Settings')
           .width(CouliInteraction.minTouchTarget)
           .height(CouliInteraction.minTouchTarget)
           .backgroundColor(Color.Transparent)
-          .accessibilityText(cell.label)
+          .accessibilityText(cell.label + (cell.badgeDot ? ' ' + this.t('me.more.dot') :
+            cell.badgeText ? ' ' + cell.badgeText : ''))
           .focusBox(CouliFocus.box)
           .onClick(() => this.tapCell(cell))
         }, (cell: GridCell) => cell.bound.id)
@@ -797,11 +863,35 @@ export struct MeTabView {
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(cells, (cell: GridCell) => {
           Column({ space: CouliSpacing.space1 }) {
-            SymbolGlyph(this.symbolOf(cell.icon))
-              .fontSize('24vp')
-              .fontColor([cell.route === 'InviteShare' || cell.route === 'WithdrawRecords' ?
-                CouliColors.brandEmphasis : CouliColors.textPrimary])
-              .accessibilityLevel('no')
+            Stack({ alignContent: Alignment.TopEnd }) {
+              if (cell.picture && !this.brokenIcons.includes(cell.picture)) {
+                Image(cell.picture)
+                  .width(CouliSpacing.space6)
+                  .height(CouliSpacing.space6)
+                  .objectFit(ImageFit.Contain)
+                  .accessibilityLevel('no')
+                  .onError(() => {
+                    if (cell.snapshot === this.services && !this.brokenIcons.includes(cell.picture)) {
+                      this.brokenIcons = this.brokenIcons.concat([cell.picture]);
+                    }
+                  })
+              } else {
+                SymbolGlyph(this.symbolOf(cell.icon))
+                  .fontSize('24vp')
+                  .fontColor([cell.route === 'InviteShare' || cell.route === 'WithdrawRecords' ?
+                    CouliColors.brandEmphasis : CouliColors.textPrimary])
+                  .accessibilityLevel('no')
+              }
+              if (cell.badgeDot || cell.badgeText.length > 0) {
+                Text(cell.badgeText)
+                  .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textInverse))
+                  .backgroundColor(CouliColors.brandEmphasis)
+                  .padding({ left: cell.badgeDot ? 0 : CouliSpacing.space1, right: cell.badgeDot ? 0 : CouliSpacing.space1 })
+                  .constraintSize({ minWidth: CouliSpacing.space2, minHeight: CouliSpacing.space2 })
+                  .borderRadius(CouliRadius.pill)
+                  .accessibilityLevel('no')
+              }
+            }
             Text(cell.label)
               .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
               .textAlign(TextAlign.Center)
@@ -810,7 +900,7 @@ export struct MeTabView {
           .constraintSize({ minHeight: 72 })
           .justifyContent(FlexAlign.Center)
           .padding({ top: CouliSpacing.space2, bottom: CouliSpacing.space2, left: 2, right: 2 })
-          .id(gridId + '_' + (cell.route ?? 'cs'))
+          .id(gridId + '_' + (cell.order < 0 ? cell.route ?? 'cs' : 'service_' + cell.order))
           .accessibilityGroup(true)
           .accessibilityText(cell.label)
           .accessibilityRole(AccessibilityRoleType.BUTTON)
@@ -1049,6 +1139,10 @@ export struct MeTabView {
     .linearGradient({ direction: GradientDirection.Bottom, colors: [
       [CouliColors.brandSubtle, 0], [CouliColors.backgroundCanvas, 0.41]
     ] })
+    .onVisibleAreaChange([0], (visible: boolean, ratio: number) => {
+      this.servicesShown = visible && ratio > 0;
+      this.syncServices();
+    })
     .onAppear(() => {
       CouliFontScale.attach(this.getUIContext());
     })

@@ -207,7 +207,9 @@ export struct TradeOverlay {
     } else if (d.kind === PurchaseDialogKind.COMPARE_NO_REBATE) {
       this.compareBody()
     } else if (d.kind === PurchaseDialogKind.AUTH_DECLINED) {
-      this.message(TradeDraftTexts.format(d.failed ? TradeKeys.FAILED_BODY : TradeKeys.DECLINED_BODY, vars(d.platform)))
+      if (!d.shop) {
+        this.message(TradeDraftTexts.format(d.failed ? TradeKeys.FAILED_BODY : TradeKeys.DECLINED_BODY, vars(d.platform)))
+      }
     } else if (d.kind === PurchaseDialogKind.AUTH_UNAVAILABLE) {
       this.message(t(TradeKeys.UNAVAILABLE_BODY))
     } else if (d.kind === PurchaseDialogKind.SDK_FAILED) {
@@ -225,9 +227,14 @@ export struct TradeOverlay {
         () => this.c()?.similar(null), false, false, false)
     } else if (d.kind === PurchaseDialogKind.AUTH_DECLINED) {
       // 42901 限时禁用期间（Retry-After）：会被执行层拦下的按钮同时置灰、读屏报不可用（共性第 19 条，03 §4.2）
-      this.twoButtons(t(TradeKeys.BUY_NO_REBATE), () => this.c()?.buyWithoutRebate(), t(TradeKeys.RETRY),
-        () => this.c()?.retryPurchase(), true, PurchaseButtons.noRebateDisabled(this.model.state),
-        PurchaseButtons.retryDisabled(this.model.state))
+      if (d.shop) {
+        CouliButton({ text: t(TradeKeys.RETRY), buttonId: 'trade_primary',
+          disabled: PurchaseButtons.retryDisabled(this.model.state), onTap: () => this.c()?.retryPurchase() })
+      } else {
+        this.twoButtons(t(TradeKeys.BUY_NO_REBATE), () => this.c()?.buyWithoutRebate(), t(TradeKeys.RETRY),
+          () => this.c()?.retryPurchase(), true, PurchaseButtons.noRebateDisabled(this.model.state),
+          PurchaseButtons.retryDisabled(this.model.state))
+      }
     } else if (d.kind === PurchaseDialogKind.AUTH_CHECK_FAILED) {
       // 授权回流查询被限流（H-R1-08）：【重试】视觉与可点都禁用到 Retry-After 到期，【取消】始终可用
       this.twoButtons(t(TradeKeys.CANCEL), () => this.dismiss(), t(TradeKeys.RETRY), () => this.c()?.recheckAuth(), false,
@@ -587,7 +594,9 @@ export struct TradeOverlay {
 
   @Builder
   noticeButtons(d: PurchaseDialog) {
-    if (d.retry && d.noRebate) {
+    if (d.shop && d.contact) {
+      CouliButton({ text: t(TradeKeys.CONTACT), buttonId: 'trade_primary', onTap: () => this.c()?.contactService() })
+    } else if (d.retry && d.noRebate) {
       this.twoButtons(t(TradeKeys.BUY_NO_REBATE), () => this.c()?.buyWithoutRebate(), t(TradeKeys.RETRY),
         () => this.c()?.retryPurchase(), true, PurchaseButtons.noRebateDisabled(this.model.state),
         PurchaseButtons.retryDisabled(this.model.state))

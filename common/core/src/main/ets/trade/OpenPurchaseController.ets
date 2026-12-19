@@ -7,6 +7,7 @@ import {
   OpenErrorOutcome, OpenResponseAction, OpenResponseOutcome
 } from './OpenTradeFlow';
 import { InstalledState, JumpOutcome, JumpPorts, PurchaseIdentity, TradeJumpExecutor } from './TradeJump';
+import { ProductShop } from './ProductShop';
 import { TradeJson } from './TradeJson';
 import {
   AuthSheetCounter, JumpTipService, PurchasePending, TaobaoAuthFlow, TaobaoAuthOutcome, TradeOperations, tradeGuarded,
@@ -100,6 +101,8 @@ export class PurchaseDialog {
    * 【继续购买】才按此刻的卡发一次 open（新键）。
    */
   beforeOpen: boolean = false;
+  /** 进店绝不转用普通商品或无返利链接。 */
+  shop: boolean = false;
 
   constructor(kind: string, platform: string = '') {
     PurchaseDialog.counter++;
@@ -253,12 +256,15 @@ export class HelpLink {
  * 不可变的报价与返利基准（点击时那张卡的快照）与 spm：重开取到的新卡只用于展示与比对，不能当成判断改价 / 返利归零的基准。
  */
 export class ConsentResume {
+  readonly shop: boolean;
   readonly productKey: string;
   readonly linkId: string;
   readonly card: Record<string, Object>;
   readonly spm: string | null;
 
-  constructor(productKey: string, linkId: string, card: Record<string, Object>, spm: string | null) {
+  constructor(productKey: string, linkId: string, card: Record<string, Object>, spm: string | null,
+    shop: boolean = false) {
+    this.shop = shop;
     this.productKey = productKey;
     this.linkId = linkId;
     this.card = card;
@@ -305,6 +311,7 @@ export interface PurchaseEnv {
  * 请求体、幂等键）。超时【重试】、登录后的重放都只重放它；迟到响应可以更新展示的卡片（含 new_link_id），但不改它。
  */
 export class PurchaseAttempt {
+  readonly shop: boolean;
   readonly click: number;
   readonly card: Record<string, Object>;
   readonly linkId: string;
@@ -317,7 +324,8 @@ export class PurchaseAttempt {
   readonly userAuthRetry: boolean;
 
   constructor(click: number, card: Record<string, Object>, linkId: string, body: string, key: string, noRebate: boolean,
-    noRebateReason: string | null, installed: string, userAuthRetry: boolean) {
+    noRebateReason: string | null, installed: string, userAuthRetry: boolean, shop: boolean = false) {
+    this.shop = shop;
     this.click = click;
     this.card = card;
     this.linkId = linkId;
@@ -336,7 +344,7 @@ export class PurchaseAttempt {
   /** 同一请求的重放（登录后）：新的点击编号，其余不变。 */
   replay(click: number): PurchaseAttempt {
     return new PurchaseAttempt(click, this.card, this.linkId, this.body, this.key, this.noRebate, this.noRebateReason,
-      this.installed, this.userAuthRetry);
+      this.installed, this.userAuthRetry, this.shop);
   }
 }
 
@@ -362,10 +370,10 @@ class AuthPermit {
 
 class ReadyJump {
   readonly plan: Record<string, Object>;
-  readonly identity: PurchaseIdentity;
+  readonly identity: PurchaseIdentity | null;
   readonly attempt: PurchaseAttempt;
 
-  constructor(plan: Record<string, Object>, identity: PurchaseIdentity, attempt: PurchaseAttempt) {
+  constructor(plan: Record<string, Object>, identity: PurchaseIdentity | null, attempt: PurchaseAttempt) {
     this.plan = plan;
     this.identity = identity;
     this.attempt = attempt;
@@ -553,6 +561,9 @@ export class OpenPurchaseController {
   /** 基本模式下点购买、等补同意的那张卡。 */
   private consentCard: Record<string, Object> | null = null;
   private consentSpm: string | null = null;
+  private consentShop: boolean = false;
+  shopCurrent: (card: Record<string, Object>) => boolean = (_card: Record<string, Object>): boolean => true;
+  onShopContact: (() => void) | null = null;
   /** 最近一次 open 响应对应尝试的原卡（确认框「之前」一行的价格口径词用）。 */
   cardBeforeResponse: Record<string, Object> = {};
   /** 补同意后重开详情、与原基准不一致时等用户确认的那张卡（beforeOpen 确认框；确认才发 open）。 */
@@ -611,7 +622,21 @@ export class OpenPurchaseController {
     this.buyWith(card, spm, false);
   }
 
-  private buyWith(card: Record<string, Object>, spm: string | null, userAuthRetry: boolean): void {
+  /** 与购买共用登录、授权计数和前台许可。请求、成功处理和禁止无返利降级的规则单独处理。 */
+  /** BR-ATTR-27 降级。鸿蒙淘宝只有网页能力时，不展示进店。 */
+  shopSupported(card: Record<string, Object>): boolean {
+    return !this.left && this.shopCurrent(card) && ProductShop.canEnter(card) && this.purchasable(card, false)
+      && (card['platform'] !== 'taobao' || this.d.baichuan.isReady());
+  }
+
+  enterShop(card: Record<string, Object>): void {
+    this.buyWith(card, null, false, true);
+  }
+
+  private buyWith(card: Record<string, Object>, spm: string | null, userAuthRetry: boolean, shop: boolean = false): void {
+    if (shop && !this.shopSupported(card)) {
+      return;
+    }
     if (this.left || this.busy()) {
       return;
     }
@@ -628,14 +653,14 @@ export class OpenPurchaseController {
       st.notInstalledCopied = false;
     });
     if (this.d.env.basicMode()) {
-      this.requestConsentFor(card, spm);
+      this.requestConsentFor(card, spm, shop);
       return;
     }
-    this.startClick(card, this.keys.start(), false, null, userAuthRetry);
+    this.startClick(card, this.keys.start(), false, null, userAuthRetry, shop);
   }
 
   /** 基本模式：登记购买待办（没有发请求，不带键）并弹补同意；同意后 resumeAfterConsent 恢复一次，仍不同意由 Router 删除待办。 */
-  private requestConsentFor(card: Record<string, Object>, spm: string | null): void {
+  private requestConsentFor(card: Record<string, Object>, spm: string | null, shop: boolean): void {
     const linkId: string | null = TradeJson.text(card, 'link_id');
     if (linkId === null) {
       this.toast(OpenPurchaseController.REF_EXPIRED_KEY);
@@ -643,9 +668,10 @@ export class OpenPurchaseController {
     }
     this.consentCard = card;
     this.consentSpm = spm;
+    this.consentShop = shop;
     this.d.pending.register(OpenPurchaseController.pendingParams(card, linkId, null,
       OpenPurchaseController.PENDING_CONSENT, false, null, this.consentTag()));
-    this.d.env.requestConsent(new ConsentResume(TradeJson.text(card, 'product_key') ?? '', linkId, card, spm));
+    this.d.env.requestConsent(new ConsentResume(TradeJson.text(card, 'product_key') ?? '', linkId, card, spm, shop));
   }
 
   /** 加载层【取消】：只挡本机外跳，之后到达的响应只更新卡片（03 §4.5）。 */
@@ -691,7 +717,11 @@ export class OpenPurchaseController {
   }
 
   private startClick(card: Record<string, Object>, key: string, noRebate: boolean, noRebateReason: string | null,
-    userAuthRetry: boolean): void {
+    userAuthRetry: boolean, shop: boolean = false): void {
+    if (shop && (noRebate || !this.shopSupported(card))) {
+      return;
+    }
+
     // 没有 link_id 的卡买不了（契约 openLink 只按 link_id）：保守不发、提示失效
     const linkId: string | null = TradeJson.text(card, 'link_id');
     if (linkId === null) {
@@ -700,8 +730,13 @@ export class OpenPurchaseController {
     }
     this.click++;
     const installed: string = this.d.ports.installed(TradeJson.text(card, 'platform') ?? '');
+    if (shop && card['platform'] === 'taobao' && installed === InstalledState.FALSE) {
+      this.toast('trade.not_installed');
+      return;
+    }
     const attempt: PurchaseAttempt = new PurchaseAttempt(this.click, card, linkId,
-      this.openBody(installed, noRebate, noRebateReason), key, noRebate, noRebateReason, installed, userAuthRetry);
+      shop ? ProductShop.body(card, installed) : this.openBody(installed, noRebate, noRebateReason),
+      key, noRebate, noRebateReason, installed, userAuthRetry, shop);
     this.card = card;
     this.current = attempt;
     this.ready = null;
@@ -718,10 +753,19 @@ export class OpenPurchaseController {
       st.notInstalled = false;
       st.notInstalledCopied = false;
     });
+    if (shop && !this.d.env.loggedIn()) {
+      this.d.pending.register(OpenPurchaseController.pendingParams(attempt.card, attempt.linkId, attempt.key,
+        OpenPurchaseController.PENDING_LOGIN, false, null, this.ownerTag(attempt)));
+      this.d.env.open(OpenPurchaseController.LOGIN_ROUTE, {});
+      return;
+    }
     this.send(attempt);
   }
 
   private send(attempt: PurchaseAttempt): void {
+    if (attempt.shop && !this.shopSupported(this.latestCard(attempt))) {
+      return;
+    }
     this.request++;
     const myRequest: number = this.request;
     this.interrupt = LateResponsePolicy.NONE;
@@ -745,10 +789,17 @@ export class OpenPurchaseController {
       }
     });
     const path: Record<string, string> = {};
-    path['link_id'] = attempt.linkId;
-    const request: ApiRequest = new ApiRequest(TradeOperations.OPEN_LINK, path, '', attempt.body);
+    if (attempt.shop) {
+      path['product_key'] = TradeJson.text(attempt.card, 'product_key') ?? '';
+    } else {
+      path['link_id'] = attempt.linkId;
+    }
+    const request: ApiRequest = new ApiRequest(attempt.shop ? 'openProductShop' : TradeOperations.OPEN_LINK, path, '', attempt.body);
     request.idempotencyKey = attempt.key;
     request.owner = owner;
+    if (attempt.shop) {
+      request.sendAllowed = (): boolean => owner() && this.shopSupported(this.latestCard(attempt)) && this.d.env.loggedIn();
+    }
     tradeGuarded(this.d.api.request(request)).then((result: ApiResult) => {
       // 等待之后复核归属：离开、再次点击、重发之后的旧响应只丢弃
       if (this.left || this.current !== attempt || myRequest !== this.request) {
@@ -783,7 +834,7 @@ export class OpenPurchaseController {
       LateResponsePolicy.decide(this.timedOut ? LateResponsePolicy.CANCEL : this.interrupt);
     if (!late.jump || !this.permitted(attempt)) {
       // 取消、离开、后台、超时之后才到：只更新卡片（新价格、new_link_id、无返利状态），不外跳、不弹确认、不进登录 / 授权
-      if (late.updateCard && result.outcome === ApiOutcome.SUCCESS) {
+      if (!attempt.shop && late.updateCard && result.outcome === ApiOutcome.SUCCESS) {
         this.patchCard(attempt, result.data);
       }
       if (this.s.phase === PurchasePhase.LOADING) {
@@ -812,6 +863,16 @@ export class OpenPurchaseController {
   }
 
   private onSuccess(result: ApiResult, attempt: PurchaseAttempt): void {
+    if (attempt.shop) {
+      const plan = TradeJson.object(result.data, 'jump');
+      if (plan === null || !this.shopSupported(this.latestCard(attempt))) {
+        this.toast('error.30146');
+        return;
+      }
+      // 店铺转链没有 attempt_id，不回写商品、不记购买证据、不弹商品下单须知。
+      this.execute(new ReadyJump(plan, null, attempt));
+      return;
+    }
     const data: Record<string, Object> = result.data;
     const envelope: Record<string, Object> = {};
     envelope['code'] = 0;
@@ -858,6 +919,14 @@ export class OpenPurchaseController {
   }
 
   private onFailure(failure: ApiResult, attempt: PurchaseAttempt): void {
+    if (attempt.shop && (failure.code === 30151 || failure.code === 30153)) {
+      this.showDialog(OpenPurchaseController.notice('error.' + failure.code, null, false, true, false, attempt.platform));
+      return;
+    }
+    if (attempt.shop && [30146, 50303, 30143, 30144].includes(failure.code)) {
+      this.toast('error.30146');
+      return;
+    }
     const platform: string = attempt.platform;
     const outcome: OpenErrorOutcome = OpenErrorAction.map(failure.code, failure.data);
     const trace: string | null = outcome.showTrace6 ? failure.traceId : null;
@@ -1146,7 +1215,7 @@ export class OpenPurchaseController {
     // 复核续执行许可 + 最新平台购买状态与商品可购状态；「允许上报已执行步骤」只看尝试与取消许可，已执行的步骤照常上报
     this.d.executor.execute(jump.plan, jump.attempt.platform, jump.attempt.installed, jump.identity,
       (): boolean => this.continuable(granted), (): Promise<boolean> => this.confirmBrowser(granted),
-      (): boolean => this.allowed(granted))
+      (): boolean => this.allowed(granted), jump.attempt.shop)
       .then((outcome: JumpOutcome) => {
         if (!this.left) {
           this.afterJump(jump, outcome);
@@ -1193,6 +1262,14 @@ export class OpenPurchaseController {
   }
 
   private afterJump(jump: ReadyJump, outcome: JumpOutcome): void {
+    if (jump.attempt.shop) {
+      if (!outcome.cancelled && !outcome.stopped) {
+        if (outcome.expired || outcome.run.final === JumpTypes.FINAL_FAILED) {
+          this.toast('error.30146');
+        }
+      }
+      return;
+    }
     if (outcome.cancelled || outcome.stopped) {
       return;
     }
@@ -1594,7 +1671,7 @@ export class OpenPurchaseController {
       if (this.left || this.current !== attempt || this.busy() || !this.purchasable(this.latestCard(attempt))) {
         return;
       }
-      this.startClick(target, this.keys.resendAfterAuth(), false, null, false);
+      this.startClick(target, this.keys.resendAfterAuth(), false, null, false, attempt.shop);
     });
   }
 
@@ -1618,11 +1695,14 @@ export class OpenPurchaseController {
     this.authContext = null;
     const attempt: PurchaseAttempt | null = this.current;
     this.buyWith(attempt !== null ? this.latestCard(attempt) : this.card, this.spm,
-      dialog !== null && dialog.kind === PurchaseDialogKind.AUTH_DECLINED);
+      dialog !== null && dialog.kind === PurchaseDialogKind.AUTH_DECLINED, attempt?.shop === true);
   }
 
   /** 【仍去购买（无返利）】：no_rebate=true 的新请求（BR-ID-18、BR-PRICE-08）。 */
   buyWithoutRebate(): void {
+    if (this.current?.shop === true) {
+      return;
+    }
     const dialog: PurchaseDialog | null = this.s.dialog;
     this.hideDialog();
     let reason: string | null = null;
@@ -1645,6 +1725,10 @@ export class OpenPurchaseController {
   /** 【联系客服】：统一客服出口未接入前经 Router 打开帮助中心（TODO(N-28)）。 */
   contactService(): void {
     this.hideDialog();
+    if (this.current?.shop === true && this.onShopContact !== null) {
+      this.onShopContact();
+      return;
+    }
     this.d.env.open(OpenPurchaseController.HELP_ROUTE, {});
   }
 
@@ -1755,7 +1839,7 @@ export class OpenPurchaseController {
     if (this.d.env.basicMode()) {
       return;
     }
-    this.buy(target, this.consentSpm);
+    this.buyWith(target, this.consentSpm, false, this.consentShop);
   }
 
   /**
@@ -1779,6 +1863,12 @@ export class OpenPurchaseController {
     }
     const base: Record<string, Object> = resume.card;
     this.spm = resume.spm;
+    if (resume.shop) {
+      if (TradeJson.text(product, 'platform') === TradeJson.text(base, 'platform')) {
+        this.enterShop(product);
+      }
+      return;
+    }
     const amountUnknown: boolean = TradeJson.text(base, 'rebate_basis') === 'amount_unknown';
     const thenPrice: number | null = TradeJson.fen(base, 'final_price_fen');
     const nowPrice: number | null = TradeJson.fen(product, 'final_price_fen');
@@ -1962,7 +2052,9 @@ export class OpenPurchaseController {
 
   /** 异步等待之后继续外跳之前（H-R2-02）：许可仍有效，且这张卡此刻仍可购买（平台状态、下架；不重复提示）。 */
   private continuable(granted: Permit): boolean {
-    return this.allowed(granted) && this.purchasable(this.latestCard(granted.attempt), false);
+    const card = this.latestCard(granted.attempt);
+    return this.allowed(granted) && this.purchasable(card, false)
+      && (!granted.attempt.shop || this.shopSupported(card));
   }
 
   private busy(): boolean {
@@ -2099,6 +2191,10 @@ export class OpenPurchaseController {
   }
 
   private showDialog(dialog: PurchaseDialog): void {
+    if (this.current?.shop === true) {
+      dialog.shop = true;
+      dialog.noRebate = false;
+    }
     this.lateChoice = null;
     this.lateContext = null;
     this.lateData = null;

@@ -1684,7 +1684,7 @@ export class ApiClient {
     const record: PendingKeyRecord | null = store.state(key).record;
     const operation: ApiOperation | undefined = record === null ? undefined : ApiOperations.byId(record.operationId);
     const abandonOp: ApiOperation | undefined = ApiOperations.byId(ApiClient.ABANDON_OPERATION);
-    if (record === null || operation === undefined || operation.stepUp === null || abandonOp === undefined
+    if (record === null || operation === undefined || operation.sensitiveAction === null || abandonOp === undefined
       || record.stateRaw !== PendingKeyStateRaw.UNKNOWN) {
       return ApiResult.rejected(LocalRejectReason.PENDING_KEY_UNRESOLVED);
     }
@@ -1703,7 +1703,7 @@ export class ApiClient {
     }
     ctx.sendAllowed = sendAllowed;
     ctx.navigationPermit = navigationPermit;
-    const body: string = JSON.stringify(new AbandonBody(operation.stepUp, key));
+    const body: string = JSON.stringify(new AbandonBody(operation.sensitiveAction, key));
     let result: ApiResult = ApiResult.rejected(LocalRejectReason.CANCELLED);
     try {
       result = await this.runCall(new Attempt(new ApiRequest(ApiClient.ABANDON_OPERATION, {}, '', body), abandonOp,
@@ -1828,7 +1828,7 @@ export class ApiClient {
     const record: PendingKeyRecord | null = store.state(key).record;
     const operation: ApiOperation | undefined = record === null ? undefined : ApiOperations.byId(record.operationId);
     if (abandon) {
-      if (record === null || operation === undefined || operation.stepUp === null
+      if (record === null || operation === undefined || operation.sensitiveAction === null
         || ApiOperations.byId(ApiClient.ABANDON_OPERATION) === undefined || record.stateRaw !== PendingKeyStateRaw.UNKNOWN) {
         return LocalRejectReason.PENDING_KEY_UNRESOLVED;
       }
@@ -2257,7 +2257,7 @@ export class ApiClient {
     const key: string | null = prepared.key;
     // 四个 step-up 操作：账号必须来自调用入口绑定的可信会话（登录响应的 user_id）；未决记录写成功才发送
     // （lessons R1-11）。
-    if (op.stepUp !== null) {
+    if (op.sensitiveAction !== null) {
       const store: PendingKeyStore | null = this.deps.pendingKeys;
       const account: string | null = ctx.bound ? ctx.account : null;
       if (store === null || account === null || account.length === 0 || key === null) {

@@ -1,16 +1,17 @@
+import { CodePoints } from 'core';
 import { SearchResultLayout } from './SearchResultLayout';
 import { common } from '@kit.AbilityKit';
 import { KeyboardAvoidMode, LengthMetrics, window } from '@kit.ArkUI';
 import {
   PURCHASE_NOT_LAUNCHED, PURCHASE_ON, ScrollKeeperHost, SearchController, SearchDraft, SearchErrorText, SearchLayout,
   SearchPageLife, SearchPageRecord, SearchPhase, SearchResultView, SearchRows, SearchScrollKeeper, SearchSnapshot,
-  SearchTextFormatter, ViewportTop
+  SearchTextFormatter, SlotItem, SlotReader, SlotSnapshot, ViewportTop
 } from 'core';
 import {
   CouliButton, CouliButtonSize, CouliLayout, CouliButtonVariant, CouliColors, CouliFocus, CouliFontWeight, CouliFormat, CouliIcon,
   CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography, DisclaimerFooter, DisclaimerMode,
   EmptyState, ErrorState, ProductCard, ProductCardData, ProductCardKeys, ProductCardMapper, ProductCardTexts,
-  CouliFontScale, ProductCardMeasure, ProductCardVariant, SkeletonProductCard, CouliAnnounce, CouliFocusReturn, SearchDisclaimers, StepUpPanelFit, couliSymbol
+  CouliFontScale, ProductGridLayout, ProductCardMeasure, ProductCardVariant, SkeletonProductCard, CouliAnnounce, CouliFocusReturn, SearchDisclaimers, StepUpPanelFit, couliSymbol
 } from 'designsystem';
 
 /**
@@ -113,6 +114,7 @@ export class SearchPasteUi {
 
 /** 页面的出口（entry 接 Router、网络与 App 能力）。 */
 export class SearchPageConfig {
+  placement: SlotReader | null = null;
   readonly controller: SearchController;
   readonly texts: SearchTexts;
   /**
@@ -125,7 +127,7 @@ export class SearchPageConfig {
   initialPlatform: string | null = null;
   /** 本进程内的搜索历史（新的在前；SearchTyping「搜索历史」）。TODO(N-27)：是否持久化、条数上限未规定，不落盘。 */
   history: string[] = [];
-  loadHotWords: (publish: (words: string[]) => void) => void = (_publish: (words: string[]) => void) => {
+  loadHotWords: (publish: (words: string[], placeholder: string) => void) => void = (_publish: (words: string[], placeholder: string) => void) => {
   };
   clearHotWords: () => void = () => {
   };
@@ -321,6 +323,10 @@ export struct SearchView {
   private shownItems: Record<string, Object>[] = [];
   @Local lines: ResultLine[] = [];
   @Local hotWords: string[] = [];
+  @Local placement: SlotSnapshot | null = null;
+  @Local placementCards: ResultCard[] = [];
+  private placementActive: boolean = false;
+  @Local defaultWord: string = '';
   private hotActive: boolean = false;
   private pageShown: boolean = false;
   @Local columns: number = 1;
@@ -471,6 +477,7 @@ export struct SearchView {
   private detach(): void {
     this.pageShown = false;
     this.syncHotWords();
+    this.syncPlacement();
     CouliFocusReturn.cancel(this.sheetFocus);
     this.sheetFocus = 0;
     try {
@@ -565,6 +572,9 @@ export struct SearchView {
   }
 
   private t(key: string): string {
+    if (key === SearchKeys.PLACEHOLDER && this.defaultWord.length > 0) {
+      return this.defaultWord;
+    }
     return this.config.texts.text(key);
   }
 
@@ -597,17 +607,20 @@ export struct SearchView {
     this.canSwitch = ProductCardMeasure.searchGridFits(this.getUIContext(), items, this.resultWidth, this.fontScale.scale);
     const next: number = this.canSwitch && this.preferGrid ? 2 : 1;
     const start: number = SearchRows.firstCardRow(this.rows);
+    const placementRows = this.placement === null ? 0 : 1;
+    const moved = placementRows !== this.resultLayout.placementRows;
     if (!sameRound || cards.length === 0 || this.model.loadingMore) {
       this.layoutOnly = false;
-    } else if (next !== this.columns) {
+    } else if (next !== this.columns || moved) {
       this.layoutOnly = true;
     }
     if (!sameRound || cards.length === 0) {
       this.pendingTop = null;
       this.retainedTop = -1;
-    } else if ((next !== this.columns || start !== this.resultLayout.leading) && this.keeper.restoring === null) {
+    } else if ((next !== this.columns || moved || start !== this.resultLayout.leading) && this.keeper.restoring === null) {
       const top: ViewportTop | null = this.pendingTop ?? this.measureTop();
-      if (top !== null && top.top <= 0 && top.card < this.shownItems.length) {
+      if (top !== null && top.top <= 0 && top.card < this.shownItems.length
+        && (!moved || top.card > 0 || top.top < -CouliSpacing.space3)) {
         const old: Record<string, Object> = this.shownItems[top.card];
         const index: number = cards.findIndex((card: ResultCard): boolean =>
           card.raw === old || (typeof old['product_key'] === 'string'
@@ -618,7 +631,7 @@ export struct SearchView {
       }
     }
     this.columns = next;
-    this.resultLayout = new SearchResultLayout(start, cards.length, next);
+    this.resultLayout = new SearchResultLayout(start, cards.length, next, placementRows);
     const lines: ResultLine[] = [];
     for (let i: number = 0; i < cards.length; i += next) {
       lines.push(new ResultLine(cards.slice(i, i + next), next));
@@ -669,6 +682,7 @@ export struct SearchView {
     this.shownItems = SearchRows.cards(s);
     // 常驻说明区（共性第 13、14、21、25 条）：高度按已加载结果的全部句子预留；显示的句子先按全部结果，滚动后按可见卡片更新。
     this.purchase = s.purchase;
+    this.syncPlacement();
     m.reserveDisclaimers = SearchDisclaimers.lines(this.shownItems, this.config.texts, this.rebateHidden);
     m.disclaimers = m.reserveDisclaimers.slice(0, m.reserveDisclaimers.length);
     this.announceFailure(s);
@@ -702,7 +716,7 @@ export struct SearchView {
     this.visibleFirst = first;
     this.visibleLast = last;
     const visible: Record<string, Object>[] | null = SearchDisclaimers.visible(this.rows,
-      this.resultLayout.logical(first), this.resultLayout.logical(last, true));
+      Math.max(0, this.resultLayout.logical(first)), this.resultLayout.logical(last, true));
     if (visible !== null) {
       const lines: string[] = SearchDisclaimers.lines(visible, this.config.texts, this.rebateHidden);
       if (JSON.stringify(lines) !== JSON.stringify(this.model.disclaimers)) {
@@ -728,9 +742,9 @@ export struct SearchView {
       // 没有布局：按 onScrollIndex 的首行。
     }
     const last: number = Math.max(this.visibleLast, first) + 1;
-    for (let i: number = Math.max(0, first); i <= last && i < rows.length; i++) {
+    for (let i: number = Math.max(0, first); i <= last && i < rows.length + this.resultLayout.placementRows; i++) {
       const logical: number = this.resultLayout.logical(i);
-      if (logical >= rows.length || rows[logical] === null) {
+      if (logical < 0 || logical >= rows.length || rows[logical] === null) {
         continue;
       }
       try {
@@ -765,6 +779,7 @@ export struct SearchView {
       this.sheetFocus = 0;
     }
     this.keeper.setCovered(covered);
+    this.syncPlacement();
     if (covered) {
       this.config.onPersistNow(this.record());
     }
@@ -777,6 +792,42 @@ export struct SearchView {
       this.model.platform.length > 0 ? this.model.platform : null, SearchKeys.GENERIC);
   }
 
+  private syncPlacement(): void {
+    const phase = this.model.phase;
+    const show = this.pageShown && this.config.life.alive && !this.model.blocked
+      && (phase === SearchPhase.CONTENT || phase === SearchPhase.EMPTY);
+    if (show === this.placementActive) {
+      return;
+    }
+    this.placementActive = show;
+    if (!show) {
+      this.config.placement?.clear();
+      this.placement = null;
+      this.placementCards = [];
+      return;
+    }
+    this.config.placement?.load((snapshot: SlotSnapshot | null): void => {
+      if (!this.placementActive || this.placement === snapshot || !this.config.life.alive) {
+        return;
+      }
+      this.placement = snapshot;
+      this.placementCards = snapshot === null ? [] : this.toCards(snapshot.content.products, 'placement', this.purchase);
+      this.layoutResults(true);
+    });
+  }
+
+  private openMore(view: SlotSnapshot): void {
+    if (view.content.more !== null) {
+      this.config.placement?.tap(view, view.content.more);
+    }
+  }
+
+  private openPlacementProduct(view: SlotSnapshot, card: ResultCard): void {
+    if (this.config.placement?.canOpenProduct(view, card.raw)) {
+      this.openCard(card);
+    }
+  }
+
   private syncHotWords(): void {
     const show: boolean = this.pageShown && this.config.life.alive && this.model.phase === SearchPhase.IDLE
       && this.model.tabs.length > 0 && !this.model.blocked;
@@ -785,11 +836,13 @@ export struct SearchView {
     }
     this.hotActive = show;
     if (show) {
-      this.config.loadHotWords((words: string[]): void => {
+      this.config.loadHotWords((words: string[], placeholder: string): void => {
+        this.defaultWord = placeholder;
         this.hotWords = words;
       });
     } else {
       this.config.clearHotWords();
+      this.defaultWord = '';
       this.hotWords = [];
     }
   }
@@ -816,7 +869,7 @@ export struct SearchView {
     }
     this.config.paste.lookupHint = this.config.lookupHint(value);
     // 链接允许长文本，普通商品名仍遵守原搜索框的 100 字限制。
-    this.model.inputText = this.config.paste.lookupHint.length > 0 ? value : Array.from(value).slice(0, 100).join('');
+    this.model.inputText = this.config.paste.lookupHint.length > 0 ? value : CodePoints.split(value).slice(0, 100).join('');
     this.persist();
   }
 
@@ -1389,6 +1442,88 @@ export struct SearchView {
   }
 
   @Builder
+  placementLabel(label: string) {
+    if (label.length > 0) {
+      Text(label)
+        .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
+        .padding(CouliSpacing.space1)
+        .backgroundColor(CouliColors.backgroundSurface)
+        .borderRadius(CouliRadius.pill)
+    }
+  }
+
+  @Builder
+  placementBody(view: SlotSnapshot) {
+    if (view.content.type === 'banner') {
+      Swiper() {
+        ForEach(view.content.items, (item: SlotItem, index: number) => {
+          Stack({ alignContent: Alignment.TopStart }) {
+            Image(item.picture)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .accessibilityLevel('no')
+            this.placementLabel(item.label)
+          }
+          .id('search_top_banner_' + index)
+          .width('100%')
+          .height('100%')
+          .accessibilityGroup(true)
+          .accessibilityText((item.title || this.t('search.placement_ad')) + ' ' + item.label)
+          .accessibilityRole(AccessibilityRoleType.BUTTON)
+          .focusable(true)
+          .focusBox(CouliFocus.box)
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
+          .onClick(() => this.config.placement?.tap(view, item.action))
+        }, (_item: SlotItem, index: number): string => view.revision + '_' + index)
+      }
+      .width('100%')
+      .aspectRatio(1 / view.content.heightRatio)
+      .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
+      .autoPlay(view.content.items.length > 1 && view.content.autoplay > 0)
+      .interval(view.content.autoplay)
+      .loop(view.content.items.length > 1)
+      .indicator(view.content.items.length > 1)
+      .clip(true)
+      .borderRadius(CouliRadius.pill)
+    } else {
+      Column({ space: CouliSpacing.space2 }) {
+        Row() {
+          Text(view.content.title || this.t('search.placement_products'))
+            .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary, CouliFontWeight.semibold))
+            .layoutWeight(1)
+            .accessibilityRole(AccessibilityRoleType.TITLE_BAR)
+          if (view.content.more !== null) {
+            CouliButton({ text: this.t('search.placement_more'), variant: CouliButtonVariant.SECONDARY,
+              buttonId: 'search_top_more', onTap: () => this.openMore(view) })
+          }
+        }
+        .width('100%')
+        Scroll() {
+          Row({ space: CouliSpacing.space2 }) {
+            ForEach(this.placementCards, (card: ResultCard) => {
+              Stack({ alignContent: Alignment.TopStart }) {
+                ProductCard({ data: card.data, variant: ProductCardVariant.GRID, showBuy: false })
+                this.placementLabel(typeof card.raw['ad_label'] === 'string' ?
+                  card.raw['ad_label'] as string : view.content.label)
+              }
+              .width(ProductGridLayout.MIN_COLUMN * Math.max(1, this.fontScale.scale))
+              .focusable(true)
+              .focusBox(CouliFocus.box)
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => this.openPlacementProduct(view, card))
+            }, (card: ResultCard): string => view.revision + '_' + card.key)
+          }
+          .alignItems(VerticalAlign.Top)
+        }
+        .width('100%')
+        .scrollable(ScrollDirection.Horizontal)
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
   results() {
     List({ space: CouliSpacing.space3, scroller: this.listScroller }) {
       if (this.model.phase === SearchPhase.LOADING) {
@@ -1413,6 +1548,12 @@ export struct SearchView {
           }
         }
       } else {
+        if (this.placement !== null) {
+          ListItem() {
+            this.placementBody(this.placement)
+          }
+          .id('search_top')
+        }
         if (this.model.noticeText.length > 0) {
           ListItem() {
             this.banner(this.model.noticeText, 'search_notice')

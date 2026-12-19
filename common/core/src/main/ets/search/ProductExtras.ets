@@ -1,4 +1,5 @@
 // HM-12 收藏、价格走势。只传稳定商品引用。金额始终是安全整数分。
+import { CodePoints } from '../text/CodePoints';
 import { ApiRequest, ApiResult } from '../network/ApiClient';
 import { RetryAfterGate } from '../network/RetryAfterGate';
 import { SearchApiPort, disableMillisOf } from './SearchController';
@@ -15,8 +16,8 @@ export class ProductRef {
   }
 
   get valid(): boolean {
-    return ['taobao', 'jd', 'pdd'].indexOf(this.platform) >= 0 && this.key.length >= 3
-      && Array.from(this.key).length <= 128 && !/[\u0000-\u001f\u007f]/.test(this.key) && this.key.trim() === this.key;
+    return ['taobao', 'jd', 'pdd'].indexOf(this.platform) >= 0 && CodePoints.split(this.key).length >= 3
+      && CodePoints.split(this.key).length <= 128 && !/[\u0000-\u001f\u007f]/.test(this.key) && this.key.trim() === this.key;
   }
 
   get id(): string {

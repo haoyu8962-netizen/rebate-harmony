@@ -5,7 +5,7 @@ import {
   ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, ConfigStore, CouliPreferences, CreditNote,
   CardPatch, DetailIdentity, DetailPurchasePort, OpenPurchaseController, PageRestorer, PageStateStore, PurchasePhase,
   PurchaseState, PurchaseTimeoutBinding, PurchaseTimeoutView, TransportFailure, PrivacyDecision,
-  PriceHistoryReader, ProductDetailController, RouteDestination, SessionState, SearchApiPort, SearchConfigPort, SearchController, SearchPageRecord,
+  PriceHistoryReader, ProductFeedback, RetryAfterGate, ProductDetailController, RouteDestination, SessionState, SearchApiPort, SearchConfigPort, SearchController, SearchPageRecord,
   SearchPageStates, SearchRoutes, AgentContextSource, AgentContextTicket
 } from 'core';
 import { CouliColors } from 'designsystem';
@@ -18,8 +18,10 @@ import { PageTradeEnv, TradeBinder, TradeCardHost } from '../trade/TradeBinder';
 import { TradeDraftTexts } from '../trade/TradeDraftTexts';
 import { TradeKeys, TradeOverlay } from '../trade/TradeOverlay';
 import { AppClientCore } from '../clientcore/AppClientCore';
+import { AppSlots } from '../home/AppSlots';
 import { AppLogin } from '../login/AppLogin';
 import { AppNetwork } from '../network/AppNetwork';
+import { AppUpdate } from '../update/AppUpdate';
 import { AppPrivacy } from '../privacy/AppPrivacy';
 import { AppRouting } from '../routing/AppRouting';
 import { SearchDraftTexts } from './SearchDraftTexts';
@@ -248,6 +250,8 @@ function stringParam(param: Object, name: string): string | null {
  */
 export class AppSearch {
   static readonly shared: AppSearch = new AppSearch();
+  private readonly feedbackGate = new RetryAfterGate(Date.now, (): string =>
+    String(AppPrivacy.shared.consentCycle()));
   private readonly texts: AppSearchTexts = new AppSearchTexts();
   /** 本进程的搜索历史（新的在前；不落盘，TODO(N-27)）。 */
   private history: string[] = [];
@@ -352,11 +356,12 @@ export class AppSearch {
     const controller: SearchController = new SearchController(this.port(), () => this.statusLayers(),
       new AppSearchConfigPort(), Date.now, (platform: string): string => purchase.status(platform));
     const config: SearchPageConfig = new SearchPageConfig(controller, this.texts);
+    config.placement = AppSlots.make('search', (): boolean => config.life.alive);
     config.lookupHint = (text: string): string => LookupEntry.lookupHint(text);
     config.submitLookup = (text: string): void => AppClipboard.shared.controller?.submitLookup(text, config.fillAndSearch);
     config.editLookup = (): void => AppClipboard.shared.controller?.editLookup();
     let hot: SearchHotWords | null = null;
-    config.loadHotWords = (publish: (words: string[]) => void): void => {
+    config.loadHotWords = (publish: (words: string[], placeholder: string) => void): void => {
       const client: ApiClient | null = AppNetwork.client;
       if (client === null || AppClipboard.consent() !== ClipboardReadPolicy.CONSENT_AGREED
         || !AppNetwork.sessionIdentity().known || client.sessionScope() !== 'full') {
@@ -468,6 +473,15 @@ export class AppSearch {
     config.onBuyIntent = (product: Record<string, Object>, _publicMode: boolean): void => {
       binder.controller.buy(product, 'ProductDetail.bottom.buy');
     };
+    binder.controller.shopCurrent = (product: Record<string, Object>): boolean => !controller.isLeft
+      && controller.snapshot.product === product && controller.snapshot.purchaseStatus === 'on';
+    binder.controller.onShopContact = (): void => AppMe.shared.openCustomerService();
+    config.shopSupported = (product: Record<string, Object>): boolean => binder.controller.shopSupported(product);
+    config.onEnterShop = (product: Record<string, Object>): void => {
+      if (binder.controller.shopCurrent(product)) {
+        binder.controller.enterShop(product);
+      }
+    };
     config.onSimilar = (product: Record<string, Object>): void => {
       AppRouting.shared.openInApp(SEARCH_ROUTE, OpenPurchaseController.similarParams(product));
     };
@@ -513,6 +527,12 @@ export class AppSearch {
     };
     // 来源 link_id、item_ref 属于打开详情时的会话。未取得本账号的资料时不展示，切号不能复用旧商品来源。
     const shareOwner: string = AppMe.scopeKey();
+    const consentCycle = AppPrivacy.shared.consentCycle();
+    config.feedback = new ProductFeedback(this.port(), (): boolean => !controller.isLeft
+      && AppClipboard.consent() === ClipboardReadPolicy.CONSENT_AGREED && consentCycle === AppPrivacy.shared.consentCycle()
+      && AppNetwork.sessionIdentity().known && AppNetwork.client?.sessionScope() === 'full'
+      && shareOwner.length > 0 && shareOwner === AppMe.scopeKey() && ProductFeedback.enabled(currentFeatures()),
+      this.feedbackGate, (): void => AppUpdate.shared.onServerForced());
     config.shareVisible = (): boolean => !controller.isLeft && shareOwner.length > 0 && shareOwner === AppMe.scopeKey()
       && AppMe.promotionAllowed() && AppLogin.shared.sessionState() === SessionState.PHONE_BOUND
       && AppShare.shared.available();

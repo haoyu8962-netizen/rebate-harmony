@@ -165,6 +165,8 @@ export {
   LateDecision, LateResponsePolicy, JumpTypes, JumpRun, JumpPlanRunner, LinkJumpEvents, AuthMethodPicker
 } from './src/main/ets/trade/OpenTradeFlow';
 export { TradeJson } from './src/main/ets/trade/TradeJson';
+export { ProductShop, ShopScore } from './src/main/ets/trade/ProductShop';
+export { CodePoints } from './src/main/ets/text/CodePoints';
 export { CardPatch } from './src/main/ets/trade/CardPatch';
 export {
   InstalledState, JumpPorts, LinkJumpSink, PurchaseIdentity, JumpOutcome, TradeJumpExecutor
@@ -353,6 +355,8 @@ export {
 // FU-HM-HOME-ENTRY-OBJECT-FIELDS（D10-2998）：金刚区徽标（契约 $defs/badge）。另起一行导出（本文件只许新增行，me12v G2）。
 export { HomeIconBadge } from './src/main/ets/home/HomeModels';
 export { HomeJsonRead, HomeJson, HomeSectionFilter, HomeAdLabel, HomeSpm } from './src/main/ets/home/HomeJson';
+export { SlotContent, SlotItem, SlotRules } from './src/main/ets/home/OperationSlots';
+export { SlotReader, SlotSnapshot } from './src/main/ets/home/SlotReader';
 export {
   HomeLevel, HomeShanghai, HomeLkgScope, HomeLocalData, NoticeView, NoticeFilter, PopupBlocker, PopupDecision, PopupPolicy,
   HomeActionJson, ExposureTracker, CardErrorDedupe, HomeShowing, HomeSourceStep, HomeSourcePolicy
@@ -475,5 +479,7 @@ export {
   ShareImageFetcher, ShareImagePort, ShareImageStatus, ShareImageLoader
 } from './src/main/ets/share/ShareImageLoader';
 export { MeSettingsRemote } from './src/main/ets/me/MeSettingsRemote';
+export { MePrivacyReader } from './src/main/ets/me/MePrivacyReader';
 export { InviteBackfill, InviteOptions } from './src/main/ets/invite/InviteBackfill';
 export { ProductRef, FavoriteEditor, DailyPrice, PriceHistory, PriceHistoryReader } from './src/main/ets/search/ProductExtras';
+export { ProductFeedback, FeedbackQuote } from './src/main/ets/search/ProductFeedback';

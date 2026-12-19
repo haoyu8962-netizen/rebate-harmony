@@ -297,10 +297,10 @@ export class PendingKeyStore {
     this.clock = clock;
   }
 
-  /** 这个操作要不要未决记录（只有带 x-step-up 的四个操作）。 */
+  /** 这个操作要不要未决记录（只看 x-sensitive-operation，提现不再需要二次验证）。 */
   static applies(operationId: string): boolean {
     const op: ApiOperation | undefined = ApiOperations.byId(operationId);
-    return op !== undefined && op.stepUp !== null;
+    return op !== undefined && op.sensitiveAction !== null;
   }
 
   /** 当前账号。 */

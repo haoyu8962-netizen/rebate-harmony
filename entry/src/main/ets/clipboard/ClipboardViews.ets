@@ -35,14 +35,16 @@ export class LookupEntry {
     }
     const vars: Map<string, string> = new Map<string, string>();
     vars.set('count', lookup.count.toString());
-    vars.set('repeat', lookup.repeated.toString());
-    vars.set('skipped', lookup.unsupported.toString());
     const hints: string[] = [ClipboardDraftTexts.format('clipboard.lookup.batch', vars)];
     if (lookup.repeated > 0) {
-      hints.push(ClipboardDraftTexts.format('clipboard.lookup.duplicate', vars));
+      const duplicate = new Map<string, string>();
+      duplicate.set('repeat', lookup.repeated.toString());
+      hints.push(ClipboardDraftTexts.format('clipboard.lookup.duplicate', duplicate));
     }
     if (lookup.unsupported > 0) {
-      hints.push(ClipboardDraftTexts.format('clipboard.lookup.skipped', vars));
+      const skipped = new Map<string, string>();
+      skipped.set('skipped', lookup.unsupported.toString());
+      hints.push(ClipboardDraftTexts.format('clipboard.lookup.skipped', skipped));
     }
     return hints.join(' · ');
   }

@@ -142,6 +142,8 @@ export class AppLogin {
     }
     const service: LoginService = new LoginService(client, tokens, this.host);
     service.pendingInvite = AppPendingInvite.shared;
+    service.guestPreference = (): Record<string, Object> | null => AppLogin.guestPreference();
+    service.onPersonalization = (off: boolean): void => AppLogin.onPersonalization(off);
     service.inviteStepAllowed = (): boolean => AppLogin.backfillFactory !== null
       && AppRouting.shared.router.pendingAction(PURCHASE_PENDING_ACTION) === null;
     service.lastLoginMethod = this.lastMethod;
@@ -158,6 +160,8 @@ export class AppLogin {
   /**
    * FU-HM-0720（APP-05b 共性 20）：绑手机成功后的那一轮 getMe 交给「我的」共享资料（AppMe 组合时接上 MeSession；之前不推进、不写）。
    */
+  static guestPreference: () => Record<string, Object> | null = (): Record<string, Object> | null => null;
+  static onPersonalization: (off: boolean) => void = (_off: boolean): void => {};
   static backfillFactory: (() => InviteBackfill) | null = null;
   private guideAccount: string | null = null;
   private boundWithGuide: string | null = null;

@@ -9,6 +9,8 @@ export {
   parseAdminPermission,
   AdminStepUpTier,
   parseAdminStepUpTier,
+  AdminStepUpMethod,
+  parseAdminStepUpMethod,
   AdminLoginStep,
   parseAdminLoginStep,
   AdminAccountStatus,
@@ -412,6 +414,9 @@ export {
   EventRouteEntryBlockedEntry,
   EventRouteParamsDroppedRoute,
   EventAgentStreamLimitKind,
+  EventShareCopyKind,
+  EventShareHandoffHandoffChannel,
+  EventShareHandoffResult,
   ClientEvents
 } from './src/main/ets/ClientEvents';
 export {

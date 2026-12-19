@@ -649,6 +649,10 @@ export class MeLocalStore {
   private memoryPending: boolean = false;
   /** 写不进磁盘时本进程内仍按用户选择生效。 */
   private personalizationMemory: boolean | null = null;
+  private guestAt: number | null = null;
+  private memberScope: string = '';
+  private memberOn: boolean | null = null;
+  private preferenceRevision: number = 0;
   private listeners: (() => void)[] = [];
 
   attach(backend: MeLocalBackend, mark: MeClearMark): void {
@@ -681,6 +685,10 @@ export class MeLocalStore {
   clearDevice(): boolean {
     this.memoryPending = true;
     this.personalizationMemory = null;
+    this.guestAt = null;
+    this.memberScope = '';
+    this.memberOn = null;
+    this.preferenceRevision++;
     try {
       this.mark.set(true);
     } catch (e) {
@@ -727,8 +735,56 @@ export class MeLocalStore {
     }
   }
 
-  /** 个性化推荐（缺省开）。 */
+  /** 登录用户的值不写进游客偏好，退出时恢复本机游客选择。 */
   personalizationOn(): boolean {
+    return this.memberOn ?? this.guestOn();
+  }
+
+  get preferenceVersion(): number {
+    return this.preferenceRevision;
+  }
+
+  useMember(scope: string): void {
+    if (scope === this.memberScope) {
+      return;
+    }
+    this.memberScope = scope;
+    this.memberOn = null;
+    this.preferenceRevision++;
+    this.emit();
+  }
+
+  applyMember(scope: string, revision: number, on: boolean): boolean {
+    if (scope.length === 0 || scope !== this.memberScope || this.preferenceRevision !== revision) {
+      return false;
+    }
+    this.memberOn = on;
+    this.preferenceRevision++;
+    this.emit();
+    return true;
+  }
+
+  /** 只发送实际切换过的游客偏好。时间缺失、存储不可读、撤回未清完时省略整个字段。 */
+  guestPreference(): Record<string, Object> | null {
+    if (!this.retryPendingClear()) {
+      return null;
+    }
+    try {
+      const time = this.guestAt ?? this.backend.getNumber(MeLocalStore.PERSONALIZATION_AT);
+      const value = this.personalizationMemory ?? this.backend.getBool(MeLocalStore.PERSONALIZATION_ON);
+      if (value === null || time === null || !Number.isSafeInteger(time) || time <= 0) {
+        return null;
+      }
+      const body: Record<string, Object> = {};
+      body['off'] = !value;
+      body['switched_at'] = new Date(time).toISOString();
+      return body;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  private guestOn(): boolean {
     if (!this.retryPendingClear()) {
       return true;
     }
@@ -744,6 +800,11 @@ export class MeLocalStore {
 
   /** 用户切换：本机按用户选择保存（写不进时本进程内仍生效，返回 false）。 */
   setPersonalization(on: boolean, atMs: number): boolean {
+    if (this.memberScope.length > 0) {
+      return this.applyMember(this.memberScope, this.preferenceRevision, on);
+    }
+    this.preferenceRevision++;
+    this.guestAt = atMs;
     this.personalizationMemory = on;
     let saved: boolean = false;
     if (this.retryPendingClear()) {

@@ -1,4 +1,5 @@
-import { ProductRef, PriceHistory, PriceHistoryReader, AgentEntryVisibility, CreditNote, DetailNotes, ProductDetailController, ProductPhase, ProductSnapshot, trace6Of, withTrace6 } from 'core';
+import { ProductFeedbackView } from './ProductFeedbackView';
+import { ProductShop, ShopScore, FeedbackQuote, ProductFeedback, ProductRef, PriceHistory, PriceHistoryReader, AgentEntryVisibility, CreditNote, DetailNotes, ProductDetailController, ProductPhase, ProductSnapshot, trace6Of, withTrace6 } from 'core';
 import {
   BuyButton, BuyButtonState, CouliColors, CouliFontWeight, CouliLayout, CouliFocus, CouliIcon, CouliInteraction, CouliRadius,
   CouliSpacing, CouliTextModifier, CouliTypography, DisclaimerFooter, DisclaimerMode, EmptyState,
@@ -49,6 +50,9 @@ export class ProductPageConfig {
   /** 30143 商品信息已失效：回到搜索。 */
   onResearch: () => void = () => {
   };
+  shopSupported: (product: Record<string, Object>) => boolean = (_p: Record<string, Object>): boolean => false;
+  onEnterShop: (product: Record<string, Object>) => void = (_p: Record<string, Object>): void => {
+  };
   /** 购买：交给 App 的购买执行器（APP-06b：open、8 秒超时、TradeJump、JumpTip、AuthSheet）。 */
   onBuyIntent: (product: Record<string, Object>, publicMode: boolean) => void =
     (_p: Record<string, Object>, _m: boolean) => {
@@ -67,6 +71,7 @@ export class ProductPageConfig {
    */
   history: PriceHistoryReader | null = null;
   readonly favorite: FavoriteUi = new FavoriteUi();
+  feedback: ProductFeedback | null = null;
   shareVisible: () => boolean = () => false;
   subscribeShare: (listener: () => void) => (() => void) | null =
     (_listener: () => void): (() => void) | null => null;
@@ -158,6 +163,8 @@ export struct ProductDetailView {
   @Local currentFen: number | null = null;
   @Local coupon: boolean = false;
   @Local showHistory: boolean = false;
+  @Local feedbackId: string = '';
+  @Local shop: ProductShop | null = null;
   private unsubscribeShare: (() => void) | null = null;
   /** APP-13s：独立同步分享资格，不重放商品加载与购买动作。 */
   @Local shareVisible: boolean = false;
@@ -165,7 +172,10 @@ export struct ProductDetailView {
   private product: Record<string, Object> | null = null;
 
   aboutToAppear(): void {
-    this.unsubscribeShare = this.config.subscribeShare((): void => this.refreshShare());
+    this.unsubscribeShare = this.config.subscribeShare((): void => {
+      this.refreshShare();
+      this.updateFeedback();
+    });
     this.unsubscribeAskAi = AgentEntryVisibility.shared.subscribe((visible: boolean): void => {
       this.askAiVisible = visible;
     });
@@ -179,6 +189,7 @@ export struct ProductDetailView {
 
   aboutToDisappear(): void {
     this.config.history?.cancel();
+    this.config.feedback?.leave();
     this.unsubscribeShare?.();
     this.unsubscribeShare = null;
     const off: (() => void) | null = this.unsubscribeAskAi;
@@ -200,12 +211,23 @@ export struct ProductDetailView {
       && s.product['availability'] === 'ok' && s.purchaseStatus === 'on' && this.config.shareVisible();
   }
 
+  private updateFeedback(): void {
+    const service = this.config.feedback;
+    const card = this.product;
+    const valid = this.model.phase === ProductPhase.CONTENT && card !== null && !this.model.card.priceUnavailable;
+    const quote = !valid || card === null ? null : FeedbackQuote.read(
+      new ProductRef(this.config.platform, this.config.productKey), card, this.model.card.rebate.amountText !== null);
+    service?.setQuote(quote);
+    this.feedbackId = service?.visible && quote !== null ? quote.source : '';
+  }
+
   private apply(s: ProductSnapshot): void {
     this.refreshShare();
     const m: ProductModel = this.model;
     m.phase = s.phase;
     m.errorCode = s.errorCode;
     m.retryBlocked = s.retryBlocked;
+    this.shop = null;
     if (s.phase === ProductPhase.CONTENT && s.product !== null && s.view !== null) {
       if (this.product !== s.product) {
         m.imageLoaded = false;
@@ -215,6 +237,9 @@ export struct ProductDetailView {
       this.currentFen = PriceHistory.fen(s.product['final_price_fen']);
       this.coupon = (PriceHistory.fen(s.product['coupon_fen']) ?? 0) > 0;
       const ref = new ProductRef(this.config.platform, this.config.productKey);
+      if (ref.matches(s.product)) {
+        this.shop = new ProductShop(s.product, s.purchaseStatus === 'on' && this.config.shopSupported(s.product));
+      }
       this.showHistory = this.config.history !== null && this.currentFen !== null && ref.matches(s.product);
       this.config.onProduct(s.product);
       // 平台购买状态（features.platform_status，共性第 27 条）：maintenance「稍后再试」、not_launched「{平台}返利即将开放」，都禁用。
@@ -247,6 +272,7 @@ export struct ProductDetailView {
       // 追踪编号统一补上（共性第 12 条）：键里没有 {trace6} 的 42901、30141 等也带，已带的不重复。
       m.errorText = withTrace6(text.length > 0 ? text : this.config.texts.format(ProductKeys.GENERIC, vars), s.traceId);
     }
+    this.updateFeedback();
   }
 
   /** 头图读屏名称「商品图片，{title}」（A11yFocusProduct 第 3 项）。 */
@@ -418,6 +444,7 @@ export struct ProductDetailView {
       Text(this.t(ProductKeys.SHARE))
         .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.rebateText, CouliFontWeight.semibold))
         .maxLines(1)
+        .focusable(true)
         .accessibilityLevel('no')
     }
     .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
@@ -478,6 +505,87 @@ export struct ProductDetailView {
       && this.currentFen !== null;
   }
 
+  private shopLabel(shop: ProductShop): string {
+    const vars = new Map<string, string>();
+    vars.set('platform_name', this.model.card.platformLabel);
+    vars.set('shop_name', shop.name || this.t('shop.name.fallback'));
+    return this.config.texts.format(shop.enter ? 'shop.a11y.enter' : 'shop.a11y', vars);
+  }
+
+  @Builder
+  shopContents(shop: ProductShop) {
+    Row({ space: CouliSpacing.space3 }) {
+      if (shop.logo.length > 0) {
+        Image(shop.logo)
+          .width(CouliInteraction.minTouchTarget)
+          .height(CouliInteraction.minTouchTarget)
+          .objectFit(ImageFit.Contain)
+          .borderRadius(CouliRadius.button)
+          .accessibilityLevel('no')
+      }
+      Text(shop.name || this.t('shop.name.fallback'))
+        .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary))
+        .fontWeight(CouliFontWeight.semibold)
+        .layoutWeight(1)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
+  }
+
+  @Builder
+  shopBlock(shop: ProductShop) {
+    Column({ space: CouliSpacing.space2 }) {
+      if (shop.enter) {
+        Button({ type: ButtonType.Normal, stateEffect: true }) {
+          Row({ space: CouliSpacing.space2 }) {
+            Column() {
+              this.shopContents(shop)
+            }
+            .layoutWeight(1)
+            Text(this.t('shop.enter'))
+              .focusable(true)
+              .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textLink))
+          }
+          .width('100%')
+        }
+        .backgroundColor(CouliColors.backgroundSurface)
+        .width('100%')
+        .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
+        .focusBox(CouliFocus.box)
+        .accessibilityText(this.shopLabel(shop))
+        .id('product_shop_enter')
+        .onClick(() => {
+          if (this.product !== null && this.shop === shop && shop.enter) {
+            this.config.onEnterShop(this.product);
+          }
+        })
+      } else {
+        Column() {
+          this.shopContents(shop)
+        }
+        .accessibilityGroup(true)
+        .accessibilityText(this.shopLabel(shop))
+      }
+      if (shop.scores.length > 0) {
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
+          ForEach(shop.scores, (score: ShopScore) => {
+            Text(this.t(score.key) + ' ' + score.value)
+              .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
+              .padding(CouliSpacing.space1)
+          }, (score: ShopScore): string => score.key + '/' + score.value)
+        }
+        .width('100%')
+      }
+    }
+    .backgroundColor(CouliColors.backgroundSurface)
+    .padding(CouliSpacing.space3)
+    .width('100%')
+    .borderRadius(CouliRadius.card)
+    .id('product_shop')
+  }
+
   @Builder
   trend() {
     PriceTrendPanel({
@@ -504,6 +612,7 @@ export struct ProductDetailView {
         SymbolGlyph(this.config.favorite.selected ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
           .fontSize(CouliSpacing.space6 + 'vp')
           .fontColor([this.config.favorite.selected ? CouliColors.brandEmphasis : CouliColors.textPrimary])
+          .focusable(true)
           .accessibilityLevel('no')
         Text(this.t(this.config.favorite.selected ? 'favorite.added' : 'favorite.add'))
           .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
@@ -601,6 +710,9 @@ export struct ProductDetailView {
           Column({ space: CouliSpacing.space3 }) {
             this.hero()
             ProductCard({ data: this.model.card, variant: ProductCardVariant.LARGE })
+            if (this.shop?.present) {
+              this.shopBlock(this.shop as ProductShop)
+            }
             if (this.compareReason()) {
               this.compareRow()
             }
@@ -609,6 +721,12 @@ export struct ProductDetailView {
             }
             if (this.model.disclaimers.length > 0) {
               DisclaimerFooter({ lines: this.model.disclaimers, mode: DisclaimerMode.FULL, boxed: true })
+            }
+            if (this.feedbackId && this.config.feedback !== null) {
+              ForEach([this.feedbackId], (_identity: string) => {
+                ProductFeedbackView({ controller: this.config.feedback as ProductFeedback,
+                  text: (key: string): string => this.t(key) })
+              }, (identity: string): string => identity)
             }
             this.pendingSlot()
           }

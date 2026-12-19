@@ -194,7 +194,9 @@ export function parseAdminPermission(raw: string): AdminPermission | undefined {
 /** 契约枚举 admin_step_up_tier */
 export enum AdminStepUpTier {
   TOTP = 'totp',
-  SMS = 'sms'
+  SMS = 'sms',
+  SUDO = 'sudo',
+  STRICT = 'strict'
 }
 
 export function parseAdminStepUpTier(raw: string): AdminStepUpTier | undefined {
@@ -203,6 +205,27 @@ export function parseAdminStepUpTier(raw: string): AdminStepUpTier | undefined {
       return AdminStepUpTier.TOTP;
     case 'sms':
       return AdminStepUpTier.SMS;
+    case 'sudo':
+      return AdminStepUpTier.SUDO;
+    case 'strict':
+      return AdminStepUpTier.STRICT;
+    default:
+      return undefined;
+  }
+}
+
+/** 契约枚举 admin_step_up_method */
+export enum AdminStepUpMethod {
+  TOTP = 'totp',
+  SMS = 'sms'
+}
+
+export function parseAdminStepUpMethod(raw: string): AdminStepUpMethod | undefined {
+  switch (raw) {
+    case 'totp':
+      return AdminStepUpMethod.TOTP;
+    case 'sms':
+      return AdminStepUpMethod.SMS;
     default:
       return undefined;
   }
@@ -353,7 +376,9 @@ export function parseExportStatus(raw: string): ExportStatus | undefined {
 export enum ExportResource {
   USERS = 'users',
   AUDIT_LOGS = 'audit_logs',
-  TAX_WITHDRAWALS = 'tax_withdrawals'
+  TAX_WITHDRAWALS = 'tax_withdrawals',
+  LEDGER = 'ledger',
+  ORDERS = 'orders'
 }
 
 export function parseExportResource(raw: string): ExportResource | undefined {
@@ -364,6 +389,10 @@ export function parseExportResource(raw: string): ExportResource | undefined {
       return ExportResource.AUDIT_LOGS;
     case 'tax_withdrawals':
       return ExportResource.TAX_WITHDRAWALS;
+    case 'ledger':
+      return ExportResource.LEDGER;
+    case 'orders':
+      return ExportResource.ORDERS;
     default:
       return undefined;
   }
@@ -391,7 +420,9 @@ export enum AuditSystemActor {
   SYSTEM_RISK = 'system:risk',
   SYSTEM_PAYOUT = 'system:payout',
   SYSTEM_LEDGER = 'system:ledger',
-  SYSTEM_SETTLEMENT = 'system:settlement'
+  SYSTEM_SETTLEMENT = 'system:settlement',
+  SYSTEM_SELF_SERVICE = 'system:self_service',
+  SYSTEM_OPS_COMMAND = 'system:ops_command'
 }
 
 export function parseAuditSystemActor(raw: string): AuditSystemActor | undefined {
@@ -404,6 +435,10 @@ export function parseAuditSystemActor(raw: string): AuditSystemActor | undefined
       return AuditSystemActor.SYSTEM_LEDGER;
     case 'system:settlement':
       return AuditSystemActor.SYSTEM_SETTLEMENT;
+    case 'system:self_service':
+      return AuditSystemActor.SYSTEM_SELF_SERVICE;
+    case 'system:ops_command':
+      return AuditSystemActor.SYSTEM_OPS_COMMAND;
     default:
       return undefined;
   }
@@ -2006,7 +2041,6 @@ export function parseSmsPurpose(raw: string): SmsPurpose | undefined {
 
 /** 契约枚举 step_up_action */
 export enum StepUpAction {
-  WITHDRAW = 'withdraw',
   PAYOUT_ACCOUNT_CHANGE = 'payout_account_change',
   PHONE_CHANGE = 'phone_change',
   ACCOUNT_DELETION = 'account_deletion'
@@ -2014,8 +2048,6 @@ export enum StepUpAction {
 
 export function parseStepUpAction(raw: string): StepUpAction | undefined {
   switch (raw) {
-    case 'withdraw':
-      return StepUpAction.WITHDRAW;
     case 'payout_account_change':
       return StepUpAction.PAYOUT_ACCOUNT_CHANGE;
     case 'phone_change':
@@ -2644,6 +2676,7 @@ export enum NotifyTemplateCode {
   APPEAL_RESULT = 'APPEAL_RESULT',
   DELETION_PROGRESS = 'DELETION_PROGRESS',
   BALANCE_ADJUSTED = 'BALANCE_ADJUSTED',
+  BALANCE_CORRECTED = 'BALANCE_CORRECTED',
   SMS_CODE = 'SMS_CODE',
   UNION_AUTH_EXPIRING = 'UNION_AUTH_EXPIRING',
   UNION_AUTH_EXPIRED = 'UNION_AUTH_EXPIRED',
@@ -2681,6 +2714,8 @@ export function parseNotifyTemplateCode(raw: string): NotifyTemplateCode | undef
       return NotifyTemplateCode.DELETION_PROGRESS;
     case 'BALANCE_ADJUSTED':
       return NotifyTemplateCode.BALANCE_ADJUSTED;
+    case 'BALANCE_CORRECTED':
+      return NotifyTemplateCode.BALANCE_CORRECTED;
     case 'SMS_CODE':
       return NotifyTemplateCode.SMS_CODE;
     case 'UNION_AUTH_EXPIRING':
@@ -4002,6 +4037,7 @@ export function parseBuyType(raw: string): BuyType | undefined {
 export enum SceneBasis {
   PID = 'pid',
   PARAM = 'param',
+  LINK = 'link',
   FALLBACK = 'fallback'
 }
 
@@ -4011,6 +4047,8 @@ export function parseSceneBasis(raw: string): SceneBasis | undefined {
       return SceneBasis.PID;
     case 'param':
       return SceneBasis.PARAM;
+    case 'link':
+      return SceneBasis.LINK;
     case 'fallback':
       return SceneBasis.FALLBACK;
     default:
@@ -4110,7 +4148,8 @@ export enum JumpType {
   SCHEME = 'scheme',
   UNIVERSAL_LINK = 'universal_link',
   H5 = 'h5',
-  COPY_TPWD = 'copy_tpwd'
+  COPY_TPWD = 'copy_tpwd',
+  MINI_PROGRAM = 'mini_program'
 }
 
 export function parseJumpType(raw: string): JumpType | undefined {
@@ -4125,6 +4164,8 @@ export function parseJumpType(raw: string): JumpType | undefined {
       return JumpType.H5;
     case 'copy_tpwd':
       return JumpType.COPY_TPWD;
+    case 'mini_program':
+      return JumpType.MINI_PROGRAM;
     default:
       return undefined;
   }
@@ -4355,16 +4396,17 @@ export class ContractEnums {
   private static build(): Map<string, string[]> {
     const all: Map<string, string[]> = new Map<string, string[]>();
     all.set('admin_permission', ['dashboard.view', 'user.list', 'user.lookup', 'pii.reveal_phone', 'pii.reveal_identity', 'fund.view', 'audit.view_all', 'export', 'feedback.view', 'content.page', 'content.pool', 'content.article', 'content.agreement', 'content.poster', 'content.app_version', 'content.fund_terms', 'content.platform_icon', 'notify.channels', 'config.general', 'config.risk', 'config.business', 'switch.all', 'switch.payout', 'switch.pay', 'risk.freeze', 'risk.ban', 'risk.blocklist', 'risk.appeal', 'union.binding_reset', 'union.binding_disable', 'union.account_auth', 'union.pid', 'user.level', 'user.inviter', 'user.realname_fix', 'user.phone_change', 'user.data_export', 'order.view', 'order.claim', 'order.assign', 'order.hold', 'order.restore', 'order.blacklist_clawback', 'withdraw.review', 'payout.execute', 'pay.view', 'pay.refund', 'pay.resolve', 'payout.manual_entry', 'settle.bill', 'settle.statement_upload', 'fund.adjust', 'fund.writeoff', 'fund.settle_adjust', 'fund.recon', 'fund.cash_entry', 'tax.export_full', 'agent.trace', 'agent.report']);
-    all.set('admin_step_up_tier', ['totp', 'sms']);
+    all.set('admin_step_up_tier', ['totp', 'sms', 'sudo', 'strict']);
+    all.set('admin_step_up_method', ['totp', 'sms']);
     all.set('admin_login_step', ['totp', 'change_password', 'bind_totp']);
     all.set('admin_account_status', ['active', 'disabled']);
     all.set('admin_auth_level', ['none', 'admin', 'super']);
     all.set('admin_dashboard_todo_key', ['withdraw_review_pending', 'claim_review_pending', 'settle_bill_pending', 'recon_diff_open', 'appeal_pending', 'agent_report_overdue', 'beneficiary_held_overdue', 'union_auth_expiring']);
     all.set('admin_search_hit_type', ['order', 'user', 'withdrawal']);
     all.set('export_status', ['pending', 'running', 'done', 'failed', 'expired', 'cancelled']);
-    all.set('export_resource', ['users', 'audit_logs', 'tax_withdrawals']);
+    all.set('export_resource', ['users', 'audit_logs', 'tax_withdrawals', 'ledger', 'orders']);
     all.set('audit_actor_kind', ['admin', 'system']);
-    all.set('audit_system_actor', ['system:risk', 'system:payout', 'system:ledger', 'system:settlement']);
+    all.set('audit_system_actor', ['system:risk', 'system:payout', 'system:ledger', 'system:settlement', 'system:self_service', 'system:ops_command']);
     all.set('admin_claim_match_field', ['order_no', 'paid_date']);
     all.set('admin_order_flag', ['locked', 'status_locked', 'rights_pending', 'hold']);
     all.set('admin_order_history_field', ['platform', 'rebate']);
@@ -4435,7 +4477,7 @@ export class ContractEnums {
     all.set('session_scope', ['full', 'deletion_only']);
     all.set('h5_token_scope', ['standard', 'read_only']);
     all.set('sms_purpose', ['login', 'bind', 'step_up']);
-    all.set('step_up_action', ['withdraw', 'payout_account_change', 'phone_change', 'account_deletion']);
+    all.set('step_up_action', ['payout_account_change', 'phone_change', 'account_deletion']);
     all.set('idempotency_abandon_outcome', ['abandoned', 'completed']);
     all.set('consent_type', ['privacy', 'agreement', 'ai_third_party', 'id_verification', 'personalization', 'labor_agreement', 'clipboard_auto_import']);
     all.set('consent_channel', ['first_launch', 'login_page', 'h5_landing', 'agent_sheet', 'realname_sheet', 'privacy_center', 'login_merge', 'withdraw_flow']);
@@ -4462,7 +4504,7 @@ export class ContractEnums {
     all.set('invite_reward_bind_source', ['landing', 'register', 'backfill']);
     all.set('personal_data_copy_delivery', ['in_app_sms', 'wecom_session']);
     all.set('personal_data_copy_status', ['pending', 'running', 'ready', 'delivered', 'failed', 'expired', 'cancelled']);
-    all.set('notify_template_code', ['ORDER_TRACKED', 'ORDER_INVALID', 'CREDITED', 'CLAWBACK', 'SETTLE_ADJUSTED', 'WD_SUCCESS', 'WD_REJECTED', 'WD_FAILED', 'WD_OVERDUE', 'CLAIM_RESULT', 'RISK_STATE_CHANGED', 'APPEAL_RESULT', 'DELETION_PROGRESS', 'BALANCE_ADJUSTED', 'SMS_CODE', 'UNION_AUTH_EXPIRING', 'UNION_AUTH_EXPIRED', 'DATA_COPY_READY', 'DATA_COPY_CODE']);
+    all.set('notify_template_code', ['ORDER_TRACKED', 'ORDER_INVALID', 'CREDITED', 'CLAWBACK', 'SETTLE_ADJUSTED', 'WD_SUCCESS', 'WD_REJECTED', 'WD_FAILED', 'WD_OVERDUE', 'CLAIM_RESULT', 'RISK_STATE_CHANGED', 'APPEAL_RESULT', 'DELETION_PROGRESS', 'BALANCE_ADJUSTED', 'BALANCE_CORRECTED', 'SMS_CODE', 'UNION_AUTH_EXPIRING', 'UNION_AUTH_EXPIRED', 'DATA_COPY_READY', 'DATA_COPY_CODE']);
     all.set('notify_category', ['service', 'subscription', 'marketing']);
     all.set('user_level', ['L1', 'L2', 'L3']);
     all.set('agent_intent', ['find_by_link', 'search', 'refine', 'order_query', 'rule_qa', 'handoff', 'clarify', 'out_of_scope', 'page_guide', 'earnings_query']);
@@ -4511,12 +4553,12 @@ export class ContractEnums {
     all.set('scene', ['search', 'detail', 'home_card', 'feed', 'clipboard', 'agent', 'share', 'h5', 'push', 'taolijin', 'watch_alert', 'share_ext', 'wechat_bot', 'mcp']);
     all.set('pid_scene', ['self_buy', 'agent', 'share', 'taolijin', 'fallback', 'query']);
     all.set('buy_type', ['self', 'share']);
-    all.set('scene_basis', ['pid', 'param', 'fallback']);
+    all.set('scene_basis', ['pid', 'param', 'link', 'fallback']);
     all.set('user_basis', ['param', 'claim', 'admin']);
     all.set('link_event', ['convert', 'precompute', 'register', 'open']);
     all.set('installed_state', ['true', 'false', 'unknown']);
     all.set('no_rebate_reason', ['auth_declined', 'auth_failed', 'relation_conflict', 'binding_blocked']);
-    all.set('jump_type', ['sdk', 'scheme', 'universal_link', 'h5', 'copy_tpwd']);
+    all.set('jump_type', ['sdk', 'scheme', 'universal_link', 'h5', 'copy_tpwd', 'mini_program']);
     all.set('input_kind', ['tpwd', 'url', 'text']);
     all.set('rebate_basis', ['normal', 'price_compare_risk', 'no_rebate', 'amount_unknown', 'login_required']);
     all.set('availability', ['ok', 'off_shelf', 'coupon_gone', 'ref_expired', 'price_unavailable', 'unknown']);

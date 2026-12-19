@@ -312,6 +312,16 @@ export class LoginService {
 
   /** entry 与剪贴板、邀请链接共享；未接入时不带码，不从手填值回落。 */
   pendingInvite: PendingInviteCode | null = null;
+  guestPreference: () => Record<string, Object> | null = (): Record<string, Object> | null => null;
+  onPersonalization: (off: boolean) => void = (_off: boolean): void => {};
+
+  appendPreference(body: Record<string, Object>): void {
+    const preference = this.guestPreference();
+    if (preference !== null) {
+      body['personalization'] = preference;
+    }
+  }
+
   /** 宿主配置后才有登录来源的补填页。购买场景直接继续既有待办。 */
   inviteStepAllowed: () => boolean = (): boolean => false;
   /** 与第三方登录共用；只在会话保存且登录计划成功后写。 */
@@ -735,6 +745,7 @@ export class LoginService {
     if (invite !== null) {
       body['invite_code'] = invite;
     }
+    this.appendPreference(body);
     const request: ApiRequest = new ApiRequest(LoginErrorMapper.LOGIN_BY_SMS, {}, '', JSON.stringify(body));
     // R1-01：归属守卫。作废后 ApiClient 在保存令牌之前就结束这次调用（cancelled），旧响应不保存会话。
     const owner: () => boolean = this.ownerFor(issued);
@@ -880,6 +891,11 @@ export class LoginService {
     const tokens: Object | undefined = result.data['tokens'];
     const scope: Object | undefined = tokens !== undefined && tokens !== null && typeof tokens === 'object' ?
       (tokens as Record<string, Object>)['session_scope'] : undefined;
+    const off = result.data['personalization_off'];
+    if (typeof off === 'boolean' && this.client.sessionScope() === SessionScope.FULL
+      && loginResponseAccount(result.data, this.client.sessionAccount()) !== null) {
+      this.onPersonalization(off as boolean);
+    }
     const isNew: boolean = result.data['is_new_user'] === true;
     let actions: string[] = AfterLogin.plan(LoginService.projection(typeof scope === 'string' ? scope as string : 'full',
       isNew), this.planState());

@@ -252,8 +252,12 @@ export struct RebateDeck {
     Row() {
       ForEach(snapshot.routes, (route: string, index: number) => {
         Button({ type: ButtonType.Circle, stateEffect: true }) {
-          Circle({ width: CouliSpacing.space2, height: CouliSpacing.space2 })
-            .fill(this.selected === index ? CouliColors.textPrimary : CouliColors.borderControl)
+          Text('')
+            .width(CouliSpacing.space2)
+            .height(CouliSpacing.space2)
+            .borderRadius(CouliRadius.pill)
+            .backgroundColor(this.selected === index ? CouliColors.textPrimary : CouliColors.borderControl)
+            .focusable(true)
             .accessibilityLevel('no')
         }
         .width(CouliInteraction.minTouchTarget)

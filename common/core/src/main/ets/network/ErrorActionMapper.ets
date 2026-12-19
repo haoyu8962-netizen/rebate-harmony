@@ -221,7 +221,7 @@ export class ErrorActionMapper {
     const known: boolean = info !== undefined && !info.isDeprecated;
     const textKey: string | null = ErrorActionMapper.textKey(code, reason);
     // 作废接口（放弃上一笔）被 10001/10004/10005 拦下同样只引导、不登记、不重放，键保持待确认（BR-ID-10 细则）。
-    const stepUpOperation: boolean = op.stepUp !== null || op.operationId === 'abandonIdempotencyKey';
+    const sensitiveOperation: boolean = op.sensitiveAction !== null || op.operationId === 'abandonIdempotencyKey';
 
     if (code === 10002) {
       if (input.isReplay) {
@@ -275,7 +275,7 @@ export class ErrorActionMapper {
     }
     if (code === 10001 || code === 10004 || code === 10005) {
       const route: string | null = code === 10001 ? 'Login' : code === 10005 ? 'BindPhone' : null;
-      if (stepUpOperation) {
+      if (sensitiveOperation) {
         return new ErrorEffect(EffectKind.GUIDE_ONLY, route, textKey, ReplayKind.NONE, false);
       }
       const kind: string = code === 10001 ? EffectKind.LOGIN : code === 10005 ? EffectKind.BIND_PHONE :
@@ -283,12 +283,15 @@ export class ErrorActionMapper {
       return new ErrorEffect(kind, route, textKey, ReplayKind.SAME_KEY, true);
     }
     if (code === 10003) {
+      if (op.sensitiveAction !== null && op.stepUp === null) {
+        return new ErrorEffect(EffectKind.GENERIC_ERROR, null, 'error.50001', ReplayKind.NONE, false, 0, true);
+      }
       // StepUpSheet 拿到 step_up_token 后沿用原键（BR-ID-08）；Sheet 不登记 pending_action。
       return new ErrorEffect(EffectKind.STEP_UP, null, textKey, ReplayKind.SAME_KEY, false);
     }
     const prerequisite: Prerequisite | undefined = ErrorActionMapper.PREREQUISITES.get(code);
     if (prerequisite !== undefined) {
-      if (stepUpOperation || !prerequisite.replayWithNewKey) {
+      if (sensitiveOperation || !prerequisite.replayWithNewKey) {
         return new ErrorEffect(EffectKind.GUIDE_ONLY, prerequisite.route, textKey, ReplayKind.NONE, false);
       }
       return new ErrorEffect(prerequisite.effectKind, prerequisite.route, textKey, ReplayKind.NEW_KEY, true);

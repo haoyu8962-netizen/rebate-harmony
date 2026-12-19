@@ -1,3 +1,4 @@
+import { CodePoints } from 'core';
 import {
   ApiClient, ApiOutcome, ApiRequest, ApiResult, ClipboardController, ClipboardPageMark, ClipboardRules, ConfigStore, disableMillisOf,
   ErrorActionMapper, SessionState
@@ -246,7 +247,7 @@ export struct AppShareHubPage {
     this.pasteSequence++;
     this.reading = false;
     AppClipboard.shared.controller?.editLookup(HUB);
-    const long: boolean = Array.from(text).length > MAX_INPUT;
+    const long: boolean = CodePoints.split(text).length > MAX_INPUT;
     this.draft = long ? '' : text;
     this.message = long ? this.t('share.hub.long') : LookupEntry.lookupHint(text);
   }

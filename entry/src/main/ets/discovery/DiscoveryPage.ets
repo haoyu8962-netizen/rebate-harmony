@@ -4,7 +4,7 @@ import {
 import {
   CouliDialog, CouliDialogOptions, CouliButton, CouliButtonSize, CouliButtonVariant, CouliColors, CouliFontWeight, CouliLayout, CouliRadius,
   CouliSpacing, CouliTextModifier, CouliTypography, ImagePlaceholder, ImagePlaceholderState, PlatformBadge,
-  ProductCard, ProductCardMapper, ProductCardVariant, SkeletonProductCard
+  ProductCard, ProductCardMapper, ProductCardVariant
 } from 'designsystem';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { ReadOnlyCardPresenter } from '../home/AppHome';
@@ -565,7 +565,10 @@ export struct DiscoveryPage {
     Column({ space: CouliSpacing.space2 }) {
       if (this.busy) {
         if (this.data.rows.length === 0) {
-          SkeletonProductCard()
+          LoadingProgress()
+            .width(CouliSpacing.space6)
+            .height(CouliSpacing.space6)
+            .accessibilityLevel('no')
         }
         this.note(this.t('search.loading'))
       } else if (this.message || this.limited) {
