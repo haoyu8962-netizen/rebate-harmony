@@ -1,5 +1,7 @@
 // 调试面板（只在 Debug / Staging 编译）：显示并切换服务器环境（选择跨重启持久化）。
 // 当前环境是 prod 时只剩「切换服务器地址」，其余调试能力（含 debug_only 路由列表）一律不可达（03 §3.6）。
+import { DebugPushTokenSource } from './DebugFakeMe';
+import { DebugFakeServer } from './DebugFakeServer';
 import { CASHIER_PREVIEW_LABEL, CashierPreview } from './CashierPreview';
 import { DiscoveryPreview } from '../discovery/DiscoveryPreview';
 import { PreviewTexts } from '../discovery/PreviewTexts';
@@ -153,6 +155,14 @@ export struct DebugPanel {
             } })
           CouliButton({ text: CASHIER_PREVIEW_LABEL, buttonId: 'cashier_preview', fullWidth: true,
             onTap: (): void => { this.cashier = this.capable(DebugCapability.MOCK_DATA); } })
+          if (DebugFakeServer.mockGate()) {
+            CouliButton({ text: '模拟点击订单通知', buttonId: 'push_click_preview', fullWidth: true,
+              onTap: (): void => {
+                if (this.capable(DebugCapability.MOCK_DATA) && DebugFakeServer.mockGate()) {
+                  DebugPushTokenSource.testClick?.();
+                }
+              } })
+          }
           BackfillPreview()
           Text(AppVersionCheckExample.MARKER)
             .fontSize(CouliTypography.caption.fontSize)

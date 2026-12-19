@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { PhotoAsset, PhotoBatch, PhotoBatchPort, PhotoSummary } from '../../Index';
+import { PublicPhotoUrl, PhotoAsset, PhotoBatch, PhotoBatchPort, PhotoSummary } from '../../Index';
 import { flush } from './NetworkTestRig';
 
 class TestAlbum implements PhotoBatchPort {
@@ -58,6 +58,17 @@ class TestAlbum implements PhotoBatchPort {
 
 export default function photoBatchTest(): void {
   describe('PhotoBatch', () => {
+    it('photo_url_requires_public_domain_https_and_valid_labels', 0, () => {
+      expect(PublicPhotoUrl.allowed('https://img.example.com:443/a.jpg?x=1')).assertTrue();
+      expect(PublicPhotoUrl.allowed('https://a.b.cn/p.png')).assertTrue();
+      for (const bad of ['http://bad.com', 'https://127.0.0.1/', 'https://[::1]/', 'https://localhost/',
+        'https://x.localhost', 'https://x.localdomain/', 'https://x.internal/', 'https://x.local/img',
+        'https://x.home.arpa', 'https://x.lan', 'https://x..com', 'https://-x.com', 'https://x.com\n',
+        'https://x.com:8443', 'https://user:pass@cdn.example.com', 'https://cdn.example.com\\@x.com']) {
+        expect(PublicPhotoUrl.allowed(bad)).assertFalse();
+      }
+    });
+
     it('photo_batch_select_order_one_prompt_partial_counts_and_status_contract', 0, async () => {
       const album = new TestAlbum();
       album.failures.set(1, 'decode_failed');

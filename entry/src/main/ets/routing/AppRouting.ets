@@ -246,7 +246,7 @@ export class AppRouting {
   /**
    * 外部拉起（EntryAbility.onCreate / onNewWant）：只认 want.uri 的深链；解析失败丢弃。
    * 成功的作为启动意图排队，等环境、隐私闸门、强更检查都有结论且导航就绪后交给 Router（03 §4.4 冷启动顺序）。
-   * TODO(APP-推送): 推送点击的消息编号由推送 SDK 回调交给 router.openPush，不从 want.parameters 读。
+   * 推送点击的消息编号由 AppMe 的 SDK 回调交给 router.openPush，不从 want.parameters 读。
    */
   handleWant(want: Want, hot: boolean = false): void {
     const uri: string | undefined = want.uri;
@@ -270,7 +270,7 @@ export class AppRouting {
    * 推送点击（热启动 / 冷启动的推送 SDK 回调）：Router 记下回查器；强更检查中、或 Navigation / Tab 外壳未就绪（冷启动，
    * R1-03）时不回查，消息编号留在启动队列。随后走一次 stateChanged：确保等待到期定时器已设；检查完成或等满 5 秒、
    * 且外壳就绪（setShellReady(true) 也会调 stateChanged）时 Router 用记下的回查器回查并执行（R2-01）。
-   * TODO(APP-推送): 推送 SDK 回调接到这里；回查器由 APP-03 的网络层提供。
+   * AppMe 在同意后订阅消息编号，通过 PushMessageReader 回查本人消息。
    */
   openPush(messageId: string, landing: PushLanding, hot: boolean = true): Promise<void> | null {
     if (hot && this.privacyPromptShowing()) {

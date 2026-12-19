@@ -1,6 +1,6 @@
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { image } from '@kit.ImageKit';
-import { ShareImageFetcher, ShareImageKind } from 'core';
+import { PublicPhotoUrl, ShareImageFetcher, ShareImageKind } from 'core';
 
 const IMAGE_MAX_BYTES: number = 10 * 1024 * 1024;
 const IMAGE_CONNECT_MS: number = 10000;
@@ -24,8 +24,7 @@ export class PublicImage {
 
   /** 公开图片不接收含用户凭据、IP 地址或非 HTTPS 的来源；不跟随跨域重定向。 */
   static urlAllowed(value: string): boolean {
-    return value.length <= 4096 && /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,63}(?::443)?(?:[/?][^\s\\]*)?$/i.test(value)
-      && !/^https:\/\/[^/?]+\.(?:localhost|local|internal)(?:[:/?]|$)/i.test(value);
+    return PublicPhotoUrl.allowed(value);
   }
 
   static async inspect(data: ArrayBuffer, mime: string): Promise<PublicImage> {

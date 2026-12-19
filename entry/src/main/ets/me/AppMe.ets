@@ -4,12 +4,12 @@ import { preferences } from '@kit.ArkData';
 import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ApiClient, ApiClientMePort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AppealController, AppVersion, CacheClear, CacheFs,
+  ApiClient, ApiClientSearchPort, ApiClientMePort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AppealController, AppVersion, CacheClear, CacheFs,
   ClipboardController, ConfigStore, CustomerServiceEntry, CustomerServicePorts, Diagnostics, FileSlot, MeApiPort,
   MeClearMark, MeDeps, MeLevel, MeLocalBackend, MeLocalStore, MeMessage, MePlatform, MeRecord,
   MeSession, InviteBackfill, MePrivacyReader, MeSettingsRemote, MeTabController, MeTabSync, NicknameController, NotifyGuideBar, NotifySettingsController, PermissionStatusRaw,
   PermissionTypeRaw, PrivacyCenterController, PrivacyCenterPorts, PrivacyState, PrivacyWithdrawOutcomes, PushReportState,
-  PushSessionTracker,
+  PushLanding, PushLookupResult, PushMessageReader, PushSessionTracker,
   PushTokenReporter, PushTokenSource, ResetTipRunner, RiskNoticeController, RootShownRegistry, Route10006, RouteDestination,
   RoutePolicy,
   RouteTable, SessionState, SettingsItems, TransportFailure, UpdateState, HomeVersionInfo
@@ -189,6 +189,9 @@ export class AppMe {
   private reporterInstance: PushTokenReporter | null = null;
   private pushTracker: PushSessionTracker | null = null;
   private pushSource: PushTokenSource | null = null;
+  private offPushClicks: (() => void) | null = null;
+  private pushClickRevision: number = 0;
+  private messageReader: PushMessageReader | null = null;
   private csEntry: CustomerServiceEntry | null = null;
   private tipRunner: ResetTipRunner | null = null;
   private ui: UIContext | null = null;
@@ -231,6 +234,10 @@ export class AppMe {
     // 撤回同意（cleanOnly）与切换环境（cleanAll）的清理前第一步：会话级数据作废；撤回时另删设备级偏好（确认落盘）。
     AppConfig.cleaners.setBeforeClear('me_local', (): void => {
       const withdrawing: boolean = !AppPrivacy.shared.credentialsReadable();
+      if (withdrawing) {
+        this.stopPushClicks();
+      }
+      this.messageReader?.cancel();
       try {
         this.session.reset();
       } catch (e) {
@@ -355,14 +362,64 @@ export class AppMe {
     return this.reporterInstance;
   }
 
-  /** PrivacyGate.onConsented 的推送步骤：只启动令牌来源（Release 为空操作，不初始化任何 SDK，G17）。 */
+  /** SDK 生命周期只跟随 PrivacyGate，监听早于 start，避免丢掉冷启动通知。 */
   startPushSource(): void {
-    this.pushSource?.start();
+    const source = this.pushSource;
+    if (source === null || !AppPrivacy.shared.credentialsReadable()) {
+      return;
+    }
+    if (source.watchClicks !== undefined && this.offPushClicks === null) {
+      const revision = ++this.pushClickRevision;
+      this.offPushClicks = source.watchClicks((id: string, hot: boolean): void => {
+        if (revision === this.pushClickRevision) {
+          this.openMessage(id, hot);
+        }
+      });
+    }
+    source.start();
+  }
+
+  stopPushClicks(): void {
+    this.pushClickRevision++;
+    const off = this.offPushClicks;
+    this.offPushClicks = null;
+    this.messageReader?.cancel();
+    this.messageReader = null;
+    if (off !== null) {
+      try {
+        off();
+      } catch (error) {
+        // 无论 SDK 是否成功退订，现有回查都已经作废。
+      }
+    }
+  }
+
+  private openMessage(id: string, hot: boolean): void {
+    if (!PushMessageReader.validId(id) || AppRouting.shared.privacyState !== PrivacyState.CONSENTED ||
+      !AppPrivacy.shared.credentialsReadable()) {
+      return;
+    }
+    this.messageReader?.cancel();
+    const landing = new PushLanding((messageId: string): Promise<PushLookupResult> => {
+      const client = AppNetwork.client;
+      const owner = AppMe.pushSessionKey();
+      if (client === null || !owner) {
+        return Promise.resolve(PushLookupResult.failed());
+      }
+      const reader = new PushMessageReader(new ApiClientSearchPort(client), (): boolean =>
+        client === AppNetwork.client && owner === AppMe.pushSessionKey() && AppPrivacy.shared.credentialsReadable());
+      this.messageReader = reader;
+      return reader.read(messageId);
+    });
+    AppRouting.shared.openPush(id, landing, hot)?.catch((): void => {});
   }
 
   /** 每次状态同步（AppRouting.stateChanged）：会话归属变了就作废并清空；推送上报按会话换代结算；身份档变了「我的」重画。 */
   sync(): void {
     const changed: boolean = this.session.sync();
+    if (changed) {
+      this.messageReader?.cancel();
+    }
     this.preference.sync();
     this.syncPush();
     // 已创建的「我的」Tab 按新身份自动读取；受限会话（deletion_only）不读 /v1/me（FU-HM-0721 R1-01），会话清理照常（上面的 session.sync）。
@@ -943,12 +1000,14 @@ class AppPrivacyPorts implements PrivacyCenterPorts {
   }
 
   haltPush(): void {
+    AppMe.shared.stopPushClicks();
     // APP-10b G01：撤回隐私同意确认后的同步入口、撤回记录发出之前（此刻仍是完整模式）：Agent 先同步停流，再以原身份尽力发一次 cancel。
     AppMe.agentOwnershipStop('privacy_withdrawn');
     AppMe.shared.reporter?.halt();
   }
 
   stopPush(): void {
+    AppMe.shared.stopPushClicks();
     AppMe.shared.reporter?.consentWithdrawn();
   }
 
