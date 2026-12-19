@@ -81,7 +81,7 @@ export class ProductShareConfig {
   onAuthorize: () => void = () => {
   };
   /** 复制（文字由页面给）：只复制口令 / 链接、复制文案、口令卡【复制】。 */
-  onCopy: (text: string) => void = (_t: string) => {
+  onCopy: (text: string, tokenOnly: boolean) => void = (_t: string, _token: boolean) => {
   };
   /** 【分享】：交给系统分享（载荷只读，取消面板后页面不变）。 */
   onSave: ((loader: ShareImageLoader, selection: number[]) => Promise<void>) | null = null;
@@ -368,13 +368,13 @@ export struct ProductShareView {
   private copyToken(): void {
     const materials: ShareMaterials | null = this.config.controller.snapshot.materials;
     if (materials !== null && this.config.controller.actionsEnabled()) {
-      this.config.onCopy(materials.tokenText());
+      this.config.onCopy(materials.tokenText(), true);
     }
   }
 
   private copyText(): void {
     if (this.config.controller.actionsEnabled()) {
-      this.config.onCopy(this.config.controller.currentText());
+      this.config.onCopy(this.config.controller.currentText(), false);
     }
   }
 
@@ -812,7 +812,7 @@ export struct ProductShareView {
         .layoutWeight(1)
       CouliButton({ text: this.t('share.review.close'), buttonId: 'review_close',
         variant: CouliButtonVariant.TEXT, buttonSize: CouliButtonSize.COMPACT,
-        onTap: () => this.config.controller.closeReview() })
+        onTap: () => this.config.controller.cancelReview() })
     }
     .padding(CouliSpacing.space3)
     .width('100%')

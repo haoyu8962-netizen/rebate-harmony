@@ -1,3 +1,4 @@
+import { ShareActivity } from './ShareActivity';
 import { ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
 import { ErrorActionMapper } from '../network/ErrorActionMapper';
 import { TransportFailure } from '../network/HttpTransport';
@@ -76,6 +77,7 @@ const AUTH_CODES: number[] = [30101, 30111];
  * - 选图、文案、预览都是本页状态；预览只看大图，不发任何请求、不交接（F4）。
  */
 export class ProductShareController {
+  activity: ShareActivity | null = null;
   readonly params: ShareRequestParams;
   private readonly api: SearchApiPort;
   private readonly newKey: () => string;
@@ -185,6 +187,9 @@ export class ProductShareController {
     }
     pending.catch((): ApiResult => ProductShareController.lost()).then((result: ApiResult): void => {
       this.settle(seq, who, result);
+      if (!this.left && seq === this.seq && this.identity() === who) {
+        this.activity?.generated(this.state.phase === SharePhase.CONTENT);
+      }
     });
   }
 
@@ -415,6 +420,13 @@ export class ProductShareController {
     if (!this.previewOpen && this.recipient === null) {
       this.recipient = this.handoff();
       this.emit();
+    }
+  }
+
+  cancelReview(): void {
+    if (this.review !== null) {
+      this.activity?.cancelReview();
+      this.closeReview();
     }
   }
 

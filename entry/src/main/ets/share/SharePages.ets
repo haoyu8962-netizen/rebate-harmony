@@ -26,6 +26,9 @@ export struct AppProductSharePage {
     const context: common.Context | undefined = this.getUIContext().getHostContext();
     const binding: SharePageBinding = AppShare.shared.bind(this.param, context === undefined ? null : context);
     binding.config.onLeave = (): void => {
+      if (binding.controller.loading) {
+        binding.controller.activity?.cancelGeneration();
+      }
       this.queryNavigationInfo()?.pathStack.pop();
     };
     binding.config.onAuthorize = (): void => {
@@ -34,9 +37,12 @@ export struct AppProductSharePage {
     const canHandOff: () => boolean = (): boolean => binding.controller.actionsEnabled()
       && AppShare.shared.available() && !AppPrivacy.shared.blocksBack
       && AppTrade.shared.platformStatus(binding.controller.params.platform) === 'on';
-    binding.config.onCopy = (text: string): void => {
+    binding.config.onCopy = (text: string, tokenOnly: boolean): void => {
       if (canHandOff()) {
-        AppShare.shared.copy(this.getUIContext(), text);
+        const hasTpwd = (binding.controller.snapshot.materials?.tpwd ?? '').length > 0;
+        AppShare.shared.copy(this.getUIContext(), text, canHandOff, (): void => {
+          binding.controller.activity?.copied(tokenOnly, hasTpwd);
+        });
       }
     };
     binding.config.cancelSave = (): void => this.album.cancel();
@@ -52,6 +58,9 @@ export struct AppProductSharePage {
         && canHandOff();
       try {
         const summary = await this.album.save(ability, chosen, valid, loader, selection);
+        if (valid() && summary !== null) {
+          binding.controller.activity?.saved(summary);
+        }
         if (valid() && summary !== null && summary.cancelled !== summary.total) {
           CouliToast.show(this.getUIContext(), ShareDraftTexts.format(summary.key, summary.vars()));
         }
@@ -63,7 +72,8 @@ export struct AppProductSharePage {
     };
     binding.config.onShare = (payload: ShareHandoffPayload, loader: ShareImageLoader | null): void => {
       if (canHandOff()) {
-        AppShare.shared.share(this.abilityContext(), this.getUIContext(), payload, loader);
+        AppShare.shared.share(this.abilityContext(), this.getUIContext(), payload, loader,
+          canHandOff, binding.controller.activity);
       }
     };
     this.binding = binding;
@@ -95,8 +105,11 @@ export struct AppProductSharePage {
         return true;
       }
       if (this.binding !== null && this.binding.controller.review !== null) {
-        this.binding.controller.closeReview();
+        this.binding.controller.cancelReview();
         return true;
+      }
+      if (this.binding?.controller.loading) {
+        this.binding.controller.activity?.cancelGeneration();
       }
       return false;
     })

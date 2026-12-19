@@ -7,7 +7,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { RcpShareImageFetcher } from '../network/PublicImages';
 import { systemShare } from '@kit.ShareKit';
 import {
-  ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, ClipboardController, NativeRouteHosts,
+  ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, ClientEvent, ClipboardController,
+  NativeRouteHosts, ShareActivity,
   ProductShareController, RouteAvailability, RouteDestination, SearchApiPort, ShareHandoffPayload, ShareImageFetcher,
   ShareImageKind, ShareImageLoader, ShareImagePort, ShareRequestParams, TransportFailure
 } from 'core';
@@ -15,6 +16,7 @@ import { CouliToast } from 'designsystem';
 import { RouteSpec } from 'generated';
 import { ProductShareConfig } from 'product';
 import { BuildVariant } from 'entry/ets/variant/BuildVariant';
+import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppClipboard } from '../clipboard/AppClipboard';
 import { ReadOnlyCardPresenter } from '../home/AppHome';
 import { AppMe } from '../me/AppMe';
@@ -292,6 +294,12 @@ export class AppShare {
       sourceLink);
     const controller: ProductShareController = new ProductShareController(params, new ShareClientPort(),
       (): string => AppShare.newKey(), (): string => AppShare.identity());
+    const scope: string = AppShare.identity();
+    controller.activity = new ShareActivity(
+      (): boolean => scope.length > 0 && !controller.isLeft && AppShare.identity() === scope,
+      (event: ClientEvent): void => {
+        AppClientCore.shared.track(event);
+      });
     const config: ProductShareConfig = new ProductShareConfig(controller, this.texts);
     config.summary = seed === null ? null : ReadOnlyCardPresenter.shared.productCard(seed.card);
     config.onOrders = (): void => {
@@ -355,11 +363,17 @@ export class AppShare {
   }
 
   /** 复制（只复制口令 / 链接、复制文案）：经 App 唯一的剪贴板写入口；成功提示「已复制…」。 */
-  copy(ui: UIContext, text: string): void {
+  copy(ui: UIContext, text: string, valid: () => boolean, copied: () => void): void {
     if (text.length === 0) {
       return;
     }
     AppClipboard.shared.write(text).then((ok: boolean): void => {
+      if (!valid()) {
+        return;
+      }
+      if (ok) {
+        copied();
+      }
       CouliToast.show(ui, ShareDraftTexts.text(ok ? 'share.copied' : 'share.copy_failed'));
     });
   }
@@ -369,7 +383,7 @@ export class AppShare {
    * 有选图还没加载好时提示稍后再分享、不调起。
    */
   share(context: common.UIAbilityContext | null, ui: UIContext, payload: ShareHandoffPayload,
-    loader: ShareImageLoader | null): void {
+    loader: ShareImageLoader | null, valid: () => boolean, activity: ShareActivity | null): void {
     const now: number = Date.now();
     if (context === null || now - this.lastHandoff < HANDOFF_DEBOUNCE_MS) {
       return;
@@ -401,12 +415,13 @@ export class AppShare {
         ShareFiles.writeText(textPath, payload.text);
       }
     } catch (e) {
+      activity?.handedOff(false);
       hilog.warn(DOMAIN, TAG, 'share handoff files failed %{public}d', (e as BusinessError).code);
       CouliToast.show(ui, ShareDraftTexts.text('share.share_failed'));
       return;
     }
     this.lastHandoff = now;
-    this.present(context, ui, AppShare.attempts(images, payload.text, textPath), 0, payload);
+    this.present(context, ui, AppShare.attempts(images, payload.text, textPath), 0, payload, valid, activity);
   }
 
   /**
@@ -443,17 +458,24 @@ export class AppShare {
   }
 
   private present(context: common.UIAbilityContext, ui: UIContext, attempts: ShareAttempt[], i: number,
-    payload: ShareHandoffPayload): void {
+    payload: ShareHandoffPayload, valid: () => boolean, activity: ShareActivity | null): void {
+    if (!valid()) {
+      return;
+    }
     const a: ShareAttempt = attempts[i];
     const next: (code: number) => boolean = (code: number): boolean => {
       if (i + 1 < attempts.length && (code === SHARE_RECORD_TYPE_UNSUPPORTED || code === SHARE_PARAMETER_ERROR)) {
         hilog.warn(DOMAIN, TAG, 'share handoff mode=%{public}s refused %{public}d, next', a.mode, code);
-        this.present(context, ui, attempts, i + 1, payload);
+        this.present(context, ui, attempts, i + 1, payload, valid, activity);
         return true;
       }
       return false;
     };
     const failed: (code: number) => void = (code: number): void => {
+      if (!valid()) {
+        return;
+      }
+      activity?.handedOff(false);
       hilog.warn(DOMAIN, TAG, 'share panel failed mode=%{public}s %{public}d', a.mode, code);
       this.lastHandoff = 0;
       CouliToast.show(ui, ShareDraftTexts.text('share.share_failed'));
@@ -475,10 +497,14 @@ export class AppShare {
       hilog.info(DOMAIN, TAG, 'share handoff mode=%{public}s records=%{public}d images=%{public}d text=%{public}d', a.mode,
         a.records.length, payload.images.length, payload.text.length);
       controller.show(context, options).then((): void => {
+        if (!valid()) {
+          return;
+        }
+        activity?.handedOff(true);
         if (a.textDropped) {
           CouliToast.show(ui, ShareDraftTexts.text('share.text_not_attached'));
         }
-      }).catch((e: BusinessError): void => {
+      }, (e: BusinessError): void => {
         if (!next(e.code)) {
           failed(e.code);
         }
