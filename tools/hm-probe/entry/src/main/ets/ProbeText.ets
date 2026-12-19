@@ -1,0 +1,40 @@
+/** 内部测试工具文案，与产品文案和正式资源隔离。 */
+export class ProbeText {
+  static readonly title = '凑狸验证';
+  static readonly subtitle = '内部测试 · 本机样本不会自动上报';
+  static readonly share = '分享';
+  static readonly paste = '粘贴';
+  static readonly incoming = '回跳';
+  static readonly launch = '外跳';
+  static readonly shareTitle = '接收系统分享';
+  static readonly shareNote = '从购物应用或相册分享至「凑狸验证」。点读取后可查看原文、类型和可读取的图片尺寸。请使用测试数据。';
+  static readonly receive = '读取这次分享';
+  static readonly save = '把当前样本存到应用沙箱';
+  static readonly saved = '已保存到本机，之前的样本已替换';
+  static readonly clear = '清除样本和测试记录';
+  static readonly cleared = '本机记录已清除';
+  static readonly pasteTitle = '剪贴板验证';
+  static readonly pasteNote = '只在点系统粘贴按钮后读取。识别结果和本次原文仅显示在本机。';
+  static readonly denied = '没有读到授权内容，请换一条样本重试';
+  static readonly incomingTitle = '应用链接回跳';
+  static readonly incomingNote = '在系统浏览器里打开测试链接。这里只显示命中类型和冷、热启动，不保存 URL 参数。';
+  static readonly noSample = '还没有记录';
+  static readonly waiting = '有新的分享等待读取';
+  static readonly fileError = '本机文件操作未完成';
+  static readonly jumpTitle = '验证购物平台外跳';
+  static readonly jumpNote = '贴入测试环境的 open 结果，外层补 platform 和原 link_id。只用未过期、没有改价的测试链接。系统受理并不代表成功下单。';
+  static readonly placeholder = '测试用 JSON';
+  static readonly review = '检查链接与跳转顺序';
+  static readonly consent = '允许本次打开购物应用或浏览器。淘宝测试会初始化百川 SDK。';
+  static readonly invalid = '请检查编号、域名、价格和有效期。没有可用的跳转步骤。';
+  static readonly start = '开始外跳';
+  static readonly send = '上报本次跳转结果到测试环境';
+  static readonly sending = '正在处理';
+  static readonly uploaded = '测试环境已接收本次跳转记录';
+  static readonly pending = '上报未确认，可重试。事件编号会保留。';
+  static readonly inactive = '当前构建未接入百川，SDK 步骤不可用';
+  static readonly sdk = '已编入百川测试模块，需真机资质';
+  static readonly progress = '本次只上报下方显示的跳转记录，不含分享原文、剪贴板内容和链接。';
+  static readonly tooLong = '样本过长，已拒绝读取';
+  static readonly noJump = '未发起外跳，请重新检查测试样本和授权';
+}
