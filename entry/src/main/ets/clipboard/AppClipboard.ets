@@ -4,7 +4,7 @@ import { systemShare } from '@kit.ShareKit';
 import { preferences } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AssetSecureStore, ClipboardBadgeIcon,
+  GuardDecisionKind, MeJson, ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AssetSecureStore, ClipboardBadgeIcon,
   ClipboardBuild, ClipboardController,
   ImportGates, ImportPreferenceBackend, ImportPreferenceStore, SystemClipboardAdapter, UpdateStatusRaw,
   ClipboardDeps, ClipboardFingerprint, ClipboardHashStore, ClipboardNoticeText, ClipboardPromptBinding,
@@ -398,6 +398,26 @@ export class AppClipboard {
       return c === null ? '' : ClipboardController.scopeKey(c.captureScope());
     };
     deps.guest = (): boolean => AppRouting.shared.sessionState === SessionState.GUEST;
+    deps.memberInviteAllowed = (): boolean => AppPendingInvite.eligibleProfile() !== null;
+    deps.ownInviteCode = (): string | null => {
+      const me = AppPendingInvite.eligibleProfile();
+      return me === null ? null : MeJson.text(me, 'invite_code');
+    };
+    deps.openBackfill = (code: string): boolean => {
+      const client = AppNetwork.client;
+      if (!client || !deps.memberInviteAllowed() || code === deps.ownInviteCode()) {
+        return false;
+      }
+      const generation = client.sessionGenerationId();
+      AppPendingInvite.stage(generation, code, null, (): void => {});
+      const params: Record<string, Object> = {};
+      params['source'] = 'me';
+      if (AppRouting.shared.openInApp('InviteBackfill', params).kind === GuardDecisionKind.OPEN) {
+        return true;
+      }
+      AppPendingInvite.drop(generation);
+      return false;
+    };
     deps.config = (): Record<string, Object> => AppClipboard.configData();
     deps.open = (route: string, params: Record<string, Object>): boolean =>
     AppRouting.shared.openInApp(route, params).route === route;

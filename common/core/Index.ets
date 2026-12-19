@@ -191,6 +191,7 @@ export {
 } from './src/main/ets/tradejump/SdkBaichuanAdapter';
 export { BaichuanWant } from './src/main/ets/tradejump/BaichuanWant';
 // clipboard（APP-07）：剪贴板识别的纯逻辑（向量 specs/clipboard-vectors.json）与执行层（PasteButton 与页面在 entry / features）。
+export { SearchLookup } from './src/main/ets/clipboard/Clipboard';
 export {
   ClipboardRules, ClipboardText, InviteCodeExtractor, ClipboardSensitive, ClipboardReadDecision, ClipboardReadPolicy,
   ClipboardPromptStamp, ClipboardContext, ClipboardClassification, ClipboardClassifier, ClipboardHashStore,
@@ -241,7 +242,7 @@ export {
   OrderPageRestorer, OrderPageStateKv, OrderPageStateStore, OrderRestoreMarks, OrderRenderTicket, OrderListPage, OrderInputStamp,
   OrderInputModel, OrderInputHandlers, OrderPersistResult, FlushedPageStateKv
 } from './src/main/ets/orders/OrderListController';
-export { OrderListEntries, OrderDetailEntries } from './src/main/ets/orders/OrderEntries';
+export { OrderPageLinks, OrderListEntries, OrderDetailEntries } from './src/main/ets/orders/OrderEntries';
 export { OrderDetailSnapshot, OrderDetailDeps, OrderDetailController } from './src/main/ets/orders/OrderDetailController';
 export { SessionIdentity } from './src/main/ets/session/SessionIdentity';
 export { OrderSessionHub, OrderSessionReconciler, OrderSyncResult, OrderTabCoordinator } from './src/main/ets/orders/OrderSessionHub';
@@ -287,6 +288,8 @@ export {
   RealNameSnapshot, RealNameController, LaborSnapshot, LaborAgreementController
 } from './src/main/ets/wallet/RealNameController';
 export { RealNamePort } from './src/main/ets/wallet/WalletSession';
+export { LaborAgreementPort } from './src/main/ets/wallet/WalletSession';
+export { AgreementText, LaborRemote } from './src/main/ets/wallet/LaborRemote';
 export { RealNameRemote } from './src/main/ets/wallet/RealNameRemote';
 export {
   RecordsPhase, RecordsSnapshot, RecordsDetail, WithdrawRecordsGrouping, WithdrawRecordsController
@@ -459,3 +462,18 @@ export { PageListeners } from './src/main/ets/ui/PageListeners';
 // LOCK-harmony 段 1（D10-2108）：events v6 诊断字段（bridge_call、sdui_card_error）与 link_jump 结果映射（Q8）。
 export { EventDiagnostics } from './src/main/ets/clientcore/EventDiagnostics';
 export { LinkJumpContractResult } from './src/main/ets/trade/OpenTradeFlow';
+
+// APP-13s / HM-10s：分享页（ProductShare）的纯逻辑——createShare 回包、页面实例幂等键与迟到回包、选图顺序、文案勾选与编辑、预览、交接载荷、
+// 素材图落盘状态。
+export {
+  ShareCopyPart, ShareMaterials, ShareSelection, ShareCopyOption, ShareToggle, ShareCopyState, ShareHandoffPayload, ShareImageKind
+} from './src/main/ets/share/ShareModels';
+export {
+  SharePhase, ShareErrorKind, ShareRequestParams, ShareSnapshot, ProductShareController
+} from './src/main/ets/share/ProductShareController';
+export {
+  ShareImageFetcher, ShareImagePort, ShareImageStatus, ShareImageLoader
+} from './src/main/ets/share/ShareImageLoader';
+export { MeSettingsRemote } from './src/main/ets/me/MeSettingsRemote';
+export { InviteBackfill, InviteOptions } from './src/main/ets/invite/InviteBackfill';
+export { ProductRef, FavoriteEditor, DailyPrice, PriceHistory, PriceHistoryReader } from './src/main/ets/search/ProductExtras';

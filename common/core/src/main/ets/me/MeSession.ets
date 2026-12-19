@@ -36,19 +36,15 @@ export class ApiClientMePort implements MeApiPort {
   }
 }
 
-/**
- * 契约里还没有的改昵称与通知设置接口（G01、G02，标「需契约」）：手写的待定 operation，不进生成的 ApiOperations，只由 Debug 假服务实现；
- * Release 构建为 null（昵称行不可点、通知设置页不显示开关行，不发任何请求）。sendAllowed：共享 42901 闸门（每次实际发包前核对）。
- * TODO(N-33)：契约补上 PATCH /v1/me、GET/PUT /v1/me/notification-settings 后改为真实接口。
- */
+/** 昵称与服务通知的页面端口。真实设置由 MeSettingsRemote 负责全量字段映射，调试替身沿用相同页面形状。 */
 export interface MeContractPort {
   /** updateNickname：PATCH /v1/me {nickname}（login，不签名、不带幂等键）。 */
   updateNickname(nickname: string, sendAllowed: () => boolean): Promise<ApiResult>;
 
-  /** getNotificationSettings：GET /v1/me/notification-settings → {service: boolean}（字段名按 04 代拟）。 */
+  /** getNotificationSettings：GET /v1/me/notification-settings → {service: boolean}（页面字段）。 */
   getNotificationSettings(sendAllowed: () => boolean): Promise<ApiResult>;
 
-  /** putNotificationSettings：PUT /v1/me/notification-settings {service}。 */
+  /** putNotificationSettings：PUT /v1/me/notification-settings，端口保留其他开关。 */
   putNotificationSettings(service: boolean, sendAllowed: () => boolean): Promise<ApiResult>;
 }
 
@@ -411,11 +407,12 @@ export class MeSnapshotRef {
  */
 export class MeSession {
   /** 会话换代时移出导航栈的路由页（需要登录）。 */
-  static readonly LOGIN_ROUTES: string[] = ['RiskNotice', 'Appeal'];
+  static readonly LOGIN_ROUTES: string[] = ['RiskNotice', 'Appeal', 'InviteBackfill'];
   readonly readGate: RetryAfterGate;
   readonly nicknameGate: RetryAfterGate;
   readonly appealGate: RetryAfterGate;
   readonly notifyGate: RetryAfterGate;
+  readonly inviteGate: RetryAfterGate;
   readonly consentGate: RetryAfterGate;
   /** 设置页「重新显示下单须知」（resetTip，R1-11）。 */
   readonly tipGate: RetryAfterGate;
@@ -439,6 +436,7 @@ export class MeSession {
     this.nicknameGate = new RetryAfterGate(clock, scope);
     this.appealGate = new RetryAfterGate(clock, scope);
     this.notifyGate = new RetryAfterGate(clock, scope);
+    this.inviteGate = new RetryAfterGate(clock, scope);
     this.consentGate = new RetryAfterGate(clock, scope);
     this.tipGate = new RetryAfterGate(clock, scope);
   }
@@ -483,6 +481,25 @@ export class MeSession {
   advanceRead(): number {
     this.readGeneration++;
     return this.readGeneration;
+  }
+
+  /** 补填成功立刻隐藏本会话的一次性入口，阻止旧资料迟到后把它恢复。 */
+  inviterBound(account: string): void {
+    this.readGeneration++;
+    const ref = this.snapshotRef;
+    if (ref !== null && ref.account === account) {
+      const copy: MeRecord = {};
+      for (const key of Object.keys(ref.me)) {
+        copy[key] = ref.me[key];
+      }
+      const info: MeRecord = {};
+      info['eligible'] = false;
+      info['deadline_at'] = null;
+      copy['invite_backfill'] = info;
+      copy['inviter_bound'] = true;
+      this.snapshotRef = new MeSnapshotRef(account, copy, this.readGeneration);
+    }
+    this.notify();
   }
 
   /** 昵称保存成功：推进读取世代（作废保存前发出的 getMe），并把快照里的昵称换成新值。 */
@@ -534,7 +551,8 @@ export class MeSession {
     this.readGeneration++;
     this.snapshotRef = null;
     this.enteredBy10006 = false;
-    for (const g of [this.readGate, this.nicknameGate, this.appealGate, this.notifyGate, this.consentGate, this.tipGate]) {
+    for (const g of [this.readGate, this.nicknameGate, this.appealGate, this.notifyGate, this.inviteGate,
+      this.consentGate, this.tipGate]) {
       g.reset();
     }
     const members: MeSessionAware[] = this.members.slice();

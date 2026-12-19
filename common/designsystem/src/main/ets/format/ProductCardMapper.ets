@@ -119,6 +119,10 @@ export class ProductCardMapper {
     d.priceUnavailable = ProductCardMapper.priceUnavailable(card);
     if (priceFen !== null && couponFen !== null && finalFen !== null && !d.priceUnavailable) {
       d.price = PriceTagModel.make(platform, priceFen, couponFen, finalFen, presale);
+      if (couponFen > 0) {
+        d.couponToken = CouliFormat.money(couponFen) + ' ' + PriceTerms.coupon;
+        d.couponSpoken = PriceTerms.coupon + ' ' + CouliFormat.moneySpoken(couponFen);
+      }
     } else if (finalFen !== null && !d.priceUnavailable) {
       // open 已给出新券后价、券前价 / 券额待补齐（H-R2-04）：照常显示已知新价（不带口径词），未知字段不显示、不反推
       d.price = PriceTagModel.neutral(finalFen, presale);
@@ -147,6 +151,12 @@ export class ProductCardMapper {
     const ctaKey: string = cta !== undefined && cta !== null && typeof cta === 'object'
       ? stringOrEmpty((cta as Record<string, Object>)['text_key']) : '';
     d.buyBase = ProductCardMapper.buyText(ctaKey, texts, d.rebate, onCtaFallback);
+    // 保留原动作与已解析文案。仅标记确实填入了本卡金额的标准动作，缺键回退和其他动词不参与。
+    if (ctaKey === 'btn.buy.rebate' && d.rebate.kind === RebateKind.AMOUNT && d.rebate.amountText !== null
+      && d.buyBase.indexOf(d.rebate.amountText) >= 0) {
+      d.quotedAction = d.buyBase;
+      d.plainAction = DefaultTexts.text(ProductCardKeys.BUY_FALLBACK) ?? '';
+    }
     // 价格不可用：按钮「稍后再试」（禁用，BR-PRICE-01）；其余按调用方给的可点状态。缺键已由 buyText 回落 btn.buy，不在这里置灰。
     d.buyState = d.priceUnavailable ? BuyButtonState.RETRY_LATER
       : (buyEnabled && d.buyBase.length > 0 ? BuyButtonState.NORMAL : BuyButtonState.DISABLED);

@@ -27,6 +27,9 @@
                                                               openapi GET /v1/app-versions/check 的 200 响应示例 data（APP-02c 调试假数据，
                                                               只进 Debug / Staging，release-scan 查它的 MARKER）
     common/core/src/test/UpdateGateVectorsData.ets            specs/update-vectors.json 全文（APP-02c，UpdateGate 向量单测用）
+    common/generated/src/main/ets/AppQueries.ets              contracts/apps.json 里 status 为 verified 的目标的鸿蒙 query_schemes
+                                                              （FU-HM-PDD-INSTALLED：安装检测 canOpenLink 的查询表；candidate 不收）
+    entry/src/main/module.json5 的 module.querySchemes        同一份 scheme 并集（只改这一个键，清单为空时不出现；文件其余内容不归生成器）
     common/generated/src/main/ets/ApiOperations.ets           openapi 操作登记表（APP-03a：operationId → method、路径、x-auth、
                                                               x-signed、x-idempotent、x-step-up、x-error-codes、x-session-scopes、
                                                               x-min-version-gate、x-implementation）
@@ -79,7 +82,7 @@
                                                               APP-10，键为文件名，值为原文）
     entry/src/staging/ets/variant/AgentFixtures.ets           同一批 ndjson 原文（APP-10，只在 staging：Debug 假服务按启动参数
                                                               couli_debug_agent_fixture <名字> 把指定 fixture 转成 SSE 下发）
-不生成请求 / 响应模型与 apps.json 片段（归 HM-02 / HM-03 / HM-05）。
+不生成请求 / 响应模型；apps.json 只生成 trade_only 名单（BridgeContract）与鸿蒙安装检测查询项（AppQueries + querySchemes），inbound 等其余片段未接。
 生成物不写时间戳，同一快照重复生成逐字相同。
 """
 
@@ -100,7 +103,7 @@ HEADER = "// 生成物，禁止手改；来源 contract.lock（tools/codegen/gen
 # 生成物自身使用的类型名；契约枚举转换后与它们或 ArkTS 全局类型重名时加前缀 Contract。
 RESERVED_TYPE_NAMES = {
     "ContractEnums", "RetryKind", "ErrorCodeInfo", "ErrorCodes", "RouteKind", "RouteSpec", "Routes",
-    "DebugRoutes", "AppStoreSpec", "AppStores", "ApiOperation", "ApiOperations", "AppVersionCheckExample", "BridgeMethodSpec", "BridgeMethods", "BridgeErrors", "BridgeSignedPath", "BridgeContract", "DefaultTexts", "DesignTokens",
+    "DebugRoutes", "AppStoreSpec", "AppStores", "AppQueries", "ApiOperation", "ApiOperations", "AppVersionCheckExample", "BridgeMethodSpec", "BridgeMethods", "BridgeErrors", "BridgeSignedPath", "BridgeContract", "DefaultTexts", "DesignTokens",
     "ClientEvent", "ClientEvents", "ClientEventValue", "DeviceHashSeeds", "BundledConfig", "DefaultHomePage",
     "Object", "Function", "String", "Number", "Boolean", "Symbol", "Array", "Map", "Set", "Date",
     "Error", "Promise", "JSON", "Math", "RegExp", "Record", "Partial", "Required", "Readonly",
@@ -2045,6 +2048,87 @@ def gen_bundled_config(text):
     return "\n".join(lines) + "\n"
 
 
+# ---------------------------------------------------------------- apps.json → 鸿蒙安装检测（FU-HM-PDD-INSTALLED）
+
+# apps.json 的 status 取值：只有 verified 的目标进生成物；candidate 的值（未核实）不声明、不检测，安装状态一律 unknown（G05）。
+# 出现这两个以外的取值即失败，免得契约换了词以后静默全部当未核实。
+APPS_STATUS_VERIFIED = "verified"
+APPS_STATUS_KNOWN = ("candidate", APPS_STATUS_VERIFIED)
+# dev-reference/harmony/app-launch.md：querySchemes 仅 entry 模块可配；API 20 及以前最多 50 项（最低兼容 20，按 50），每项 ≤ 128 字节。
+QUERY_SCHEMES_MAX = 50
+QUERY_SCHEME_MAX_BYTES = 128
+ENTRY_MODULE_JSON5 = os.path.join("entry", "src", "main", "module.json5")
+
+
+def harmony_query_schemes():
+    """apps.json → [(平台键, [scheme…])]，只收 status 为 verified、鸿蒙 query_schemes 非空的目标（按 apps.json 顺序）。"""
+    apps = load("contracts/apps.json").get("apps")
+    if not isinstance(apps, dict):
+        raise GenError("apps.json 缺 apps")
+    result = []
+    for key, app in apps.items():
+        where = "apps.json apps.%s" % key
+        if not isinstance(app, dict):
+            raise GenError(where + " 不是对象")
+        status = app.get("status")
+        if status not in APPS_STATUS_KNOWN:
+            raise GenError("%s 的 status 不是 %s 之一：%r" % (where, " / ".join(APPS_STATUS_KNOWN), status))
+        schemes = (app.get("harmony") or {}).get("query_schemes")
+        if not isinstance(schemes, list) or not all(isinstance(s, str) for s in schemes):
+            raise GenError(where + " 的 harmony.query_schemes 不是字符串列表")
+        for s in schemes:
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*", s) or len(s.encode("utf-8")) > QUERY_SCHEME_MAX_BYTES:
+                raise GenError("%s 的 harmony.query_schemes 项不是合法 scheme（不含 ://，≤ %d 字节）：%r"
+                               % (where, QUERY_SCHEME_MAX_BYTES, s))
+        if status == APPS_STATUS_VERIFIED and schemes:
+            result.append((key, list(dict.fromkeys(schemes))))
+    return result
+
+
+def module_query_schemes(entries):
+    """module.json5 的 querySchemes：各目标 scheme 去重后的并集（保持顺序），API 20 上限 50 项。"""
+    merged = list(dict.fromkeys(s for _, schemes in entries for s in schemes))
+    if len(merged) > QUERY_SCHEMES_MAX:
+        raise GenError("鸿蒙 querySchemes 共 %d 项，超过 API 20 上限 %d" % (len(merged), QUERY_SCHEMES_MAX))
+    return merged
+
+
+def gen_app_queries(entries):
+    lines = [HEADER, "// apps.json → 鸿蒙安装检测的查询项（FU-HM-PDD-INSTALLED；03 §4.5、BR-ATTR-27 ①）。\n"
+             "// 只收 status 为 verified 且鸿蒙 query_schemes 非空的目标；candidate 的值不进来（未核实的 scheme 不声明、不检测，\n"
+             "// 安装状态一律 unknown，G05）。同一份清单由 gen.py 写进 entry/src/main/module.json5 的 querySchemes（canOpenLink 前提）。\n"]
+    lines.append("export class AppQueries {")
+    lines.append("  /** 鸿蒙：平台键 → 用于 bundleManager.canOpenLink 的 scheme（不含 ://）。没有的平台 = 无查询项。 */")
+    if entries:
+        lines.append("  static readonly HARMONY_SCHEMES: Record<string, string[]> = {")
+        for index, (key, schemes) in enumerate(entries):
+            lines.append("    %s: [%s]%s" % (ts_str(key), ", ".join(ts_str(s) for s in schemes),
+                                            "," if index < len(entries) - 1 else ""))
+        lines.append("  };")
+    else:
+        lines.append("  static readonly HARMONY_SCHEMES: Record<string, string[]> = {};")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def patch_module_query_schemes(schemes):
+    """entry/src/main/module.json5 的 module.querySchemes 由本生成器拥有：清单为空时不出现该键，非空时紧跟 installationFree 一行。
+    其余内容原样保留（文件本身不是整份生成物）。"""
+    path = os.path.join(ROOT, ENTRY_MODULE_JSON5)
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    text = re.sub(r'\n[ \t]*"querySchemes"[ \t]*:[ \t]*\[[^\]]*\][ \t]*,?[ \t]*(?=\n)', "", text)
+    if not schemes:
+        return text
+    anchor = re.search(r'\n([ \t]*)"installationFree"[ \t]*:[^\n]*,[ \t]*(?=\n)', text)
+    if anchor is None:
+        raise GenError(ENTRY_MODULE_JSON5 + " 找不到 \"installationFree\": …, 一行，querySchemes 无处插入")
+    indent = anchor.group(1)
+    block = "\n%s\"querySchemes\": [\n%s\n%s]," % (
+        indent, ",\n".join(indent + "  " + json.dumps(s) for s in schemes), indent)
+    return text[:anchor.end()] + block + text[anchor.end():]
+
+
 # ---------------------------------------------------------------- 汇总
 
 INDEX = HEADER + """// generated 模块统一导出（import { … } from 'generated'）。
@@ -2080,6 +2164,7 @@ def build_outputs():
     route_entry_values = set(enum_values["route_entry"])
     main = os.path.join(MODULE, "src", "main", "ets")
     bundled_text = bundled_config_text()
+    query_entries = harmony_query_schemes()
     outputs = {
         os.path.join(main, "ContractEnums.ets"): enum_src,
         os.path.join(main, "ErrorCodes.ets"): gen_error_codes(),
@@ -2093,6 +2178,8 @@ def build_outputs():
         os.path.join(MODULE, "src", "staging", "ets", "DebugRoutes.ets"):
             gen_debug_routes(route_entry_type, route_entry_values),
         os.path.join(main, "AppStores.ets"): gen_app_stores(),
+        os.path.join(main, "AppQueries.ets"): gen_app_queries(query_entries),
+        ENTRY_MODULE_JSON5: patch_module_query_schemes(module_query_schemes(query_entries)),
         os.path.join(main, "ApiOperations.ets"): gen_api_operations(),
         os.path.join(MODULE, "src", "staging", "ets", "AppVersionCheckExample.ets"): gen_app_version_check_example(),
         os.path.join(MODULE, "src", "staging", "ets", "DebugOnly.ets"): STAGING_DEBUG_ONLY,
@@ -2147,8 +2234,8 @@ def build_outputs():
 
 def index_exports(outputs, main):
     lines = []
-    for name in ("ContractEnums", "ErrorCodes", "Routes", "BridgeMethods", "BridgeContract", "DefaultTexts", "DesignTokens", "AppStores", "ApiOperations",
-                 "ClientEvents", "DeviceHashSeeds", "BundledConfig", "DefaultHomePage"):
+    for name in ("ContractEnums", "ErrorCodes", "Routes", "BridgeMethods", "BridgeContract", "DefaultTexts", "DesignTokens", "AppStores", "AppQueries",
+                 "ApiOperations", "ClientEvents", "DeviceHashSeeds", "BundledConfig", "DefaultHomePage"):
         src = outputs[os.path.join(main, name + ".ets")]
         names = re.findall(r"^export (?:enum|class|function|const|type) ([A-Za-z0-9_]+)", src, re.M)
         lines.append("export {\n%s\n} from './src/main/ets/%s';" % (",\n".join("  " + n for n in names), name))

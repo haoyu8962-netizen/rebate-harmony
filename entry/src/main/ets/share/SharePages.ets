@@ -1,0 +1,91 @@
+import { common } from '@kit.AbilityKit';
+import { RouteDestination, ShareHandoffPayload, ShareImageLoader } from 'core';
+import { CouliColors } from 'designsystem';
+import { ProductShareKeys, ProductShareView } from 'product';
+import { AppMe } from '../me/AppMe';
+import { AppRouting } from '../routing/AppRouting';
+import { AppTrade } from '../trade/AppTrade';
+import { AppPrivacy } from '../privacy/AppPrivacy';
+import { AppShare, PRODUCT_SHARE_ROUTE, SharePageBinding } from './AppShare';
+import { ShareDraftTexts } from './ShareDraftTexts';
+
+/**
+ * 路由 ProductShare（APP-13s / HM-10s）：参数 platform、product_key（必填）、link_id（来源，可选；作 source_link_id 只记来源）。
+ * 用系统标题栏（返回键与返回手势系统处理）。页面一确定出栈（onWillDisappear）就作废在途的生成请求与取图，之后再进是新页面、新幂等键。
+ * 打开系统分享面板、去授权再回来时本页实例仍在：选择与编辑都保留；从授权管理回来按新键重新生成（30101 / 30111）。
+ */
+@ComponentV2
+export struct AppProductSharePage {
+  @Param param: Object = new RouteDestination(PRODUCT_SHARE_ROUTE);
+  private binding: SharePageBinding | null = null;
+  private off: (() => void) | null = null;
+
+  aboutToAppear(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    const binding: SharePageBinding = AppShare.shared.bind(this.param, context === undefined ? null : context);
+    binding.config.onLeave = (): void => {
+      this.queryNavigationInfo()?.pathStack.pop();
+    };
+    binding.config.onAuthorize = (): void => {
+      AppShare.shared.authorize(binding);
+    };
+    const canHandOff: () => boolean = (): boolean => binding.controller.actionsEnabled()
+      && AppShare.shared.available() && !AppPrivacy.shared.blocksBack
+      && AppTrade.shared.platformStatus(binding.controller.params.platform) === 'on';
+    binding.config.onCopy = (text: string): void => {
+      if (canHandOff()) {
+        AppShare.shared.copy(this.getUIContext(), text);
+      }
+    };
+    binding.config.onShare = (payload: ShareHandoffPayload, loader: ShareImageLoader | null): void => {
+      if (canHandOff()) {
+        AppShare.shared.share(this.abilityContext(), this.getUIContext(), payload, loader);
+      }
+    };
+    this.binding = binding;
+    const owner: string = AppMe.scopeKey();
+    this.off = AppMe.shared.session.subscribe((): void => {
+      if (owner !== AppMe.scopeKey() || !AppShare.shared.available()) {
+        binding.controller.leave();
+        AppRouting.shared.navigator.remove(PRODUCT_SHARE_ROUTE);
+      }
+    });
+  }
+
+  private abilityContext(): common.UIAbilityContext | null {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    return context === undefined ? null : context as common.UIAbilityContext;
+  }
+
+  build() {
+    NavDestination() {
+      if (this.binding !== null) {
+        ProductShareView({ config: this.binding.config })
+      }
+    }
+    .title(ShareDraftTexts.text(ProductShareKeys.TITLE))
+    .backgroundColor(CouliColors.backgroundCanvas)
+    .onBackPressed((): boolean => {
+      if (AppPrivacy.shared.blocksBack) {
+        return true;
+      }
+      if (this.binding !== null && this.binding.controller.review !== null) {
+        this.binding.controller.closeReview();
+        return true;
+      }
+      return false;
+    })
+    .onShown((): void => {
+      if (this.binding !== null) {
+        AppShare.shared.shown(this.binding);
+      }
+    })
+    .onWillDisappear((): void => {
+      this.off?.();
+      this.off = null;
+      if (this.binding !== null) {
+        AppShare.shared.unbind(this.binding);
+      }
+    })
+  }
+}

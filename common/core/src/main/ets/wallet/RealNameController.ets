@@ -1,6 +1,6 @@
 // APP-09 实名认证页与劳务协议签署页的执行器（RealName、LaborAgreement 路由；brief §2.8、§2.9；G01、G02）。
 // 实名提交经 RealNamePort（RealNameRemote：POST /v1/consents、POST /v1/me/realname；FU-HM-REALNAME-API）；Debug 假服务（WalletContractPort）打开时
-// 假服务优先。劳务协议的接口契约还没有（标「需契约」）：只经 WalletContractPort，Release 为 null，按钮置灰、显示草稿说明，不发任何请求。
+// 假服务优先。正式劳务协议由 LaborRemote 读取并校验，签署只接受本页已展示的版本。
 // 成功后出栈回发起页（G05），不连跳、不重放发起页的操作。
 import { SessionIdentity } from '../session/SessionIdentity';
 import { FundIdentityRecovery } from './FundIdentityRecovery';
@@ -10,7 +10,7 @@ import { WalletDeps, WalletController } from './WalletController';
 import { WalletJson, WalletRecord } from './WalletJson';
 import { RealNameForm } from './WalletPresentation';
 import {
-  RealNamePort, WalletContractPort, WalletLoadFailure, WalletMessage, WalletMessages, WalletSessionAware
+  LaborAgreementPort, RealNamePort, WalletContractPort, WalletLoadFailure, WalletMessage, WalletMessages, WalletSessionAware
 } from './WalletSession';
 
 type JSONValue = Object | null;
@@ -454,10 +454,12 @@ export class RealNameController implements WalletSessionAware {
 
 export class LaborSnapshot {
   loading: boolean = false;
-  /** 协议版本、全文（假服务给文本；Release 没有来源，G02）。 */
+  /** 当前生效版本和用户能看到的全文。 */
   version: string | null = null;
   text: string | null = null;
   sha256: string | null = null;
+  needSign: boolean = true;
+  signedVersion: string | null = null;
   checked: boolean = false;
   signing: boolean = false;
   unavailable: boolean = false;
@@ -469,6 +471,7 @@ export class LaborSnapshot {
 }
 
 export class LaborAgreementController implements WalletSessionAware {
+  private readonly port: LaborAgreementPort | null;
   private readonly d: WalletDeps;
   private readonly requestSync: () => void;
   private boundScope: string;
@@ -489,7 +492,9 @@ export class LaborAgreementController implements WalletSessionAware {
     this.requestSync = requestSync;
     this.boundScope = deps.scope();
     this.recovery = new FundIdentityRecovery(this.boundScope, ['labor']);
-    this.state.unavailable = deps.contract === null;
+    this.port = deps.contract ?? (deps.labor === null ? null : deps.labor((): boolean =>
+      this.alive && this.state.sessionEpoch === deps.session.epoch && deps.account() !== null));
+    this.state.unavailable = this.port === null;
     this.state.sessionEpoch = deps.session.epoch;
     this.unsubscribe = deps.session.laborGate.subscribe((): void => {
       if (!this.left) {
@@ -536,14 +541,23 @@ export class LaborAgreementController implements WalletSessionAware {
     if (this.left) {
       return;
     }
+    if (this.state.signing || this.state.done) {
+      return;
+    }
     this.loadRequested = true;
+    this.state.checked = false;
+    this.state.version = null;
+    this.state.sha256 = null;
+    this.state.text = null;
+    this.state.needSign = true;
+    this.state.signedVersion = null;
     if (this.recovery.deferred) {
       this.state.loading = true;
       this.emit();
       this.requestSync();
       return;
     }
-    const port: WalletContractPort | null = this.d.contract;
+    const port: LaborAgreementPort | null = this.port;
     const s: LaborSnapshot = this.state;
     if (this.left || port === null) {
       this.emit();
@@ -559,8 +573,9 @@ export class LaborAgreementController implements WalletSessionAware {
       const data: WalletRecord | null = result.ok ? WalletJson.objectOf(result.data) : null;
       const version: string | null = data === null ? null : WalletJson.text(data, 'version');
       const sha: string | null = data === null ? null : WalletJson.text(data, 'text_sha256');
+      const text = data === null ? null : WalletJson.text(data, 'text');
       this.recovery.finish('labor', seq, current && seq === this.seq && data !== null
-        && version !== null && sha !== null);
+        && version !== null && sha !== null && text !== null && text.trim().length > 0);
       if (this.left || seq !== this.seq) {
         return;
       }
@@ -570,21 +585,25 @@ export class LaborAgreementController implements WalletSessionAware {
         this.emit();
         return;
       }
-      if (data === null || version === null || sha === null) {
+      if (data === null || !version || !sha || !text || text.trim().length === 0) {
         s.error = result.ok ? WalletMessages.of(WalletMessages.GENERIC_KEY) : this.d.readFailure(result).message;
         this.emit();
         return;
       }
       s.version = version;
       s.sha256 = sha;
-      s.text = WalletJson.text(data, 'text');
+      s.text = text;
+      s.needSign = data['need_sign'] !== false;
+      s.signedVersion = WalletJson.text(data, 'signed_version');
       this.emit();
     });
   }
 
   setChecked(checked: boolean): void {
     // 共性第 59 条：勾选同样属于本页表单的会话；会话已变或已换代的旧回调不改快照。
-    if (!this.alive || this.state.sessionEpoch !== this.d.session.epoch) {
+    if (!this.alive || this.state.sessionEpoch !== this.d.session.epoch || !this.state.needSign
+      || this.state.loading || this.state.signing || this.state.done || this.state.error !== null
+      || this.state.text === null) {
       return;
     }
     this.state.checked = checked;
@@ -595,6 +614,7 @@ export class LaborAgreementController implements WalletSessionAware {
     const s: LaborSnapshot = this.state;
     // 共性第 52 条（S0）：签署属于本页构建时的会话；会话已变（即使清空通知还没到）就不签。
     return this.alive && s.sessionEpoch === this.d.session.epoch && !s.unavailable && s.checked && !s.signing
+      && s.needSign && !s.done && !s.loading && s.error === null && s.text !== null
       && s.version !== null && s.sha256 !== null
       && !this.d.session.laborGate.active;
   }
@@ -604,7 +624,7 @@ export class LaborAgreementController implements WalletSessionAware {
    * 协议在渲染后被重新取到别的版本时，旧按钮的点击不签新版本。
    */
   sign(renderVersion: string | null = null, renderSha: string | null = null): boolean {
-    const port: WalletContractPort | null = this.d.contract;
+    const port: LaborAgreementPort | null = this.port;
     const s: LaborSnapshot = this.state;
     if (!this.canSign || port === null) {
       return false;
@@ -640,6 +660,11 @@ export class LaborAgreementController implements WalletSessionAware {
         this.d.forceUpdate();
       }
       s.banner = failure.message;
+      if (result.code === 10004) {
+        // 签署中的版本已失效。重新展示，不复用原勾选，不重试写入。
+        this.load();
+        return;
+      }
       this.emit();
     });
     return true;
@@ -658,7 +683,7 @@ export class LaborAgreementController implements WalletSessionAware {
     const epoch: number = this.d.session.epoch;
     this.leave();
     const s: LaborSnapshot = new LaborSnapshot();
-    s.unavailable = this.d.contract === null;
+    s.unavailable = this.port === null;
     s.sessionEpoch = epoch;
     this.state = s;
     try {

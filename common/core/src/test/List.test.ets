@@ -1,3 +1,5 @@
+import productExtrasTest from './ProductExtras.test';
+import harmonyMemberTest from './HarmonyMember.test';
 import authChangeDecisionTest from './AuthChangeDecision.test';
 import fx05aClipboardBadgeTest from './Fx05aClipboardBadge.test';
 import hm07vHomeVisualTest from './Hm07vHomeVisual.test';
@@ -175,6 +177,8 @@ import baichuanWantTest from './BaichuanWant.test';
 import sdkBaichuanAdapterR1Test from './SdkBaichuanAdapterR1.test';
 import sdkBaichuanAdapterR2Test from './SdkBaichuanAdapterR2.test';
 import sdkBaichuanAdapterR3Test from './SdkBaichuanAdapterR3.test';
+import pddInstalledTest from './PddInstalled.test';
+import productShareTest from './ProductShare.test';
 
 export default function testsuite() {
   // APP-10b R1-04：向量接线的脚本端口与帧数据只在测试源码集，登记用例前注入生产的接线入口。
@@ -384,4 +388,10 @@ export default function testsuite() {
   sdkBaichuanAdapterR2Test();
   // HM-17 许可作废口径（#24 只加；D10-3946）：等待期间进过后台第一轮 ABANDONED、第二轮 INTERRUPTED；页面离开之后的 alive 复核（安卓 r3 R3-1）
   sdkBaichuanAdapterR3Test();
+  // FU-HM-PDD-INSTALLED（D10-2818）：安装检测读生成的 AppQueries（verified 的鸿蒙 query_schemes）+ canOpenLink；空表 unknown。
+  pddInstalledTest();
+  harmonyMemberTest();
+  productExtrasTest();
+  // APP-13s / HM-10s（只加）：分享页选图序号、页面实例幂等键与迟到回包、预览前后状态不变、文案勾选与编辑覆盖、交接载荷、取图状态。
+  productShareTest();
 }

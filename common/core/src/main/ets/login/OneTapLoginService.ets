@@ -97,8 +97,8 @@ export class OneTapLoginService {
             verified(account);
           }
         }
-        // R13：新号也已绑手机，不暂缓待办、不走第三方绑手机引导。
-        const outcome: LoginOutcome = await this.login.finishSessionLogin(result, ticket, false, restricted);
+        // 已有手机号，不走第三方绑手机引导。新号非购买场景可进入同一个选填页。
+        const outcome: LoginOutcome = await this.login.finishSessionLogin(result, ticket, false, restricted, true);
         if (outcome.stateRaw === LoginOutcome.LOGGED_IN && methodStore !== null) {
           methodStore.record(LastLoginMethodStore.HUAWEI_ONE_TAP, revision);
         }

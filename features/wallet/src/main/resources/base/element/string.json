@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "withdraw_notice_title",
+      "value": "提现须知"
+    },
+    {
+      "name": "withdraw_notice_collapse",
+      "value": "收起提现须知"
+    },
+    {
+      "name": "withdraw_notice_conditions",
+      "value": "申请前需完成实名认证、绑定本人收款账号，并按提示签署劳务协议。"
+    },
+    {
+      "name": "withdraw_notice_balance",
+      "value": "预估收益和冻结中的金额暂不可提。可提金额和剩余次数请在申请页查看。"
+    },
+    {
+      "name": "withdraw_notice_progress",
+      "value": "提交后可在「提现记录」核对进度、到账情况或失败原因。结果未确认时，请勿重复提交。"
+    },
+    {
+      "name": "withdraw_notice_check",
+      "value": "先完成以下步骤"
+    }
+  ]
+}

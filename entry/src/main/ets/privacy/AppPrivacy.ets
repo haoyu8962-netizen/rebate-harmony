@@ -159,6 +159,7 @@ export class AppPrivacy {
   }
 
   /** APP-12：PrivacyGate.onConsented 的推送步骤（AppMe 组合后接上：启动 PushTokenSource）。 */
+  static favoriteDecision: ((consented: boolean) => void) | null = null;
   static pushStart: () => void = () => {
   };
 
@@ -372,6 +373,11 @@ export class AppPrivacy {
     if (event === PrivacyEvent.AGREED || event === PrivacyEvent.REFUSED) {
       AppTrade.shared.privacyDecided(state.decision === PrivacyDecision.CONSENTED,
         state.decision === PrivacyDecision.BASIC_MODE);
+      const favorite = AppPrivacy.favoriteDecision;
+      AppPrivacy.favoriteDecision = null;
+      if (favorite !== null) {
+        favorite(state.decision === PrivacyDecision.CONSENTED);
+      }
     }
   }
 }

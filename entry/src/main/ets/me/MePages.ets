@@ -1,5 +1,5 @@
 import {
-  AgentDraftTexts, AppealController, IdentityBoundSlot, MeLevel, MeMessage, MePageLife, PermissionTypeRaw, PrivacyCenterController,
+  AgentDraftTexts, AppealController, IdentityBoundSlot, InviteBackfill, MeLevel, MeRecord, MeMessage, MePageLife, PermissionTypeRaw, PrivacyCenterController,
   PrivacyCenterView as PrivacyRules, ResetTipRunner, RiskNoticeController
 } from 'core';
 import { CouliColors, CouliDialog, CouliDialogOptions } from 'designsystem';
@@ -28,6 +28,9 @@ import { AppAccount } from '../account/AppAccount';
 /** 经 Router 打开（App 内用户操作；执行前复核渲染时的身份仍是当前会话——空身份也只比较，不当作「不核对」，R2-02）。 */
 function openChecked(route: string, params: Record<string, Object>, identity: string): void {
   if (identity !== AppMe.scopeKey()) {
+    return;
+  }
+  if ((route === 'ShareHub' || route === 'InviteShare' || route === 'Earnings') && !AppMe.promoRoute(route)) {
     return;
   }
   AppRouting.shared.openInApp(route, params);
@@ -66,6 +69,8 @@ export struct AppMeTab {
     config.texts = new AppMeTexts();
     config.availableRoutes = (): string[] => AppMe.availableRoutes();
     config.earningsFlag = (): boolean | null => AppMe.earningsFlag();
+    config.allowBackfill = (me: MeRecord | null): boolean => AppMe.routeAvailable('InviteBackfill')
+      && AppMe.sessionFull() && !this.readonlyMode && InviteBackfill.eligibility(me, AppNetwork.client?.serverNow() ?? NaN) === '';
     config.open = (route: string, params: Record<string, Object>, identity: string): void => {
       openChecked(route, params, identity);
     };

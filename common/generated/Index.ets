@@ -386,6 +386,9 @@ export {
   AppStores
 } from './src/main/ets/AppStores';
 export {
+  AppQueries
+} from './src/main/ets/AppQueries';
+export {
   ApiOperation,
   ApiOperations
 } from './src/main/ets/ApiOperations';

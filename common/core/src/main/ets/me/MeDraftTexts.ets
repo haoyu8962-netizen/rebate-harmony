@@ -42,6 +42,7 @@ export class MeDraftTexts {
     m.set('me.grid.wallet', '钱包');
     m.set('me.grid.ledger', '余额流水');
     m.set('me.grid.find_order', '找回订单');
+    m.set('me.grid.withdraw_records', '提现记录');
     m.set('me.grid.invite', '邀请好友');
     m.set('me.grid.earnings', '收益看板');
     m.set('me.grid.help', '帮助中心');
@@ -49,6 +50,19 @@ export class MeDraftTexts {
     m.set('me.grid.auth', '授权管理');
     m.set('me.grid.settings', '设置');
     m.set('me.bell', '消息中心');
+    m.set('me.unread', '消息中心，{count} 条未读消息');
+    m.set('me.backfill', '补填邀请码');
+    m.set('backfill.unavailable', '当前无法补填邀请码');
+    m.set('backfill.confirm', '确认绑定');
+    m.set('backfill.review', '核对邀请码');
+    m.set('backfill.note', '绑定后不能自行更改。请确认邀请码 {code}。');
+    m.set('backfill.cancel', '返回修改');
+    m.set('backfill.failed', '未能确认绑定，请稍后再试');
+    m.set('backfill.read_failed', '未能读取补填资格，请重试');
+    m.set('backfill.optional', '选填，符合条件时也可在「我的」补填');
+    m.set('backfill.paste_failed', '未找到有效的邀请码，请手动输入');
+    m.set('backfill.retry', '重新加载');
+    m.set('backfill.exit', '返回');
     m.set('me.guide_bar.close', '关闭提示');
     m.set('me.amount_hidden', '金额已隐藏');
     // APP-12v（G-M13 隐藏切换播报、HM15 骨架读屏）：三端同键；TODO(CT-16f) 契约 texts 补键后改字典优先。
@@ -239,6 +253,9 @@ export class MeDraftTexts {
     m.set('钱包', 'me.grid.wallet');
     m.set('余额流水', 'me.grid.ledger');
     m.set('找回订单', 'me.grid.find_order');
+    m.set('收藏夹', 'me.grid.favorites');
+    m.set('提现记录', 'me.grid.withdraw_records');
+    m.set('分享赚', 'share_hub.title');
     m.set('邀请好友', 'me.grid.invite');
     m.set('收益看板', 'me.grid.earnings');
     m.set('帮助中心', 'me.grid.help');
@@ -249,8 +266,10 @@ export class MeDraftTexts {
   }
 
   /** 宫格名（MeView.grid 的 item）→ 文案键；不认识的为 null（不显示该格）。 */
-  static gridKey(item: string): string | null {
-    return MeDraftTexts.GRID_KEYS.get(item) ?? null;
+  static gridKey(item: string, member: boolean = false): string | null {
+    const key = MeDraftTexts.GRID_KEYS.get(item) ?? null;
+    // 只有完整的会员视图可以展示分享入口。畸形数据或旧缓存没有会员标记时也要隐藏。
+    return key === 'share_hub.title' && !member ? null : key;
   }
 
   /** 先取契约字典，再取草稿，最后契约 fallback；缺键返回空串。 */

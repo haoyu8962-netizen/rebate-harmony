@@ -11,6 +11,32 @@ export class InstalledState {
   static asBoolean(raw: string): boolean | null {
     return raw === InstalledState.TRUE ? true : (raw === InstalledState.FALSE ? false : null);
   }
+
+  /**
+   * 按生成的查询表检测安装状态（FU-HM-PDD-INSTALLED；BR-ATTR-27 ①、G05）。table 是 generated AppQueries.HARMONY_SCHEMES
+   * （apps.json 里 status 为 verified 的目标的鸿蒙 query_schemes，同一份已写进 module.json5 的 querySchemes）；canOpen 是
+   * bundleManager.canOpenLink（测试注入替身）。
+   * - 该平台没有查询项 → unknown（未核实不声明、不检测）；
+   * - 任一 scheme 可打开 → true；全部明确返回 false → false；
+   * - 抛异常（17700055 链接无效、17700056 漏声明等，是配置问题不是未安装）且没有一项为 true → unknown。
+   */
+  static detect(table: Record<string, string[]>, platform: string, canOpen: (link: string) => boolean): string {
+    const schemes: string[] | undefined = table[platform];
+    if (schemes === undefined || schemes.length === 0) {
+      return InstalledState.UNKNOWN;
+    }
+    let failed: boolean = false;
+    for (const scheme of schemes) {
+      try {
+        if (canOpen(scheme + '://')) {
+          return InstalledState.TRUE;
+        }
+      } catch (e) {
+        failed = true;
+      }
+    }
+    return failed ? InstalledState.UNKNOWN : InstalledState.FALSE;
+  }
 }
 
 /**
@@ -18,8 +44,8 @@ export class InstalledState {
  */
 export interface JumpPorts {
   /**
-   * 目标 App 安装状态（BR-ATTR-27 ①）："true" / "false" / "unknown"。只查 apps.json 声明的查询项；apps.json 的鸿蒙 query_schemes
-   * 为空（candidate，未给值）时一律 unknown，检测失败也是 unknown（G05，TODO(N-28)）。
+   * 目标 App 安装状态（BR-ATTR-27 ①）："true" / "false" / "unknown"。只查 apps.json 声明的查询项（生成物 AppQueries，
+   * 规则见 InstalledState.detect）；没有已核实的鸿蒙 query_schemes 时一律 unknown，检测失败也是 unknown（G05）。
    */
   installed(platform: string): string;
 

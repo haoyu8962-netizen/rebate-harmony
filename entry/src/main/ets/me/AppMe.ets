@@ -7,7 +7,7 @@ import {
   ApiClient, ApiClientMePort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AppealController, AppVersion, CacheClear, CacheFs,
   ClipboardController, ConfigStore, CustomerServiceEntry, CustomerServicePorts, Diagnostics, FileSlot, MeApiPort,
   MeClearMark, MeDeps, MeLevel, MeLocalBackend, MeLocalStore, MeMessage, MePlatform, MeRecord,
-  MeSession, MeTabController, MeTabSync, NicknameController, NotifyGuideBar, NotifySettingsController, PermissionStatusRaw,
+  MeSession, InviteBackfill, MeSettingsRemote, MeTabController, MeTabSync, NicknameController, NotifyGuideBar, NotifySettingsController, PermissionStatusRaw,
   PermissionTypeRaw, PrivacyCenterController, PrivacyCenterPorts, PrivacyState, PrivacyWithdrawOutcomes, PushReportState,
   PushSessionTracker,
   PushTokenReporter, PushTokenSource, ResetTipRunner, RiskNoticeController, RootShownRegistry, Route10006, RouteDestination,
@@ -19,6 +19,7 @@ import { RouteSpec } from 'generated';
 import { BuildVariant } from 'entry/ets/variant/BuildVariant';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppClipboard } from '../clipboard/AppClipboard';
+import { AppPendingInvite } from '../invite/AppPendingInvite';
 import { AppLogin } from '../login/AppLogin';
 import { AppNetwork } from '../network/AppNetwork';
 import { AppPrivacy, BundledLegal } from '../privacy/AppPrivacy';
@@ -272,6 +273,13 @@ export class AppMe {
     // R1-03：真实登录成功只认 LoginService 的完成通知（会话世代）。
     AppLogin.loginCompleted = (generation: number): void => this.pushTracker?.loginCompleted(generation);
     // FU-HM-0720（APP-05b 共性 20）：绑手机成功后的那一轮 getMe——发出前推进读取世代，成功且仍是这个账号时写进「我的」快照。
+    AppPendingInvite.eligibleProfile = (): MeRecord | null => {
+      const me = this.session.snapshotFor(AppMe.account());
+      return AppMe.promotionAllowed() && AppMe.routeAvailable('InviteBackfill')
+        && InviteBackfill.eligibility(me, AppNetwork.client?.serverNow() ?? NaN) === '' ? me : null;
+    };
+    AppLogin.backfillFactory = (): InviteBackfill => new InviteBackfill(this.deps(),
+      (): number => AppNetwork.client?.serverNow() ?? NaN);
     AppLogin.meReadAdvance = (): number => this.session.advanceRead();
     AppLogin.meLoaded = (account: string, me: Record<string, Object>, generation: number): void => {
       if (AppMe.account() !== account) {
@@ -374,7 +382,10 @@ export class AppMe {
     d.account = (): string | null => AppMe.account();
     d.level = (): string => AppMe.level();
     d.sessionScope = (): string => AppAccount.sessionScope();
-    d.contract = BuildVariant.meContract();
+    d.messagesAvailable = (): boolean => AppMe.routeAvailable('Messages') && !AppUpdate.shared.belowMin;
+    const owner = AppMe.scopeKey();
+    d.contract = BuildVariant.meContract() ?? new MeSettingsRemote(this.api, (): boolean =>
+      owner !== '' && owner === AppMe.scopeKey() && AppMe.level() === MeLevel.MEMBER && AppMe.sessionFull());
     // 10405：服务端已判定强更（进强更闸门本身并持久化；没有检查结果时立即补查）。
     d.forceUpdate = (): void => AppUpdate.shared.onServerForced();
     d.log = (message: string): void => {
@@ -436,14 +447,14 @@ export class AppMe {
     return new AppealController(this.deps());
   }
 
-  /** 设置页条目（SettingsItems.of：本端、phone_bound、待定接口是否可用、注销路由是否可用）。 */
+  /** 设置页条目（SettingsItems.of：本端、phone_bound、个人设置是否可用、注销路由是否可用）。 */
   settingsItems(): MeRecord {
     const level: string = AppMe.level();
     const me: MeRecord | null = this.session.snapshotFor(AppMe.account());
     const phoneBound: boolean | null = me !== null && typeof me['phone_bound'] === 'boolean' ?
       me['phone_bound'] as boolean : (level === MeLevel.MEMBER ? AppLogin.shared.phoneBinding.get(AppMe.account()) :
         null);
-    const contract: boolean = BuildVariant.meContract() !== null;
+    const contract: boolean = AppMe.sessionFull() && level === MeLevel.MEMBER;
     // APP-13a：注销行只在路由可用时（G01）；手机号行在已绑定且本机取得到号码时进换号子页（编排者补充 G02），强更中不可达。
     // FU-HM-PHONECHANGE-B120B（D10-2203 ⑤）：换号入口另按 BuildVariant.phoneChangeAvailable()（Release 先挡住）；不可用时已绑定的手机号行
     // 不可点（与「未知」同一种样式），不隐藏；未绑定去 BindPhone 不变。
@@ -481,11 +492,50 @@ export class AppMe {
     return AppVersion.isAtLeast(AppRouting.shared.appVersionName, spec.sinceHarmony);
   }
 
+  /** 只用本次会话的 Me，避免旧账号的推广资格在切换时沿用。 */
+  static promotionAllowed(): boolean {
+    const me: MeRecord | null = AppMe.shared.session.snapshotFor(AppMe.account());
+    return me !== null && AppMe.level() === MeLevel.MEMBER && AppMe.sessionFull() && !AppUpdate.shared.belowMin
+      && me['invite_blocked_reason'] !== 'self_minor' && me['need_reconsent'] !== true;
+  }
+
+  static promoRoute(name: string): boolean {
+    if (!AppMe.promotionAllowed() || !AppMe.routeAvailable(name)) {
+      return false;
+    }
+    if ((name === 'InviteShare' || name === 'ShareHub') && AppLogin.shared.sessionState() !== SessionState.PHONE_BOUND) {
+      return false;
+    }
+    if (name === 'ShareHub') {
+      return AppMe.routeAvailable('ProductShare');
+    }
+    if (name === 'Earnings' && AppMe.earningsFlag() !== true) {
+      return false;
+    }
+    if (name !== 'InviteShare' && name !== 'Earnings') {
+      return false;
+    }
+    // 已登记 H5 使用 Router 打开。显式下线时连入口一起收起。
+    const features: string | null = AppClientCore.shared.config?.value('features') ?? null;
+    if (features === null) {
+      return false;
+    }
+    try {
+      const flags: Record<string, Object> = (JSON.parse(features) as Record<string, Object>)['flags'] as Record<string, Object>;
+      return flags !== null && typeof flags === 'object' && !Array.isArray(flags)
+        && flags['h5.route.' + name + '.enabled'] !== false
+        && flags['h5.route.' + (name === 'InviteShare' ? 'invite' : 'earnings') + '.enabled'] !== false;
+    } catch (e) {
+      return false;
+    }
+  }
+
   static availableRoutes(): string[] {
     const out: string[] = [];
-    for (const name of ['OrderList', 'Wallet', 'Ledger', 'FindOrder', 'InviteShare', 'Earnings', 'Help', 'AuthManage',
+    for (const name of ['OrderList', 'Wallet', 'Ledger', 'WithdrawRecords', 'ShareHub', 'InviteShare', 'Earnings', 'Favorites', 'Help', 'AuthManage',
       'Settings', 'Messages']) {
-      if (AppMe.routeAvailable(name)) {
+      const promo: boolean = name === 'ShareHub' || name === 'InviteShare' || name === 'Earnings';
+      if (promo ? AppMe.promoRoute(name) : AppMe.routeAvailable(name)) {
         out.push(name);
       }
     }

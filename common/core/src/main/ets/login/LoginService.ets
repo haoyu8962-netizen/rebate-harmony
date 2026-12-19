@@ -270,10 +270,13 @@ export class LoginOutcome {
   readonly inviteResult: string | null;
   /** invite_bind.code（failed 时的原因码）。 */
   readonly inviteCode: number | null;
+  /** 仅手机新号、非购买、非受限且未自动绑定时交给宿主查询补填资格。 */
+  readonly offerInvite: boolean;
   readonly trace6: string;
 
   constructor(stateRaw: string, textKey: string | null = null, field: string | null = null, disableMillis: number = 0,
-    actions: string[] = [], inviteResult: string | null = null, inviteCode: number | null = null, trace6: string = '') {
+    actions: string[] = [], inviteResult: string | null = null, inviteCode: number | null = null, trace6: string = '',
+    offerInvite: boolean = false) {
     this.stateRaw = stateRaw;
     this.textKey = textKey;
     this.field = field;
@@ -281,6 +284,7 @@ export class LoginOutcome {
     this.actions = actions;
     this.inviteResult = inviteResult;
     this.inviteCode = inviteCode;
+    this.offerInvite = offerInvite;
     this.trace6 = trace6;
   }
 }
@@ -308,6 +312,8 @@ export class LoginService {
 
   /** entry 与剪贴板、邀请链接共享；未接入时不带码，不从手填值回落。 */
   pendingInvite: PendingInviteCode | null = null;
+  /** 宿主配置后才有登录来源的补填页。购买场景直接继续既有待办。 */
+  inviteStepAllowed: () => boolean = (): boolean => false;
   /** 与第三方登录共用；只在会话保存且登录计划成功后写。 */
   lastLoginMethod: LastLoginMethodStore | null = null;
 
@@ -447,8 +453,8 @@ export class LoginService {
    * 这次不恢复待办，由引导结束时调 resumeHeldPending。
    */
   finishSessionLogin(result: ApiResult, ticket: AttemptTicket, holdPending: boolean,
-    restricted: boolean = false): Promise<LoginOutcome> {
-    return this.loggedIn(result, ticket.issued, restricted, holdPending);
+    restricted: boolean = false, phoneLogin: boolean = false): Promise<LoginOutcome> {
+    return this.loggedIn(result, ticket.issued, restricted, holdPending, phoneLogin);
   }
 
   /**
@@ -754,7 +760,7 @@ export class LoginService {
           verified(account);
         }
       }
-      const outcome: LoginOutcome = await this.loggedIn(result, issued, restricted);
+      const outcome: LoginOutcome = await this.loggedIn(result, issued, restricted, false, true);
       if (outcome.stateRaw === LoginOutcome.LOGGED_IN && methodStore !== null) {
         methodStore.record(LastLoginMethodStore.SMS, methodRevision);
       }
@@ -861,7 +867,7 @@ export class LoginService {
   }
 
   private async loggedIn(result: ApiResult, issued: number, restricted: boolean,
-    holdPending: boolean = false): Promise<LoginOutcome> {
+    holdPending: boolean = false, phoneLogin: boolean = false): Promise<LoginOutcome> {
     // ApiClient 已核对归属并保存成功（作废的尝试在保存前就以 cancelled 结束，不会走到这里）；再确认本机确有令牌。
     if (!this.client.sessionReadable()) {
       return new LoginOutcome('service_error', LoginService.GENERIC_KEY);
@@ -906,14 +912,6 @@ export class LoginService {
       actions = [AfterLoginAction.SAVE_SESSION, AfterLoginAction.REFRESH_RESTRICTED]
         .concat(replanned.filter((a: string) => a !== AfterLoginAction.SAVE_SESSION));
     }
-    let held: boolean = false;
-    if (holdPending) {
-      // 第三方登录：待办先保留（新号等绑手机引导结束、老用户等 phone_bound 查清），之后由 resumeHeldPending 恢复。
-      held = actions.indexOf(AfterLoginAction.RESUME_PENDING) >= 0;
-      actions = actions.filter((a: string): boolean => a !== AfterLoginAction.RESUME_PENDING);
-    }
-    this.notifyCompleted();
-    this.execute(actions, holdPending, held);
     let inviteResult: string | null = null;
     let inviteCode: number | null = null;
     const bind: Object | undefined = result.data['invite_bind'];
@@ -922,7 +920,20 @@ export class LoginService {
       inviteResult = typeof record['result'] === 'string' ? record['result'] as string : null;
       inviteCode = typeof record['code'] === 'number' ? record['code'] as number : null;
     }
-    return new LoginOutcome(LoginOutcome.LOGGED_IN, null, null, 0, actions, inviteResult, inviteCode);
+    const offer = phoneLogin && !restricted && isNew && inviteResult !== 'bound'
+      && inviteResult !== 'ignored_existing_user' && scope !== SessionScope.DELETION_ONLY
+      && this.client.sessionScope() === SessionScope.FULL && this.inviteStepAllowed()
+      && actions.indexOf(AfterLoginAction.ENTER_FORCE_UPDATE) < 0 && actions.indexOf(AfterLoginAction.DISCARD_PENDING) < 0;
+    const pause = holdPending || offer;
+    let held: boolean = false;
+    if (pause) {
+      // 第三方登录：待办先保留（新号等绑手机引导结束、老用户等 phone_bound 查清），之后由 resumeHeldPending 恢复。
+      held = actions.indexOf(AfterLoginAction.RESUME_PENDING) >= 0;
+      actions = actions.filter((a: string): boolean => a !== AfterLoginAction.RESUME_PENDING);
+    }
+    this.notifyCompleted();
+    this.execute(actions, pause, held);
+    return new LoginOutcome(LoginOutcome.LOGGED_IN, null, null, 0, actions, inviteResult, inviteCode, '', offer);
   }
 
   private notifyCompleted(): void {

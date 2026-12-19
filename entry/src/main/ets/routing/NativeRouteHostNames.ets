@@ -3,5 +3,5 @@
 export const NATIVE_ROUTE_HOSTS: string[] = [
   'ForceUpdate', 'WebPage', 'ExternalPage', 'Login', 'BindPhone', 'Search', 'ProductDetail', 'OrderDetail', 'Wallet', 'Withdraw',
   'WithdrawRecords', 'PayoutAccount', 'RealName', 'LaborAgreement', 'AuthManage', 'Settings', 'PrivacyCenter', 'DeleteAccount',
-  'About', 'RiskNotice', 'Appeal', 'Home', 'AgentChat', 'OrderList', 'Me'
+  'About', 'RiskNotice', 'Appeal', 'Home', 'AgentChat', 'OrderList', 'Me', 'ProductShare', 'ShareHub', 'HotRankList', 'Favorites'
 ];

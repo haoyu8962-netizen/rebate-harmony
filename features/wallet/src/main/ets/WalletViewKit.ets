@@ -282,3 +282,52 @@ export struct PendingAlertCard {
     .accessibilityRole(AccessibilityRoleType.ROLE_NONE)
   }
 }
+
+/** 原生须知不承载金额、费率或到账时间。以服务端 rules 与正式帮助文章为准。 */
+@ComponentV2
+export struct WithdrawNotice {
+  @Param @Require entryId: string;
+  @Local expanded: boolean = false;
+
+  @Builder
+  note(message: Resource) {
+    Text(message)
+      .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+      .width('100%')
+  }
+
+  build() {
+    Column({ space: CouliSpacing.space2 }) {
+      Row({ space: CouliSpacing.space2 }) {
+        CouliIcon({ name: 'info', iconSize: 20, color: CouliColors.textSecondary })
+        Text($r('app.string.withdraw_notice_title'))
+          .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary,
+            CouliFontWeight.semibold))
+          .layoutWeight(1)
+        CouliIcon({ name: 'chevron-down', iconSize: 16, color: CouliColors.textSecondary })
+          .rotate({ angle: this.expanded ? 180 : 0 })
+      }
+      .id(this.entryId)
+      .clickEffect({ level: ClickEffectLevel.LIGHT })
+      .width('100%')
+      .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
+      .focusable(true)
+      .focusBox(CouliFocus.box)
+      .accessibilityGroup(true)
+      .accessibilityRole(AccessibilityRoleType.BUTTON)
+      .accessibilityText(this.expanded ? $r('app.string.withdraw_notice_collapse') : $r('app.string.withdraw_notice_title'))
+      .onClick(() => {
+        this.expanded = !this.expanded;
+      })
+      if (this.expanded) {
+        this.note($r('app.string.withdraw_notice_conditions'))
+        this.note($r('app.string.withdraw_notice_balance'))
+        this.note($r('app.string.withdraw_notice_progress'))
+      }
+    }
+    .width('100%')
+    .padding({ left: CouliSpacing.space4, right: CouliSpacing.space4, bottom: this.expanded ? CouliSpacing.space4 : 0 })
+    .borderRadius(CouliRadius.card)
+    .backgroundColor(CouliColors.backgroundSurface)
+  }
+}

@@ -16,6 +16,12 @@ export class SearchDraftTexts {
   private static build(): Map<string, string> {
     const m: Map<string, string> = new Map<string, string>();
     // ---- 平台名（contracts/enums/platform.yaml 的显示名未入契约字典）
+    m.set('trend.summary', '自 {start_date} 以来我们记录到的价格：当前 {current}，曾为 {low}');
+    m.set('trend.expand', '展开');
+    m.set('trend.collapse', '收起');
+    m.set('trend.failed', '暂时无法读取价格记录，收起后可重试');
+    m.set('favorite.failed', '未能更新收藏，请稍后重试');
+    m.set('favorite.login_failed', '暂时无法继续收藏，请登录后再试');
     m.set('platform.taobao', '淘宝');
     m.set('platform.jd', '京东');
     m.set('platform.pdd', '拼多多');
@@ -34,13 +40,43 @@ export class SearchDraftTexts {
     // 价格不可用（BR-PRICE-01、AC-S1-09「暂时查不到该商品价格」）、取价处的降级提示（BR-PRICE-11）
     m.set('card.price_unavailable', '暂时查不到该商品价格');
     m.set('card.price_stale', '价格可能已变化，以下单页为准');
+    // ---- 首页购物教程。仅展示实际可用步骤，不在端内填写返利比例。
+    m.set('search.guide.shopping', '购物，');
+    m.set('search.guide.first', '先查返利');
+    m.set('search.guide.help', '新手指南');
+    m.set('search.guide.lookup', '查商品返利');
+    m.set('search.guide.paste', '粘贴查返利');
+    m.set('search.guide.close', '关闭教程');
+    m.set('search.guide.link', '在平台的商品详情页点分享，复制商品链接，回到凑狸粘贴查询。');
+    m.set('search.guide.token', '在淘宝复制商品口令，回到凑狸粘贴查询。');
+    m.set('search.guide.link_token', '在淘宝复制商品链接或淘口令，回到凑狸粘贴查询。');
+    m.set('search.guide.taobao.title', '淘宝优惠券怎么用？');
+    m.set('search.guide.taobao.search', '在凑狸选淘宝，搜索商品名，打开「只看有券」，选一件淘宝或天猫商品。');
+    m.set('search.guide.taobao.check', '点进详情，核对商品规格、优惠券金额和券后价。');
+    m.set('search.guide.taobao.buy', '从详情页继续购买，在淘宝结算页确认优惠已生效，再付款。');
+    m.set('search.guide.taobao.question', '预估返利能抵扣本次付款吗？');
+    m.set('search.guide.taobao.answer', '不能。结账时只扣除生效的优惠，返利要等订单结算后才能确认。');
+    m.set('search.guide.jd.title', '京东同款怎么比？');
+    m.set('search.guide.jd.search', '选京东，搜索商品名和型号，找到同一款商品。');
+    m.set('search.guide.jd.check', '在商品详情核对型号、版本、配件和数量，留意标准版与套装的区别。');
+    m.set('search.guide.jd.buy', '从详情页前往京东，确认收货地址、配送费和实付金额。');
+    m.set('search.guide.jd.question', '结账时价格变了怎么办？');
+    m.set('search.guide.jd.answer', '先核对型号和数量，再看运费、优惠券和会员优惠是否变化。');
+    m.set('search.guide.pdd.title', '拼单价怎么看？');
+    m.set('search.guide.pdd.search', '选拼多多，搜索商品名。比如购买抽纸时，先对照每包抽数和整箱包数。');
+    m.set('search.guide.pdd.check', '在商品详情查看拼单价，有券时核对拼单券后价。');
+    m.set('search.guide.pdd.buy', '从详情页继续购买，到拼多多确认拼单条件、规格和实付金额。');
+    m.set('search.guide.pdd.question', '单独购买也能用拼单价吗？');
+    m.set('search.guide.pdd.answer', '单独购买和拼单的价格可能不同。切换购买方式后，请重新核对价格。');
     // ---- Search / SearchTyping
     m.set('search.back', '返回');
-    m.set('search.placeholder', '搜索商品');
+    m.set('search.placeholder', '搜商品名或粘贴链接');
     // FU-HM-A11Y-13：搜索框读屏标签（代拟，待定稿）。
-    m.set('search.input_label', '搜索商品');
+    m.set('search.input_label', '搜商品名、链接或口令');
+    m.set('search.lookup', '查返利');
     m.set('search.clear', '清除');
     m.set('search.submit', '搜索');
+    m.set('search.hot_words.title', '热门搜索');
     m.set('search.history.title', '搜索历史');
     m.set('search.history.clear', '清空');
     m.set('search.sort.relevance', '综合');
@@ -48,6 +84,8 @@ export class SearchDraftTexts {
     m.set('search.sort.final_price_asc', '券后价从低到高');
     m.set('search.sort.rebate_desc', '返利从高到低');
     // ---- SearchFilterPrice
+    m.set('search.layout.grid', '切换到双列');
+    m.set('search.layout.list', '切换到单列');
     m.set('search.filter.coupon', '只看有券');
     m.set('search.filter.price', '价格区间');
     m.set('search.filter.price_range', '券后 {min}–{max}');
@@ -74,6 +112,8 @@ export class SearchDraftTexts {
     m.set('product.title', '商品详情');
     m.set('product.back', '返回');
     m.set('product.ask_ai', '问问 AI');
+    // APP-13s：底栏组合胶囊左段（Product-v3「左段只写『分享赚』」）。
+    m.set('product.share', '分享赚');
     m.set('product.image', '商品图片，{title}');
     m.set('product.research', '重新搜索');
     // 入账说明（BR-TEXT-04、F-PROD-05 原文；APP-06a 共性第 15 条，契约无键）

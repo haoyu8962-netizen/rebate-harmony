@@ -76,7 +76,7 @@ export class MeView {
   static readonly GROUP_ORDERS: string = 'orders_wallet';
   static readonly GROUP_PROMO: string = 'promo';
   static readonly GROUP_MORE: string = 'more';
-  /** 宫格顺序照 Me 稿（收藏夹、分享赚不在路由表，不显示，G31）。item 是稿上的名字，界面经 MeDraftTexts.gridKey 取键。 */
+  /** 历史布局仍供旧版本路由清单使用，当前宿主使用独立的入口清单。 */
   static readonly MEMBER_GRID: GridSpec[] = [
     new GridSpec('orders_wallet', '我的订单', 'OrderList'),
     new GridSpec('orders_wallet', '钱包', 'Wallet'),
@@ -84,6 +84,21 @@ export class MeView {
     new GridSpec('orders_wallet', '找回订单', 'FindOrder'),
     new GridSpec('promo', '邀请好友', 'InviteShare'),
     new GridSpec('promo', '收益看板', 'Earnings'),
+    new GridSpec('more', '帮助中心', 'Help'),
+    new GridSpec('more', '联系客服', null),
+    new GridSpec('more', '授权管理', 'AuthManage'),
+    new GridSpec('more', '设置', 'Settings')
+  ];
+  /** 第 4 批入口顺序，仍按当前路由、会员资格和开关逐项裁剪。 */
+  private static readonly APP_GRID: GridSpec[] = [
+    new GridSpec('orders_wallet', '我的订单', 'OrderList'),
+    new GridSpec('orders_wallet', '钱包', 'Wallet'),
+    new GridSpec('orders_wallet', '余额流水', 'Ledger'),
+    new GridSpec('orders_wallet', '提现记录', 'WithdrawRecords'),
+    new GridSpec('promo', '分享赚', 'ShareHub'),
+    new GridSpec('promo', '邀请好友', 'InviteShare'),
+    new GridSpec('promo', '收益看板', 'Earnings'),
+    new GridSpec('more', '收藏夹', 'Favorites'),
     new GridSpec('more', '帮助中心', 'Help'),
     new GridSpec('more', '联系客服', null),
     new GridSpec('more', '授权管理', 'AuthManage'),
@@ -137,6 +152,18 @@ export class MeView {
    */
   static of(levelRaw: string, me: MeRecord | null, masked: boolean, availableRoutes: string[],
     earningsFlag: boolean | null): MeRecord {
+    return MeView.build(levelRaw, me, masked, availableRoutes, earningsFlag, MeView.MEMBER_GRID);
+  }
+
+  static forApp(levelRaw: string, me: MeRecord | null, masked: boolean, availableRoutes: string[],
+    earningsFlag: boolean | null): MeRecord {
+    const specs = me === null ? MeView.APP_GRID.filter((entry: GridSpec): boolean =>
+      entry.group !== MeView.GROUP_PROMO) : MeView.APP_GRID;
+    return MeView.build(levelRaw, me, masked, availableRoutes, earningsFlag, specs);
+  }
+
+  private static build(levelRaw: string, me: MeRecord | null, masked: boolean, availableRoutes: string[],
+    earningsFlag: boolean | null, memberGrid: GridSpec[]): MeRecord {
     const out: MeRecord = obj();
     if (levelRaw !== MeLevel.MEMBER) {
       out['loginPrompt'] = true;
@@ -152,7 +179,10 @@ export class MeView {
     bell['route'] = 'Messages';
     bell['unreadDot'] = false;
     out['bell'] = availableRoutes.indexOf('Messages') >= 0 ? bell : null;
-    out['grid'] = MeView.grid(MeView.MEMBER_GRID, availableRoutes, earningsFlag);
+    const minor: boolean = me !== null && me['invite_blocked_reason'] === 'self_minor';
+    const specs: GridSpec[] = minor ? memberGrid.filter((entry: GridSpec): boolean =>
+      entry.group !== MeView.GROUP_PROMO) : memberGrid;
+    out['grid'] = MeView.grid(specs, availableRoutes, earningsFlag);
     if (me === null) {
       out['inviteCodeBlock'] = null;
       out['inviterTextKey'] = null;
@@ -160,7 +190,7 @@ export class MeView {
       return out;
     }
     const code: string | null = MeJson.text(me, 'invite_code');
-    if (code !== null) {
+    if (code !== null && !minor) {
       const block: MeRecord = obj();
       block['code'] = code;
       out['inviteCodeBlock'] = block;

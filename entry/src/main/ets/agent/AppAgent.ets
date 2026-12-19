@@ -18,6 +18,7 @@ import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppClipboard } from '../clipboard/AppClipboard';
 import { AppHome } from '../home/AppHome';
 import { AppLogin } from '../login/AppLogin';
+import { AgentEntryConfirmation } from './AgentEntryConfirmation';
 import { AppMe } from '../me/AppMe';
 import { AppNetwork } from '../network/AppNetwork';
 import { AppRouting } from '../routing/AppRouting';
@@ -207,6 +208,7 @@ class AgentControllerPort implements AgentScreenPort {
  */
 export class AppAgent {
   private static instance: AppAgent | null = null;
+  private static readonly entryConfirmation: AgentEntryConfirmation = new AgentEntryConfirmation();
   /** 身份档：会员但账号未知（不是 basic / guest / member；控制器按 BLOCKED 处理）。 */
   static readonly MEMBER_UNKNOWN: string = 'member_unknown';
 
@@ -322,8 +324,7 @@ export class AppAgent {
       this.identityChangeDone(event);
     };
     this.model.port = new AgentControllerPort(this);
-    this.model.unavailableBuild = !this.available();
-    ShellState.shared.agentEntryVisible = AppAgent.entryVisible();
+    this.syncEntry();
     // G56（FU-HM-0715）：首页【问 AI】、商品 / 订单详情【问问 AI】随入口开关一起隐藏（页面订阅它，它订阅 Config 变化）。
     AgentEntryVisibility.shared.bind(AppClientCore.shared.config, (): boolean => AppAgent.entryVisible());
     AppRouting.shared.syncAgent = (): void => this.sync();
@@ -354,22 +355,27 @@ export class AppAgent {
     }
     AgentEntryVisibility.shared.bind(store, (): boolean => AppAgent.entryVisible());
     this.unsubscribeConfig = (store as ConfigStore).subscribe((): void => {
-      ShellState.shared.agentEntryVisible = AppAgent.entryVisible();
-      this.model.unavailableBuild = !this.available();
       this.sync();
     });
   }
 
   // ---------------------------------------------------------------- 可用性（G32–G34）
 
-  /** features.flags['agent.entry.visible']（缺省可见；只认 false 为关）。 */
+  private static entryOwner(): string {
+    const client: ApiClient | null = AppNetwork.client;
+    const login: AppLogin = AppLogin.shared;
+    return AgentEntryConfirmation.owner(AppAgent.envName(), String(AppRouting.shared.privacyState),
+      client === null ? null : client.captureScope(), login.sessionState(), login.phoneBinding.generation());
+  }
+
+  /** 正式入口只接受当前会话确认的配置。 */
   static entryVisible(): boolean {
     const forced: boolean | null = AgentVariant.entryVisibleOverride();
     if (forced !== null) {
       return forced as boolean;
     }
     const store: ConfigStore | null = AppClientCore.shared.config;
-    return AgentEntryVisibility.fromFeatures(store === null ? null : store.value('features'));
+    return AppAgent.entryConfirmation.visible(store, AppAgent.entryOwner());
   }
 
   /** config.agent.enabled（缺省可用；只认 false 为关）。 */
@@ -453,8 +459,16 @@ export class AppAgent {
    * 每次状态同步（AppRouting.stateChanged、Config 变化、回到 Agent Tab）：按 AgentSyncPolicy 判定——身份变了或配置可用性变了就在同步出口作废旧控制器
    * （关连接、取消所属请求），并按此刻身份与配置重建（关闭时重建成「未开放」，R1-07）；身份变更流程在途时只作废、不重建（R1-03）。
    */
+  private syncEntry(): void {
+    AppAgent.entryConfirmation.sync(AppClientCore.shared.config, AppAgent.entryOwner());
+    ShellState.shared.agentEntryVisible = AppAgent.entryVisible();
+    AgentEntryVisibility.shared.refresh();
+    this.model.unavailableBuild = !this.available();
+  }
+
   sync(): void {
     const now: AgentIdentity = this.identityNow();
+    this.syncEntry();
     const old: AgentController | null = this.current;
     const action: string = AgentSyncPolicy.decide(old === null ? null : old.boundIdentity.key, this.builtAvailable, now.key,
       this.available(), this.identityChange.active, this.livePage !== 0, AppConfig.environment() !== undefined);

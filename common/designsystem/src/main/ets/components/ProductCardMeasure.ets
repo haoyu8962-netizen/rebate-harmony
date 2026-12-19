@@ -1,6 +1,7 @@
 import { CouliInteraction, CouliSpacing } from '../CouliMetrics';
 import { CouliFontWeight, CouliTypography } from '../CouliTypography';
-import { CardAmountMask, RebateTagContent } from '../format/PriceModels';
+import { BuyButtonModel, CardAmountMask, RebateTagContent } from '../format/PriceModels';
+import { LARGE_TEXT_SCALE } from '../logic/TextScale';
 import { PriceTerms } from '../format/PriceTerms';
 import { ProductCardData } from './ProductCard';
 
@@ -30,6 +31,30 @@ export class ProductCardMeasure {
    */
   static gridMinColumn(ui: UIContext, items: ProductCardData[], scale: number): number {
     return ProductCardMeasure.contentWidth(ui, items, scale);
+  }
+
+  /** 搜索只改变排布，长金额、窄屏和大字号退回横排。CTA 和主价不能被压成半行。 */
+  static searchGridFits(ui: UIContext, items: ProductCardData[], width: number, scale: number): boolean {
+    if (items.length === 0 || width < 360 || scale > LARGE_TEXT_SCALE) {
+      return false;
+    }
+    const inner: number = (width - 2 * CouliSpacing.space4 - CouliSpacing.space3) / 2 - 2 * CouliSpacing.space2;
+    for (const d of items) {
+      const quote: boolean = d.quoteOnButton();
+      const action: string = quote ? d.rebate.text : BuyButtonModel.stateLabel(d.buyState, d.buttonBase(),
+        d.retryText, d.rebate, d.amountHidden, 'list');
+      const button: number = ProductCardMeasure.text(ui, action, CouliTypography.footnote.size,
+        CouliFontWeight.semibold) * scale + 2 * CouliSpacing.space4;
+      const price: number = ProductCardMeasure.text(ui, d.price.mainLabel + ' ' + d.price.mainAmount,
+        CouliTypography.body.size, CouliFontWeight.bold) * scale;
+      const token: number = ProductCardMeasure.text(ui, d.couponToken, CouliTypography.caption.size,
+        CouliFontWeight.regular) * scale + 2 * CouliSpacing.space2;
+      const other: number = quote ? token : ProductCardMeasure.gridMinColumn(ui, [d], scale);
+      if (Math.ceil(Math.max(button, price, other)) + 2 > inner) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** 一组卡里「不能拆的内容」的最大宽度（vp，向上取整 + 2 的余量）。 */

@@ -6,7 +6,7 @@ import {
   FundPageFactory, ApiClient, ApiClientWalletPort, ApiOutcome, ApiRequest, ApiResult, AppConfig, SessionIdentity, WalletSessionReconciler, ClientEvents,
   ClipboardController,
   ConfigStore, CouliPreferences, FileSlot, OrderCacheStore,
-  OrderPendingMark, PendingKeyRecord, RealNameRemote, RouteDestination,
+  LaborRemote, OrderPendingMark, PendingKeyRecord, RealNameRemote, RouteDestination,
   RouteTable, TransportFailure, WalletApiPort, WalletCacheCleaner, WalletConfigPort, WalletController, WalletDeps,
   WalletHelpLink, WalletJson, WalletRecord, WalletSession, WalletStaleCache,
   WithdrawInputBackend, WithdrawInputDraft
@@ -346,6 +346,8 @@ export class AppWallet {
     d.account = (): string | null => AppWallet.account();
     d.config = this.config;
     d.contract = BuildVariant.walletContract();
+    d.labor = (owner: () => boolean): LaborRemote =>
+      new LaborRemote(this.api, owner, this.session.readGate.sendAllowed, this.session.laborGate.sendAllowed);
     // 实名提交的真实接口（Debug 假服务打开时 contract 优先）。同意 version：legal.privacy.version，取不到回落包内版本（与个性化同意同一对，D10-1033 ②）。
     d.realname = new RealNameRemote(this.api, (): number | null => AppMe.legalPrivacyVersion(), (): number | null => {
       const bundled: number = Number.parseInt(BundledLegal.PRIVACY_POLICY_VERSION, 10);

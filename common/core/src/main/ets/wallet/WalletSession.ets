@@ -68,20 +68,18 @@ export class ApiClientWalletPort implements WalletApiPort {
   }
 }
 
-/**
- * Debug 假服务实现的实名提交，与契约里还没有的劳务协议接口（G02，标「需契约」）：手写的待定 operation，不进生成的 ApiOperations；
- * Release 构建为 null（劳务页置灰、不发任何请求；实名走 RealNamePort）。结果用 ApiResult 表达（成功 / 业务错误 / 网络错误），与真实接口同一种分流。
- * TODO(N-32)：契约补上 GET /v1/me/labor-agreement、POST /v1/me/labor-agreement/sign 后劳务改为真实接口。
- */
-export interface WalletContractPort {
-  /** submitRealname：姓名、身份证号；签名，带 Idempotency-Key（04 §6.1、BR-ID-25）。同意记录在假服务里与提交一起发生。 */
-  submitRealname(name: string, idNo: string): Promise<ApiResult>;
-
+/** 同一界面使用相同的已核对文本模型。正式协议走 LaborRemote。 */
+export interface LaborAgreementPort {
   /** getLaborAgreement：{version, text, text_sha256, need_sign}（04 §6.1）。 */
   getLaborAgreement(): Promise<ApiResult>;
 
   /** signLaborAgreement：{version, text_sha256, agreed: true}；sha256 原样回传服务端给的值。 */
   signLaborAgreement(version: string, textSha256: string): Promise<ApiResult>;
+}
+
+/** 仅调试假服务同时提供实名与协议，正式请求各走自己的接口。 */
+export interface WalletContractPort extends LaborAgreementPort {
+  submitRealname(name: string, idNo: string): Promise<ApiResult>;
 }
 
 /** 实名提交的真实接口（生产：RealNameRemote；测试：同一个实现或脚本端口）。 */

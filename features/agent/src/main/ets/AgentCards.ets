@@ -6,8 +6,8 @@ import {
 } from 'core';
 import {
   AiLabel, BuyButtonState, CouliButton, CouliButtonSize, CouliButtonVariant, CouliChip, CouliChipTone, CouliColors, CouliFocus,
-  CouliFontScale, CouliIcon, couliSymbol, CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography, MatchBadge,
-  PriceTerms, ProductCard, ProductCardData, ProductCardVariant, ProductGridLayout
+  CouliIcon, couliSymbol, CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography,
+  PriceTerms, ProductCard, ProductCardData, ProductCardVariant
 } from 'designsystem';
 import { AgentScreenPort } from './AgentScreenModel';
 
@@ -188,7 +188,6 @@ export struct AgentChipRow {
 export struct AgentProductItem {
   @Param item: AgentProductView | undefined = undefined;
   @Param port: AgentScreenPort | undefined = undefined;
-  @Param grid: boolean = false;
   @Param disabled: boolean = false;
 
   private data(): ProductCardData {
@@ -197,11 +196,26 @@ export struct AgentProductItem {
       return new ProductCardData();
     }
     const d: ProductCardData = p.productCard(this.item.json as Record<string, Object>);
+    d.agentMatch = this.matchText();
+    d.agentSpec = this.specText();
+    d.agentUnconfirmed = this.item.json['match_tag'] === 'spec_unconfirmed';
+    if (d.platformCode === 'taobao' && this.item.json['shop_type'] === 'tmall') {
+      d.platformCode = 'tmall';
+    }
+    const name: string = p.text('platform.tag.' + d.platformCode);
+    if (name.length > 0) {
+      d.platformLabel = name;
+    }
     if (this.item.buy === null && d.buyState === BuyButtonState.NORMAL) {
       // 没有购买票据（【停止】过的这一轮、没有 link_id）：按钮置灰，不给可点的入口（R1-03）。
       d.buyState = BuyButtonState.DISABLED;
     }
     return d;
+  }
+
+  private adText(): string {
+    const label: Object | null | undefined = this.item?.json['ad_label'];
+    return typeof label === 'string' ? label as string : '';
   }
 
   private matchText(): string {
@@ -222,8 +236,7 @@ export struct AgentProductItem {
       Column() {
         ProductCard({
           data: this.data(),
-          variant: this.grid ? ProductCardVariant.GRID : ProductCardVariant.AI,
-          // 网格项同样画购买按钮（R1-13：layout=grid 也要能直接购买，03 §7.4）。
+          variant: ProductCardVariant.AI,
           showBuy: true,
           // FU-HM-A11Y-10：AI 卡整卡可点（信息区是按钮，读屏双击即打开）；外层不再挂裸 .onClick。
           openable: true,
@@ -242,13 +255,12 @@ export struct AgentProductItem {
         })
       }
       .width('100%')
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(CouliSpacing.space2), cross: LengthMetrics.vp(CouliSpacing.space1) } }) {
-        if (this.matchText().length > 0) {
-          MatchBadge({ text: this.matchText() })
-        }
-        if (this.specText().length > 0) {
-          MatchBadge({ text: this.specText() })
-        }
+      if (this.adText().length > 0) {
+        Text(this.adText())
+          .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
+          .padding({ left: CouliSpacing.space1, right: CouliSpacing.space1 })
+          .backgroundColor(CouliColors.backgroundMuted)
+          .borderRadius(CouliRadius.tag)
       }
       if (this.item !== undefined && this.item.couponGone) {
         Text(this.port?.text('agent.draft.coupon_gone') ?? '')
@@ -353,22 +365,6 @@ export struct AgentCardItem {
   @Param view: AgentCardView | undefined = undefined;
   @Param port: AgentScreenPort | undefined = undefined;
   @Param disabled: boolean = false;
-  /** 卡片可用宽度（vp，onAreaChange 更新）与字号：layout=grid 按商品数量、宽度、字号定列数（R1-13）。 */
-  @Local areaWidth: number = 0;
-  @Local fontScale: CouliFontScale = CouliFontScale.shared();
-
-  aboutToAppear(): void {
-    CouliFontScale.attach(this.getUIContext());
-  }
-
-  private gridColumns(): number {
-    const v: AgentCardView | undefined = this.view;
-    if (v === undefined || v.layout !== 'grid') {
-      return 1;
-    }
-    return ProductGridLayout.columns(v.products.length, this.areaWidth, this.fontScale.scale);
-  }
-
   private t(key: string): string {
     return this.port?.text(key) ?? '';
   }
@@ -415,23 +411,12 @@ export struct AgentCardItem {
           .width('100%')
       } else if (this.view.card.type === AgentCardType.PRODUCT_LIST || this.view.card.type === AgentCardType.REBATE_QUOTE) {
         Column({ space: CouliSpacing.space3 }) {
-          // layout=grid：两列网格（1 件、窄屏、字号放大时单列）；list / 单商品卡：一列（R1-13）。
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(CouliSpacing.space3),
-            cross: LengthMetrics.vp(CouliSpacing.space3) } }) {
-            ForEach(this.view.products, (p: AgentProductView, i: number) => {
-              Column() {
-                AgentProductItem({ item: p, port: this.port, grid: this.view?.layout === 'grid', disabled: this.disabled })
-              }
-              .width(this.gridColumns() === 1 ? '100%' : 'calc(50% - 6vp)')
-            }, (p: AgentProductView, i: number) => String(i) + ':' + JSON.stringify(p.json['card_id']) + ':'
-              + JSON.stringify(p.json['link_id']) + ':' + JSON.stringify(p.json['availability']) + ':'
-              + String(p.buy !== null))
-          }
-          .width('100%')
-          .onAreaChange((_old: Area, now: Area) => {
-            this.areaWidth = now.width as number;
-            CouliFontScale.refresh();
-          })
+          // 旧消息仍能解码，所有商品一律按原顺序排成一列。
+          ForEach(this.view.products, (p: AgentProductView) => {
+            AgentProductItem({ item: p, port: this.port, disabled: this.disabled })
+          }, (p: AgentProductView, i: number) => String(i) + ':' + JSON.stringify(p.json['card_id']) + ':'
+            + JSON.stringify(p.json['link_id']) + ':' + JSON.stringify(p.json['availability']) + ':'
+            + String(p.buy !== null))
           if (this.view.lines.length > 0) {
             AgentCardFrame() {
               this.lines(this.view as AgentCardView)

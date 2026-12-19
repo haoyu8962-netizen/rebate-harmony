@@ -8,7 +8,7 @@ import {
 } from 'core';
 import {
   AgreementCheckRow, CodeCellLayout, CouliAnnounce, CouliButton, CouliButtonSize, CouliLayout, CouliButtonVariant, CouliColors, CouliDialog, CouliDialogLink, CouliDialogOptions, CouliFocus,
-  CouliFocusReturn, CouliFontScale, CouliFontWeight, CouliIcon, CouliInteraction, CouliRadius, CouliSpacing,
+  CouliFocusReturn, CouliFontScale, CouliFontWeight, CouliFormat, CouliIcon, CouliInteraction, CouliRadius, CouliSpacing,
   CouliTextModifier, CouliToast, CouliTypography, KeyboardRevealInput, TABULAR_FEATURE, keyboardRevealOffset
 } from 'designsystem';
 import { BrandMark, BrandMarkVariant } from 'designsystem/Brand';
@@ -87,6 +87,7 @@ export class LoginPageConfig {
   oauth: OAuthLoginService | null = null;
   /** 首屏视图模型，官方组件与布局在视觉闸后接入。 */
   quickLogin: QuickLoginFlow | null = null;
+  rewardFen: () => number | null = (): number | null => null;
   private phoneFlow: LoginPageFlow | null = null;
 
   get pageFlow(): LoginPageFlow {
@@ -224,6 +225,8 @@ export struct LoginView {
   @Local fontScale: CouliFontScale = CouliFontScale.shared();
   /** 验证码格子行的可用宽度（vp；onAreaChange 测得前为 0，按设计稿格宽）。 */
   @Local codeAreaWidth: number = 0;
+  @Local pendingCode: string = '';
+  @Local rewardText: string = '';
   private active: boolean = false;
   private shownConfirm: AgreementConfirmKeys | null = null;
   private shownFeedback: SendCodeOutcome | null = null;
@@ -265,12 +268,22 @@ export struct LoginView {
     this.scheduleReveal();
   };
 
+  private syncInvite(): void {
+    this.pendingCode = this.config.pendingInviteRow?.code ?? '';
+    const amount = this.pendingCode ? this.config.rewardFen() : null;
+    this.rewardText = amount !== null ? this.fmt('invite.reward.tip', 'amount', CouliFormat.money(amount)) : '';
+  }
+
   aboutToAppear(): void {
+    this.syncInvite();
     CouliFontScale.attach(this.getUIContext());
     this.active = true;
     this.model.now = this.config.clock();
     this.config.systemBack = (): boolean => this.systemBack();
-    this.config.pageShown = (): void => this.refreshTimers();
+    this.config.pageShown = (): void => {
+      this.syncInvite();
+      this.refreshTimers();
+    };
     if (this.config.sessionExpired) {
       setTimeout(() => {
         CouliToast.show(this.getUIContext(), this.t(LoginKeys.SESSION_EXPIRED));
@@ -1182,6 +1195,36 @@ export struct LoginView {
   }
 
   @Builder
+  pendingInvite() {
+    if (this.pendingCode.length > 0 && !this.config.restricted) {
+      Column({ space: CouliSpacing.space1 }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween }) {
+          Text(this.fmt('login.pending_invite', 'code', this.pendingCode))
+            .id('login_pending_invite')
+            .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+          CouliButton({
+            text: this.t('login.pending_invite.remove'), buttonId: 'login_remove_invite',
+            variant: CouliButtonVariant.TEXT, disabled: this.model.sending || this.model.submitting || this.model.oauthBusy,
+            onTap: () => {
+              if (this.config.pendingInviteRow?.code === this.pendingCode) {
+                this.config.removePendingInvite();
+              }
+              this.syncInvite();
+            }
+          })
+        }
+        if (this.rewardText) {
+          Text(this.rewardText)
+            .id('login_invite_reward')
+            .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.brandEmphasis))
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  @Builder
   phoneStep() {
     // FU-LOGIN-KEYBOARD-AVOID（整轮 C3 / 单跑定位，LKA_DIAG）：200% 字号下手机号框上沿到【获取验证码】下沿约 403vp，键盘上方可视区
     // 只有约 408vp，保输入框整块可见时按钮离键盘只剩约 5vp。键盘弹起时把输入框下方的竖向间距 space5 → space2（两段共省 24vp；品牌块下补 space3，品牌块到输入框仍 20vp）；
@@ -1209,6 +1252,7 @@ export struct LoginView {
       // 键盘弹起时列间距收到 space2，这里补回 space3，品牌块到手机号框仍是 20vp：只收紧输入框下方两段，避免先按宽布局滚到
       // 输入框顶贴可视区顶、再收紧时框顶被裁出可视区（评审 r4 S3-1）。
       .margin({ top: CouliSpacing.space4, bottom: this.model.keyboardShown ? CouliSpacing.space3 : 0 })
+      this.pendingInvite()
       this.phoneField()
       this.agreementRow()
       CouliButton({

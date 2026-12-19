@@ -23,6 +23,10 @@ import { AppLogin } from '../login/AppLogin';
 import { AppBindPhonePage, AppLoginPage, destinationReadonly } from '../login/LoginPages';
 import { AppExternalPage, AppWebPage, destinationUrl } from '../web/WebPages';
 import { AppProductPage, AppSearch, AppSearchPage } from '../search/AppSearch';
+import { DiscoveryPage } from '../discovery/DiscoveryPage';
+import { InvitePage } from '../invite/InvitePage';
+import { AppShareHubPage } from '../share/ShareHubPage';
+import { AppProductSharePage } from '../share/SharePages';
 import { AuthManagePage } from '../trade/AuthManagePage';
 import { AppClipboard } from '../clipboard/AppClipboard';
 import { AppOrders } from '../orders/AppOrders';
@@ -58,6 +62,7 @@ const RETRY_KEY: string = 'external_page.retry';
 const SETTINGS_ROUTE: string = 'Settings';
 const SEARCH_ROUTE: string = 'Search';
 const PRODUCT_DETAIL_ROUTE: string = 'ProductDetail';
+const PRODUCT_SHARE_ROUTE: string = 'ProductShare';
 const AUTH_MANAGE_ROUTE: string = 'AuthManage';
 const ORDER_DETAIL_ROUTE: string = 'OrderDetail';
 
@@ -182,12 +187,23 @@ struct RootPage {
     } else if (name === RoutePolicy.BIND_PHONE) {
       // 绑手机页（APP-05b）。
       AppBindPhonePage()
+    } else if (name === 'InviteBackfill' || name === 'InviteLink') {
+      InvitePage({ param: param })
     } else if (name === SEARCH_ROUTE) {
       // 搜索页（APP-06a）。参数只认 Router 放进来的 RouteDestination（q、platform）。
       AppSearchPage({ param: param })
     } else if (name === PRODUCT_DETAIL_ROUTE) {
       // 商品详情（APP-06a）：platform、product_key、item_ref。
       AppProductPage({ param: param })
+    } else if (name === 'HotRankList') {
+      DiscoveryPage({ ranking: true, param: param })
+    } else if (name === 'Favorites') {
+      DiscoveryPage({ ranking: false, param: param })
+    } else if (name === 'ShareHub') {
+      AppShareHubPage()
+    } else if (name === PRODUCT_SHARE_ROUTE) {
+      // 分享商品（APP-13s / HM-10s）：platform、product_key、link_id?。契约 since 仍为 null，只在 Debug 路由可用性覆盖打开时可达。
+      AppProductSharePage({ param: param })
     } else if (name === ORDER_DETAIL_ROUTE) {
       // 订单详情（APP-08）：order_id。
       AppOrderDetailPage({ param: param })

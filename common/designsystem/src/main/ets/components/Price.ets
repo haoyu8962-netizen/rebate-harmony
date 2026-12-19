@@ -3,7 +3,7 @@ import { CouliColors } from '../CouliColors';
 import { CouliInteraction, CouliRadius, CouliSpacing, CouliFocus } from '../CouliMetrics';
 import { CouliFontWeight, CouliTextStyle, CouliTypography } from '../CouliTypography';
 import {
-  BuyButtonModel, BuyButtonState, PresaleDisplay, PriceTagContent, PriceTagModel, RebateKind, RebateTagContent, RebateTagModel
+  BuyButtonModel, BuyButtonState, BuyContext, PresaleDisplay, PriceTagContent, PriceTagModel, RebateKind, RebateTagContent, RebateTagModel
 } from '../format/PriceModels';
 import { PriceTerms } from '../format/PriceTerms';
 import { CouliButton, CouliButtonSize, CouliButtonVariant, CouliChip } from './Basics';
@@ -411,7 +411,7 @@ export struct BuyButton {
   build() {
     CouliButton({
       text: this.label(),
-      variant: CouliButtonVariant.PRIMARY,
+      variant: this.context === BuyContext.AGENT ? CouliButtonVariant.AGENT_BUY : CouliButtonVariant.PRIMARY,
       buttonSize: this.compact ? CouliButtonSize.COMPACT : CouliButtonSize.REGULAR,
       loading: this.state === BuyButtonState.LOADING,
       disabled: this.state === BuyButtonState.DISABLED || this.state === BuyButtonState.RETRY_LATER,

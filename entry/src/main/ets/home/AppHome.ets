@@ -197,12 +197,24 @@ class CardTexts implements ProductCardTexts {
   }
 }
 
+/** 首页、分享摘要与只读清单共用商品映射、平台状态和文案来源，不执行购买。 */
+export class ReadOnlyCardPresenter {
+  static readonly shared: ReadOnlyCardPresenter = new ReadOnlyCardPresenter();
+  private readonly texts: CardTexts = new CardTexts();
+
+  productCard(json: Record<string, Object>): ProductCardData {
+    const d: ProductCardData = ProductCardMapper.fromCardWithStatus(json, this.texts, false,
+      (platform: string): string => AppTrade.shared.platformStatus(platform));
+    d.imageUrl = d.imageUrl.length > 0 ? BuildVariant.homeImage(d.imageUrl) : d.imageUrl;
+    return d;
+  }
+}
+
 /**
  * 首页页面的执行出口：Core 的 HomeTicketPort（只按渲染时的票据找控制器并比较，不转交新控制器，公告关闭按票据核对后才落盘，R1-01/02）
  * 加上本端的商品卡映射、图片地址与【问 AI】。首页与 HomePreview（Debug）各用一份，控制器来源与是否落盘不同。
  */
 export class HomeControllerPort implements HomeScreenPort {
-  private readonly texts: CardTexts = new CardTexts();
   private readonly core: HomeTicketPort;
 
   constructor(core: HomeTicketPort) {
@@ -265,10 +277,7 @@ export class HomeControllerPort implements HomeScreenPort {
   }
 
   productCard(json: Record<string, Object>): ProductCardData {
-    const d: ProductCardData = ProductCardMapper.fromCardWithStatus(json, this.texts, false,
-      (platform: string): string => AppTrade.shared.platformStatus(platform));
-    d.imageUrl = d.imageUrl.length > 0 ? BuildVariant.homeImage(d.imageUrl) : d.imageUrl;
-    return d;
+    return ReadOnlyCardPresenter.shared.productCard(json);
   }
 
   askAi(): void {

@@ -44,7 +44,7 @@ function platformText(key: string, platform: string): string {
 
 /**
  * 待跟单卡「订单同步中」（设计稿 ProductPendingTrack / ProductPendingTrackDecided；BR-ATTR-21、BR-ID-13 细则）：
- * 标题 + 说明（{platform_name}）+「未跟单？去找回」（show_claim_entry=true 时）+ 右上关闭（读屏「关闭订单同步提示」，48vp）；
+ * 标题 + 说明（{platform_name}）+「订单帮助」（show_claim_entry=true 时）+ 右上关闭（读屏「关闭订单同步提示」，48vp）；
  * 通知行（已登录且通知从未决定过）：perm.push.card_hint +【开启通知】，只有用户点了才弹系统框。不显示任何推算的时长。
  */
 @ComponentV2

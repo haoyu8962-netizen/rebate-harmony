@@ -30,7 +30,7 @@ export class DraftOrderTexts implements OrderTexts {
 /** 订单页的文案键（三端同名；契约已有的直接取，其余在草稿表）。 */
 export class OrderKeys {
   static readonly TITLE: string = 'order_list.title';
-  static readonly CLAIM_ENTRY: string = 'order_list.claim_entry';
+  static readonly CLAIM_ENTRY: string = 'order_list.help';
   static readonly SCOPE_SELF: string = 'order_list.scope.self';
   static readonly SCOPE_SHARE: string = 'order_list.scope.share';
   static readonly SEARCH_LABEL: string = 'order_list.search.label';

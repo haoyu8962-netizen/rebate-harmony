@@ -52,6 +52,17 @@ export class DeepLinkParser {
     }
     let name: string;
     if (scheme === 'https') {
+      // 只对已经验证的 HTTPS 域接受邀请落地页，不扩大自定义 scheme 的路径或主机范围。
+      if (path.startsWith('/i/') && DeepLinkParser.containsIgnoreCase(config.hosts, authority)) {
+        const code = path.substring(3).toUpperCase();
+        const spec = routes('InviteLink');
+        if (!spec || !/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(code) || match[4] !== undefined) {
+          return null;
+        }
+        const args: Record<string, Object> = {};
+        args['code'] = code;
+        return DeepLinkParser.valid(args, spec) ? new RouteRequest('InviteLink', args, RouteSource.DEEPLINK) : null;
+      }
       if (!DeepLinkParser.containsIgnoreCase(config.hosts, authority) || !path.startsWith('/r/')) {
         return null;
       }
