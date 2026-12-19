@@ -41,10 +41,14 @@ export class AgentMaterial {
         labels.push(label);
       }
     }
+    if (labels.length === 0) {
+      const price = new Map<string, string>();
+      price.set('amount', money(fen));
+      return AgentDraftTexts.format('agent.draft.material.plain', price);
+    }
     const variables: Map<string, string> = new Map<string, string>();
     variables.set('amount', money(fen));
     variables.set('conditions', labels.join(' + '));
-    return AgentDraftTexts.format(labels.length > 0 ? 'agent.draft.material.conditional' : 'agent.draft.material.plain',
-      variables);
+    return AgentDraftTexts.format('agent.draft.material.conditional', variables);
   }
 }

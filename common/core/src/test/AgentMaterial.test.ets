@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { AgentJsonObject, AgentMaterial } from '../../Index';
+import { AgentDraftTexts, AgentJsonObject, AgentMaterial } from '../../Index';
 
 function sample(conditions: string[], amount: number | null = 2800, ref: boolean = true): AgentJsonObject {
   const product: AgentJsonObject = {};
@@ -24,6 +24,15 @@ function yuan(amount: number): string {
 
 export default function agentMaterialTest(): void {
   describe('AgentMaterial', () => {
+    it('legacy_snapshot_and_accessibility_labels_resolve_only_to_published_keys', 0, () => {
+      for (const suffix of ['context.order', 'context.product', 'report.title', 'report.reported']) {
+        const key = 'agent.draft.' + suffix;
+        expect(AgentDraftTexts.DRAFTS.has(key)).assertFalse();
+        expect(AgentDraftTexts.has(key)).assertTrue();
+        expect(AgentDraftTexts.text(key).length > 0).assertTrue();
+        expect(AgentDraftTexts.text(key)).assertEqual(AgentDraftTexts.text('agent.' + suffix));
+      }
+    });
     it('price10_keeps_order_and_never_changes_product_or_includes_private_material', 0, () => {
       const card = sample(['88vip', 'taojinbi', 'taolijin']);
       const before = JSON.stringify(card);

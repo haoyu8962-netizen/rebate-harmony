@@ -673,7 +673,7 @@ export struct AgentFeedbackBar {
   build() {
     Row({ space: CouliSpacing.space1 }) {
       if (this.report !== undefined && this.report.reported) {
-        Text(this.t('agent.report.reported'))
+        Text(this.t('agent.draft.report.reported'))
           .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
           .padding({ left: CouliSpacing.space2, right: CouliSpacing.space2, top: 2, bottom: 2 })
           .backgroundColor(CouliColors.backgroundMuted)

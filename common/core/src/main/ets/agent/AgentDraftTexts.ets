@@ -75,16 +75,25 @@ export class AgentDraftTexts {
     return m;
   }
 
-  /** 契约优先（texts.default.json），其次本表；都没有返回空串（不显示原始键）。 */
-  static text(key: string): string {
-    if (key === 'agent.draft.context.order' || key === 'agent.draft.context.product') {
-      return DefaultTexts.text(key.replace('.draft.', '.')) ?? '';
+  /** 旧快照与无障碍定位使用稳定标识。这四个标识只读已发布字典，不保留第二套草稿正文。 */
+  private static published(key: string): string {
+    switch (key) {
+      case 'agent.draft.context.order':
+      case 'agent.draft.context.product':
+      case 'agent.draft.report.title':
+      case 'agent.draft.report.reported':
+        return key.replace('.draft.', '.');
+      default:
+        return key;
     }
-    return DefaultTexts.text(key) ?? AgentDraftTexts.DRAFTS.get(key) ?? '';
+  }
+
+  static text(key: string): string {
+    return DefaultTexts.text(AgentDraftTexts.published(key)) ?? AgentDraftTexts.DRAFTS.get(key) ?? '';
   }
 
   static has(key: string): boolean {
-    return DefaultTexts.text(key) !== undefined || AgentDraftTexts.DRAFTS.has(key);
+    return DefaultTexts.text(AgentDraftTexts.published(key)) !== undefined || AgentDraftTexts.DRAFTS.has(key);
   }
 
   /** 收益卡预估收益下的说明行（R1-15）：「最早预计 11 月结算」+ 逾期时「入账核对中」，用 · 连接；都没有为空串。 */

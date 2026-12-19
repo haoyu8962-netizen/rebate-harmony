@@ -673,7 +673,7 @@ struct AgentReportSheetContent {
     if (this.view !== undefined) {
       Scroll() {
         Column({ space: CouliSpacing.space3 }) {
-          Text(this.t('agent.report.title'))
+          Text(this.t('agent.draft.report.title'))
             .attributeModifier(new CouliTextModifier(CouliTypography.title, CouliColors.textPrimary))
             .accessibilityLevel('yes')
             .accessibilityRole(AccessibilityRoleType.TITLE_BAR)
