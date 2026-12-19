@@ -112,6 +112,11 @@ export class SearchDraftTexts {
     // ---- 缓存降级（BR-PROD-07 降级表「结果顶部显示」）
     m.set('search.stale_notice', '价格可能已变化，下单前以平台为准');
     // ---- Product / A11yFocusProduct
+    // LinkLanding 的占位文案，契约字典优先。
+    m.set('link_landing.failed', '没有加载出商品，请稍后重试');
+    m.set('link_landing.unavailable', '该平台暂不可购买');
+    m.set('link_landing.install', '请安装{platform_name}后再试');
+    m.set('link_landing.copied', '口令已复制，请打开{platform_name}查看');
     m.set('product.title', '商品详情');
     m.set('product.back', '返回');
     m.set('product.ask_ai', '问问 AI');

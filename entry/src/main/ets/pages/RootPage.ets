@@ -27,6 +27,7 @@ import { AppProductPage, AppSearch, AppSearchPage } from '../search/AppSearch';
 import { DiscoveryPage } from '../discovery/DiscoveryPage';
 import { InvitePage } from '../invite/InvitePage';
 import { AppShareHubPage } from '../share/ShareHubPage';
+import { AppLinkLandingPage } from '../share/LinkLandingPage';
 import { AppProductSharePage } from '../share/SharePages';
 import { AuthManagePage } from '../trade/AuthManagePage';
 import { AppClipboard } from '../clipboard/AppClipboard';
@@ -202,6 +203,8 @@ struct RootPage {
       DiscoveryPage({ ranking: false, param: param })
     } else if (name === 'ShareHub') {
       AppShareHubPage()
+    } else if (name === 'LinkLanding') {
+      AppLinkLandingPage({ param: param })
     } else if (name === PRODUCT_SHARE_ROUTE) {
       // 分享商品（APP-13s / HM-10s）：platform、product_key、link_id?。契约 since 仍为 null，只在 Debug 路由可用性覆盖打开时可达。
       AppProductSharePage({ param: param })

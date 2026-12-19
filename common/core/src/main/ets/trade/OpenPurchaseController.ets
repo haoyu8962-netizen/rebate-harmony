@@ -1,4 +1,5 @@
 import { ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
+import { LinkLanding } from '../share/LinkLanding';
 import { SearchApiPort, disableMillisOf } from '../search/SearchController';
 import { BaichuanAdapter, BaichuanAuthResult } from '../tradejump/Baichuan';
 import { CardPatch } from './CardPatch';
@@ -513,6 +514,8 @@ export class OpenPurchaseController {
   private readonly d: PurchaseDeps;
   private readonly keys: OpenAttempt;
   private s: PurchaseState = new PurchaseState();
+  /** 仅用于 LinkLanding。即使链接里含 product_key，也不能转为打开人的商品链接。 */
+  onLandingInvalid: (() => void) | null = null;
   onChange: (state: PurchaseState) => void = (_s: PurchaseState) => {
   };
   /**
@@ -845,6 +848,7 @@ export class OpenPurchaseController {
       path['link_id'] = attempt.linkId;
     }
     const request: ApiRequest = new ApiRequest(attempt.shop ? 'openProductShop' : TradeOperations.OPEN_LINK, path, '', attempt.body);
+    request.fromProductCard = this.onLandingInvalid === null;
     request.idempotencyKey = attempt.key;
     request.owner = owner;
     if (attempt.shop) {
@@ -970,6 +974,10 @@ export class OpenPurchaseController {
   }
 
   private onFailure(failure: ApiResult, attempt: PurchaseAttempt): void {
+    if (failure.code === 30144 && this.onLandingInvalid !== null) {
+      this.onLandingInvalid();
+      return;
+    }
     if (attempt.shop && (failure.code === 30151 || failure.code === 30153)) {
       this.showDialog(OpenPurchaseController.notice('error.' + failure.code, null, false, true, false, attempt.platform));
       return;
@@ -1090,6 +1098,12 @@ export class OpenPurchaseController {
   private patchCard(attempt: PurchaseAttempt, data: Record<string, Object>): void {
     const before: Record<string, Object> = this.latestCard(attempt);
     this.cardBeforeResponse = attempt.card;
+    if (this.onLandingInvalid !== null) {
+      // 只采用 open 新登记的链接和公开报价，禁止向 getProduct 补齐收件人的返利字段。
+      this.updateCard(attempt, (card: Record<string, Object>): Record<string, Object> =>
+        LinkLanding.publicCard(CardPatch.apply(card, data)) ?? card);
+      return;
+    }
     const applied: Record<string, Object> = CardPatch.apply(before, data);
     const unchanged: boolean = CardPatch.sameResult(before, applied);
     const refetch: boolean = !unchanged && (CardPatch.needsRefetch(before, data) || CardPatch.awaitingFill(applied));

@@ -6,3 +6,4 @@ export {
 export {
   ProductShareKeys, ProductShareConfig, ProductShareModel, ProductShareView
 } from './src/main/ets/ProductShareView';
+export { LinkLandingView } from './src/main/ets/LinkLandingView';

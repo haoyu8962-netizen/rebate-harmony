@@ -493,3 +493,4 @@ export { PublicPhotoUrl } from './src/main/ets/share/PublicPhotoUrl';
 
 export { Reverify } from './src/main/ets/me/Reverify';
 export { DataCopies, DataCopyItem, DataCopySaver } from './src/main/ets/me/DataCopies';
+export { LinkLanding } from './src/main/ets/share/LinkLanding';
