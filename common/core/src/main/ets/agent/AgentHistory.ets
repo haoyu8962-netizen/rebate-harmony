@@ -234,7 +234,7 @@ export class AgentHistory {
     o['genericError'] = status === AgentStatus.ERROR;
     o['trace6'] = null;
     o['displayText'] = i.text.length === 0 && status === AgentStatus.CANCELLED ?
-      AgentDraftTexts.text('agent.draft.stopped') : i.text;
+      AgentDraftTexts.text('agent.stopped') : i.text;
     // 历史回复都已结束且有 message_id（role=assistant）：显示【赞】【踩】与举报入口（G28、G29）。
     o['feedbackVisible'] = true;
     o['reportVisible'] = true;

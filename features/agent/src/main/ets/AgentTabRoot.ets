@@ -243,14 +243,14 @@ export struct AgentTabRoot {
     if (ready) {
       Row({ space: CouliSpacing.space1 }) {
         CouliIcon({ name: 'chat', iconSize: 18, color: CouliColors.textPrimary })
-        Text(this.t('agent.draft.new_chat'))
+        Text(this.t('agent.new_chat'))
           .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
       }
       .constraintSize({ minHeight: CouliInteraction.minTouchTarget, minWidth: CouliInteraction.minTouchTarget })
       .padding({ left: CouliSpacing.space2, right: CouliSpacing.space2 })
       .accessibilityGroup(true)
       .accessibilityRole(AccessibilityRoleType.BUTTON)
-      .accessibilityText(this.t('agent.draft.new_chat'))
+      .accessibilityText(this.t('agent.new_chat'))
       .focusable(true)
       .focusBox(CouliFocus.box)
       .onClick(() => {
@@ -267,7 +267,7 @@ export struct AgentTabRoot {
           .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary))
           .width('100%')
         if (this.model.snapshot.examples.length > 0) {
-          Text(this.t('agent.draft.examples_title'))
+          Text(this.t('agent.examples_title'))
             .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
           AgentChipRow({
             chips: this.model.snapshot.examples,
@@ -338,7 +338,7 @@ export struct AgentTabRoot {
       if (!this.atBottom) {
         Row({ space: CouliSpacing.space1 }) {
           CouliIcon({ name: 'chevron-down', iconSize: 16, color: CouliColors.textPrimary })
-          Text(this.t('agent.draft.back_to_bottom'))
+          Text(this.t('agent.back_to_bottom'))
             .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
         }
         .padding({ left: CouliSpacing.space3, right: CouliSpacing.space3 })
@@ -349,7 +349,7 @@ export struct AgentTabRoot {
         .margin({ bottom: CouliSpacing.space3 })
         .accessibilityGroup(true)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
-        .accessibilityText(this.t('agent.draft.back_to_bottom'))
+        .accessibilityText(this.t('agent.back_to_bottom'))
         .focusable(true)
         .focusBox(CouliFocus.box)
         .onClick(() => {
@@ -375,8 +375,8 @@ export struct AgentTabRoot {
           .height(16)
           .color(CouliColors.textSecondary)
       }
-      Text(state === 'failed' && failedText.length > 0 ? failedText : this.t(state === 'none' ? 'agent.draft.history.none' :
-        state === 'failed' ? 'agent.draft.history.failed' : 'agent.draft.history.earlier'))
+      Text(state === 'failed' && failedText.length > 0 ? failedText : this.t(state === 'none' ? 'agent.history.none' :
+        state === 'failed' ? 'agent.history.failed' : 'agent.history.earlier'))
         .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
     }
     .width('100%')
@@ -402,7 +402,7 @@ export struct AgentTabRoot {
         .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
         .textAlign(TextAlign.Center)
       CouliButton({
-        text: this.t('agent.draft.new_chat'),
+        text: this.t('agent.new_chat'),
         variant: CouliButtonVariant.SECONDARY,
         buttonSize: CouliButtonSize.COMPACT,
         buttonId: 'agent-session-new-chat',
@@ -454,7 +454,7 @@ export struct AgentTabRoot {
             });
           }
         })
-        Text(this.t('agent.draft.chip.paste'))
+        Text(this.t('clipboard.paste_hint.agent'))
           .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
         if (ordersChip !== null) {
           AgentChipRow({ chips: [ordersChip as AgentChipTap], disabled: disabled || stop !== null, port: this.model.port })
@@ -465,7 +465,7 @@ export struct AgentTabRoot {
       Row({ space: CouliSpacing.space2 }) {
         TextInput({
           text: this.model.draftConversation === page.conversation ? this.model.draft : '',
-          placeholder: quota ? this.t('agent.draft.quota.input_disabled') : this.t('agent.draft.input_placeholder')
+          placeholder: quota ? this.t('agent.quota.input_disabled') : this.t('agent.input_placeholder')
         })
           .layoutWeight(1)
           .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
@@ -487,7 +487,7 @@ export struct AgentTabRoot {
           })
         if (stop !== null) {
           CouliButton({
-            text: this.t('agent.draft.stop'),
+            text: this.t('agent.stop'),
             variant: CouliButtonVariant.SECONDARY,
             buttonSize: CouliButtonSize.COMPACT,
             buttonId: 'agent-stop',
@@ -497,7 +497,7 @@ export struct AgentTabRoot {
           })
         } else {
           CouliButton({
-            text: this.t('agent.draft.send'),
+            text: this.t('agent.send'),
             variant: CouliButtonVariant.PRIMARY,
             buttonSize: CouliButtonSize.COMPACT,
             disabled: disabled || quota || this.model.draft.trim().length === 0,
@@ -549,7 +549,7 @@ export struct AgentTabRoot {
           EmptyState({
             icon: 'chat',
             title: this.t('error.30501'),
-            message: this.t('agent.draft.unavailable_hint')
+            message: this.t('agent.unavailable_hint')
           })
         } else if (this.model.snapshot.phase === AgentPhase.LOADING) {
           Column() {
@@ -565,7 +565,7 @@ export struct AgentTabRoot {
           ForEach([this.model.snapshot.page], (page: AgentPageTicket) => {
             ErrorState({
               title: this.model.snapshot.loadErrorText,
-              retryText: this.t('agent.draft.retry'),
+              retryText: this.t('state.retry'),
               // R2-06：整页加载（取当前会话 + 历史首页）的【重试】受读取闸门控制。
               retryDisabled: this.model.snapshot.loadRetryDisabled,
               onRetry: () => {
@@ -673,7 +673,7 @@ struct AgentReportSheetContent {
     if (this.view !== undefined) {
       Scroll() {
         Column({ space: CouliSpacing.space3 }) {
-          Text(this.t('agent.draft.report.title'))
+          Text(this.t('agent.report.title'))
             .attributeModifier(new CouliTextModifier(CouliTypography.title, CouliColors.textPrimary))
             .accessibilityLevel('yes')
             .accessibilityRole(AccessibilityRoleType.TITLE_BAR)
@@ -683,7 +683,7 @@ struct AgentReportSheetContent {
             .onAppear(() => {
               CouliFocusReturn.to(this.getUIContext(), ID_REPORT_TITLE);
             })
-          Text(this.t('agent.draft.report.subtitle'))
+          Text(this.t('agent.report.subtitle'))
             .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
           Text(this.view.quote)
             .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
@@ -697,14 +697,14 @@ struct AgentReportSheetContent {
             this.reasonRow(this.view as AgentReportSheetView, reason)
           }, (reason: string) => reason + ':' + String((this.view as AgentReportSheetView).selected === reason))
           if (this.view.inlineError) {
-            Text(this.t('agent.draft.report.reason_error'))
+            Text(this.t('agent.report.reason_error'))
               .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.statusWarningText))
           }
-          TextArea({ text: this.view.supplement, placeholder: this.t('agent.draft.report.supplement') })
+          TextArea({ text: this.view.supplement, placeholder: this.t('agent.report.supplement') })
             .width('100%')
             .height(88)
             .id(ID_REPORT_SUPPLEMENT)
-            .accessibilityText(this.t('agent.draft.report.supplement'))
+            .accessibilityText(this.t('agent.draft.report.supplement_label'))
             .maxLength(this.view.supplementLimit)
             .enabled(!this.view.submitting)
             .onChange((value: string) => {
@@ -714,7 +714,7 @@ struct AgentReportSheetContent {
               }
             })
           CouliButton({
-            text: this.t('agent.draft.report.submit'),
+            text: this.t('agent.report.submit'),
             variant: CouliButtonVariant.PRIMARY,
             fullWidth: true,
             disabled: this.view.selected === null || this.view.submitting || this.actionLimited,

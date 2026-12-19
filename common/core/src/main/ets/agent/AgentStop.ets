@@ -211,7 +211,7 @@ export class AgentCancelPolicy {
     o['closeAtMs'] = closeAt;
     o['statusAtStopRaw'] = statusAtStop;
     if (statusAtStop === 'stopping') {
-      o['displayAtStop'] = AgentDraftTexts.text('agent.draft.stopping');
+      o['displayAtStop'] = AgentDraftTexts.text('agent.stopping');
     }
     o['contentDeliveriesAfterStop'] = contentAfterStop;
     o['lateReducerDeliveries'] = contentAfterStop;

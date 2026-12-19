@@ -607,6 +607,8 @@ export class AgentDeps {
   };
   /** 金额格式化（页面给 DesignSystem 的 CouliFormat.money）。 */
   money: (fen: number) => string = AgentAmount.yuan;
+  listTime: (millis: number, now: number) => string = (millis: number, _now: number): string =>
+    new Date(millis + 8 * 3600000).toISOString().slice(0, 10);
   /** 经 Router 打开（只在用户点击时调用）。 */
   open: (route: string, params: Record<string, Object>, source: RouteSource) => void =
     (_r: string, _p: Record<string, Object>, _s: RouteSource) => {
@@ -1449,7 +1451,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
       return false;
     }
     if (n > AgentController.MAX_INPUT) {
-      this.deps.toast(AgentDraftTexts.text('agent.draft.too_long'));
+      this.deps.toast(AgentDraftTexts.text('agent.too_long'));
       return false;
     }
     if (this.deps.gate.active) {
@@ -1594,13 +1596,13 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
       case AgentStreamEventKind.SEQ_GAP:
         this.streamDiagnostic(turn, (d: AgentStreamDiagnostics): ClientEvent | null =>
           d.gap(event.expected, event.received));
-        // G11、G36：缺号——本条本地结束为 incomplete（显示「连接中断」但不给【重试】），连接保持只等终止帧或断线。
+        // G11、G36：缺号，等待终止帧或断线后拉历史，不给手动重试。
         if (turn.resend) {
           turn.resendState = AgentController.endedAs(turn.resendState, AgentStatus.INCOMPLETE);
         } else {
           turn.state = AgentController.endedAs(turn.state, AgentStatus.INCOMPLETE);
         }
-        turn.error = new AgentErrorView(AgentDraftTexts.text('agent.draft.disconnected'), null, null, null);
+        turn.error = new AgentErrorView(AgentDraftTexts.text('agent.incomplete'), null, null, null);
         this.publish();
         return;
       case AgentStreamEventKind.GAP_TERMINAL: {
@@ -1859,7 +1861,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
       turn.error = new AgentErrorView(AgentController.errorText(30506, turn.traceId),
         new AgentRetryTap(turn.run, AgentRetryMode.SAME), null, null);
     } else if (s.status === AgentStatus.DISCONNECTED) {
-      turn.error = new AgentErrorView(AgentDraftTexts.text('agent.draft.disconnected'),
+      turn.error = new AgentErrorView(AgentDraftTexts.text('agent.disconnected'),
         new AgentRetryTap(turn.run, this.canReload() ? AgentRetryMode.RECONNECT : AgentRetryMode.SAME), null, null);
     } else if (s.status === AgentStatus.ERROR && s.terminal !== null && s.terminal.event === AgentEvent.ERROR) {
       turn.error = this.streamErrorView(turn, s.terminal.data);
@@ -1940,15 +1942,15 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         params['q'] = v.prefillQ as string;
         const vars: Map<string, string> = new Map<string, string>();
         vars.set('q', v.prefillQ as string);
-        label = AgentDraftTexts.format('agent.draft.search_q', vars);
+        label = AgentDraftTexts.format('agent.search_q', vars);
       } else {
-        label = AgentDraftTexts.text('agent.draft.search');
+        label = AgentDraftTexts.text('agent.search');
       }
       search = new AgentTap(turn.run, '', AgentTapKind.SEARCH, 'Search', params, RouteSource.IN_APP, label);
     }
     // 流内 error 帧没有 trace_id：5xxxx 用本轮响应头的 X-Trace-Id 追加 trace6（R1-07；都没有就不追加）。
     return new AgentErrorView(AgentController.errorText(v.code, turn.traceId), retry, null, search, label,
-      v.searchButton && v.prefillQ !== null ? AgentDraftTexts.text('agent.draft.search_hint') : '');
+      v.searchButton && v.prefillQ !== null ? AgentDraftTexts.text('agent.search_hint') : '');
   }
 
   /**
@@ -2047,7 +2049,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         break;
       case AgentSendAction.TEXT_TOO_LONG:
         if (permit) {
-          this.deps.toast(AgentDraftTexts.text('agent.draft.too_long'));
+          this.deps.toast(AgentDraftTexts.text('agent.too_long'));
         }
         this.removeTurn(turn);
         break;
@@ -2070,7 +2072,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
    */
   private quotaView(turn: Turn, next: string | null): AgentErrorView {
     const search: AgentTap = new AgentTap(turn.run, '', AgentTapKind.SEARCH, 'Search', {}, RouteSource.IN_APP,
-      AgentDraftTexts.text('agent.draft.search'));
+      AgentDraftTexts.text('agent.search'));
     const guest: boolean = this.identity.level !== AgentIdentity.MEMBER;
     let bound: boolean | null = null;
     try {
@@ -2081,21 +2083,21 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     const identity: string = guest ? 'guest' : (bound === true ? 'member_bound' : 'member_unbound');
     const buttons: string[] = AgentQuotaPolicy.buttons(next, identity);
     let up: AgentTap | null = null;
-    let hint: string = AgentDraftTexts.text('agent.draft.quota.member_hint');
+    let hint: string = '';
     if (buttons.indexOf('Login') >= 0) {
       up = new AgentTap(turn.run, '', AgentTapKind.LOGIN, 'Login', {}, RouteSource.IN_APP,
-        AgentDraftTexts.text('agent.draft.login'));
-      hint = AgentDraftTexts.text('agent.draft.quota.guest_hint');
+        AgentDraftTexts.text('agent.login'));
+      hint = AgentDraftTexts.text('agent.quota.guest_hint');
     } else if (buttons.indexOf('BindPhone') >= 0) {
       up = new AgentTap(turn.run, '', AgentTapKind.BIND_PHONE, 'BindPhone', {}, RouteSource.IN_APP,
-        AgentDraftTexts.text('agent.draft.bind_phone'));
-      hint = AgentDraftTexts.text('agent.draft.quota.phone_hint');
+        AgentDraftTexts.text('agent.bind_phone'));
+      hint = AgentDraftTexts.text('agent.quota.phone_hint');
     }
     if (next === AgentQuotaNext.NONE) {
-      hint = AgentDraftTexts.text('agent.draft.quota.member_hint');
+      hint = '';
     }
     return new AgentErrorView(AgentController.errorText(30502, ''), null, null, search,
-      AgentDraftTexts.text('agent.draft.search'), '', up, hint);
+      AgentDraftTexts.text('agent.search'), '', up, hint);
   }
 
   /**
@@ -2110,7 +2112,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     if (turn.state.status !== AgentStatus.DISCONNECTED) {
       turn.state = AgentController.endedAs(turn.state, AgentStatus.DISCONNECTED);
     }
-    turn.error = new AgentErrorView(AgentDraftTexts.text('agent.draft.disconnected'),
+    turn.error = new AgentErrorView(AgentDraftTexts.text('agent.disconnected'),
       new AgentRetryTap(turn.run, this.canReload() ? AgentRetryMode.RECONNECT : AgentRetryMode.SAME), null, null);
     if (this.active === turn) {
       this.active = null;
@@ -2151,7 +2153,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     if (!this.canReload()) {
       if (trigger === AgentReloadTrigger.SEQ_GAP) {
         turn.state = AgentController.endedAs(turn.state, AgentStatus.DISCONNECTED);
-        turn.error = new AgentErrorView(AgentDraftTexts.text('agent.draft.disconnected'),
+        turn.error = new AgentErrorView(AgentDraftTexts.text('agent.disconnected'),
           new AgentRetryTap(turn.run, AgentRetryMode.SAME), null, null);
         this.publish();
       }
@@ -2208,7 +2210,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
           // R3-01：同样交给应用级「AI 同意失效」入口（通常 sharedError 已交过，这里兜底）。
           this.reportConsentLapse();
         }
-        turn.error = new AgentErrorView(AgentDraftTexts.text('agent.draft.disconnected'), null, null, null);
+        turn.error = new AgentErrorView(AgentDraftTexts.text('agent.disconnected'), null, null, null);
         break;
       case AgentReloadAction.RETRY_ONLY:
       case AgentReloadAction.PAUSED:
@@ -2237,7 +2239,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     if (e !== null && (e as AgentHttpResult).code >= 50000 && (e as AgentHttpResult).code <= 59999) {
       return AgentController.errorText((e as AgentHttpResult).code, (e as AgentHttpResult).traceId);
     }
-    return AgentDraftTexts.text('agent.draft.disconnected');
+    return AgentDraftTexts.text('agent.disconnected');
   }
 
   /**
@@ -2299,7 +2301,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         if (turn.reload !== machine) {
           // AI 10004 / 30501 已经同步作废了全部在途工作（含这次重载）。
           if (kind === AgentSharedError.CONSENT) {
-            turn.error = new AgentErrorView(AgentDraftTexts.text('agent.draft.disconnected'), null, null, null);
+            turn.error = new AgentErrorView(AgentDraftTexts.text('agent.disconnected'), null, null, null);
           }
           this.publish();
           return;
@@ -2425,7 +2427,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     if (this.active !== null || this.consentGate !== AgentConsentGate.CLEAR || this.deps.gate.active
       || !this.foregroundNow() || this.serverUnavailable || !this.allowedNow()) {
       // R1-08：实际发包前复核前后台——后台不重发，只留【重试】。
-      turn.error = new AgentErrorView(AgentDraftTexts.text('agent.draft.disconnected'),
+      turn.error = new AgentErrorView(AgentDraftTexts.text('agent.disconnected'),
         new AgentRetryTap(turn.run, this.canReload() ? AgentRetryMode.RECONNECT : AgentRetryMode.SAME), null, null);
       this.publish();
       return;
@@ -3005,7 +3007,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
             this.reportTurn = null;
           }
           if (this.current(entry)) {
-            this.notice = AgentDraftTexts.text('agent.draft.report.toast');
+            this.notice = AgentDraftTexts.text('agent.report.toast');
             this.deps.toast(this.notice);
           }
         } else if (out.failure !== null) {
@@ -3281,7 +3283,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         if (!this.current(entry) || turn.consentReplays >= 1) {
           // 离开后才记录成功：不自动发出，原消息给同键【重试】（用户回来自己点）。
           turn.phase = AgentTurnPhase.FAILED;
-          turn.error = new AgentErrorView(AgentDraftTexts.text('agent.draft.disconnected'),
+          turn.error = new AgentErrorView(AgentDraftTexts.text('agent.disconnected'),
             new AgentRetryTap(turn.run, AgentRetryMode.SAME), null, null);
           this.publish();
           return true;
@@ -3439,7 +3441,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     if (AgentJson.has(c, 'product_key')) {
       return 'agent.draft.context.product';
     }
-    return AgentJson.has(c, 'order_id') ? 'agent.draft.context.order' : 'agent.draft.context.text';
+    return AgentJson.has(c, 'order_id') ? 'agent.draft.context.order' : null;
   }
 
   snapshot(): AgentSnapshot {
@@ -3463,7 +3465,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     s.consentGate = this.consentGate;
     s.consentFailed = this.consentFailed;
     s.examples = this.deps.examples().map((q: string): AgentChipTap => new AgentChipTap(this.serial, this.conversation, q, q));
-    const orders: string = AgentDraftTexts.text('agent.draft.chip.orders');
+    const orders: string = AgentDraftTexts.text('agent.chip.orders');
     s.ordersChip = new AgentChipTap(this.serial, this.conversation, orders, orders);
     s.filingText = this.deps.filingText();
     s.contextLabelKey = this.contextLabel();
@@ -3525,11 +3527,11 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
       return view;
     }
     if (t.stopFlow !== null && t.stopFlow.phase === AgentStopPhase.STOPPING) {
-      view.statusText = AgentDraftTexts.text('agent.draft.stopping');
+      view.statusText = AgentDraftTexts.text('agent.stopping');
     } else if (state.status === AgentStatus.CANCELLED && state.text.length === 0 && state.cards.length === 0) {
-      view.statusText = AgentDraftTexts.text('agent.draft.stopped');
+      view.statusText = AgentDraftTexts.text('agent.stopped');
     } else if (state.status === AgentStatus.LIMITED) {
-      view.statusText = AgentDraftTexts.text('agent.draft.limited');
+      view.statusText = AgentDraftTexts.text('agent.limited');
     }
     if (t.fromHistory && state.status === AgentStatus.ERROR && t.error === null) {
       // 历史 error：通用出错条目（历史没有错误码，不带 trace6、不给重试，G42）。
@@ -3588,28 +3590,28 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
           const action: AgentJsonObject = d['action'] as AgentJsonObject;
           const params: Record<string, Object> = (AgentJson.objectOf(action['params']) ?? {}) as Record<string, Object>;
           rule = new AgentTap(run, c.cardId, AgentTapKind.RULE, action['route'] as string, params, RouteSource.IN_APP,
-            AgentDraftTexts.text('agent.draft.rule.view'));
+            AgentDraftTexts.text('agent.rule.view'));
           break;
         }
         case AgentCardType.ORDER_STATUS: {
           const params: Record<string, Object> = {};
           params['order_id'] = d['order_id'] as string;
           order = new AgentTap(run, c.cardId, AgentTapKind.ORDER, 'OrderDetail', params, RouteSource.IN_APP,
-            AgentDraftTexts.text('agent.draft.order.title'));
+            AgentDraftTexts.text('agent.order.title'));
           break;
         }
         case AgentCardType.AUTH_REQUIRED: {
           const reason: string = d['reason'] as string;
           const params: Record<string, Object> = {};
           let route: string = 'Login';
-          let label: string = AgentDraftTexts.text('agent.draft.login');
+          let label: string = AgentDraftTexts.text('agent.login');
           if (reason === 'bind_phone') {
             route = 'BindPhone';
-            label = AgentDraftTexts.text('agent.draft.bind_phone');
+            label = AgentDraftTexts.text('agent.bind_phone');
           } else if (reason === 'union_auth') {
             route = 'AuthSheet';
             params['platform'] = d['platform'] as string;
-            label = AgentDraftTexts.text('agent.draft.auth.go');
+            label = AgentDraftTexts.text('auth_manage.action.authorize');
           }
           auth = new AgentTap(run, c.cardId, AgentTapKind.AUTH, route, params, RouteSource.IN_APP, label,
             AgentJson.stringOf(d['resume_link_id']));
@@ -3617,7 +3619,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         }
         case AgentCardType.HANDOFF:
           handoff = new AgentTap(run, c.cardId, AgentTapKind.HANDOFF, '', {}, RouteSource.IN_APP,
-            AgentDraftTexts.text('agent.draft.handoff.open'));
+            AgentDraftTexts.text('agent.card.handoff.title'));
           break;
         case AgentCardType.NOTICE: {
           const actions: AgentJsonValue[] = AgentJson.arrayOf(d['actions']) ?? [];
@@ -3690,14 +3692,22 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
         return;
       }
       case AgentCardType.CLAIM_DRAFT: {
-        v.title = AgentDraftTexts.text('agent.draft.claim.title');
+        v.title = AgentDraftTexts.text('agent.card.claim_draft.title');
         v.lines = [this.deps.platformName(d['platform'] as string),
-          AgentDraftTexts.text('agent.draft.claim.order_no') + ' ' + (d['order_no'] as string)];
-        const times: AgentJsonValue[] = AgentJson.arrayOf(d['click_times']) ?? [];
-        for (const t of times) {
-          const iso: string = t as string;
-          v.lines.push(AgentDraftTexts.text('agent.draft.claim.click_time') + ' ' + iso.substring(0, 10) + ' '
-            + iso.substring(11, 16));
+          AgentDraftTexts.text('agent.card.claim_draft.order_no') + ' ' + (d['order_no'] as string)];
+        const times: string[] = [];
+        const now: number = this.deps.clock();
+        for (const t of AgentJson.arrayOf(d['click_times']) ?? []) {
+          const millis: number = Date.parse(t as string);
+          if (Number.isFinite(millis)) {
+            times.push(this.deps.listTime(millis, now));
+          }
+        }
+        if (times.length > 0) {
+          const vars: Map<string, string> = new Map<string, string>();
+          vars.set('platform_name', this.deps.platformName(d['platform'] as string));
+          vars.set('times', times.join('、'));
+          v.lines.push(AgentDraftTexts.format('agent.card.claim_draft.open_times', vars));
         }
         return;
       }
@@ -3711,9 +3721,10 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
       case AgentCardType.AUTH_REQUIRED: {
         const reason: string = d['reason'] as string;
         if (reason === 'union_auth') {
-          const vars: Map<string, string> = new Map<string, string>();
-          vars.set('platform_name', this.deps.platformName(d['platform'] as string));
-          v.lines = [AgentDraftTexts.format('agent.draft.auth.union', vars)];
+          const platform: string = d['platform'] as string;
+          const key: string = platform === 'taobao' ? 'error.30101' :
+            (platform === 'pdd' ? 'error.30111' : '');
+          v.lines = [key.length > 0 ? AgentDraftTexts.text(key) : v.card.fallbackText];
         } else {
           v.lines = [AgentDraftTexts.text(reason === 'bind_phone' ? 'agent.need_phone' : 'agent.need_login')];
         }
@@ -3778,7 +3789,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     const buy: AgentBuyTap | null = linkId === null ? null
       : new AgentBuyTap(run, cardId, itemId, linkId, AgentJson.copy(p), this.cardEpoch);
     const gone: boolean = availability === 'off_shelf' || availability === 'coupon_gone';
-    const refreshText: string = AgentDraftTexts.text('agent.draft.refresh_batch');
+    const refreshText: string = AgentDraftTexts.text('agent.refresh_batch');
     let refresh: AgentChipTap | null = null;
     if (gone) {
       refresh = new AgentChipTap(this.serial, this.conversation, refreshText, refreshText);

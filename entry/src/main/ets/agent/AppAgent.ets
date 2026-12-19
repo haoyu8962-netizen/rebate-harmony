@@ -507,6 +507,9 @@ export class AppAgent {
     deps.masked = (): boolean => AmountMaskStore.shared.hidden;
     deps.subscribeMask = (listener: (hidden: boolean) => void): () => void => AmountMaskStore.shared.subscribe(listener);
     deps.money = (fen: number): string => CouliFormat.money(fen);
+    deps.clock = (): number => AppNetwork.client?.serverNow() ?? Date.now();
+    deps.listTime = (millis: number, now: number): string => millis > now ?
+      CouliFormat.timeListFuture(millis, now) : CouliFormat.timeListPast(millis, now);
     deps.open = (route: string, params: Record<string, Object>, source: RouteSource): void => {
       // 只在用户点击时调用；page_guide 与收益卡按钮的来源是 agent_card（EntryGuard 再按包内 agent_guide 校验、参数必须为空）。
       AppRouting.shared.router.open(RouteRequest.of(route, source, params));
