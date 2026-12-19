@@ -7,5 +7,9 @@ if [[ $# -ne 1 || ! -f "$1" ]]; then
 fi
 dir="$(cd "$(dirname "$0")" && pwd)"
 python3 -B "$dir/../legal/test_bundle.py"
-bash "$dir/release-scan.sh" "$1"
-python3 -B "$dir/../legal/bundle.py" check --env prod --hap "$1"
+python3 -B "$dir/../launch/test_check.py"
+blocked=0
+bash "$dir/release-scan.sh" "$1" || blocked=1
+python3 -B "$dir/../legal/bundle.py" check --env prod --hap "$1" || blocked=1
+python3 -B "$dir/../launch/check.py" --hap "$1" || blocked=1
+exit "$blocked"

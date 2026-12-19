@@ -1,4 +1,4 @@
-import { InviteBackfill, InviteCodeExtractor, InviteField, InviteOptions, MeLevel, RouteDestination } from 'core';
+import { InviteBackfill, InviteCodeExtractor, InviteField, InviteOptions, InviteRoutes, MeLevel, RouteDestination } from 'core';
 import {
   CouliAnnounce, CouliButton, CouliButtonVariant, CouliColors, CouliDialog, CouliDialogOptions,
   CouliLayout, CouliPasteButton, CouliSpacing, CouliTextField, CouliTextModifier, CouliToast,
@@ -14,7 +14,7 @@ import { AppPendingInvite, InvitePass } from './AppPendingInvite';
 
 @ComponentV2
 export struct InvitePage {
-  @Param param: Object = new RouteDestination('InviteBackfill');
+  @Param param: Object = new RouteDestination(InviteRoutes.BACKFILL);
   @Local private value: string = '';
   @Local private message: string = '';
   @Local private login: boolean = false;
@@ -35,7 +35,7 @@ export struct InvitePage {
   aboutToAppear(): void {
     const source = this.param instanceof RouteDestination ? (this.param as RouteDestination).params['source'] : undefined;
     this.login = source === 'login';
-    const link = this.param instanceof RouteDestination && (this.param as RouteDestination).route === 'InviteLink'
+    const link = this.param instanceof RouteDestination && (this.param as RouteDestination).route === InviteRoutes.LINK
       ? (this.param as RouteDestination).params['code'] : undefined;
     const code = typeof link === 'string' ? InviteField.normalize(link) : '';
     if (link !== undefined && !InviteField.isValidCode(code)) {

@@ -1,6 +1,6 @@
 import {
   AppConfig, EnvironmentGate, ExternalPageOptions, PrivacyDecision, PrivacyPromptStage, RouteDestination, RoutePolicy,
-  H5Route, RouteTable, UpdateStatusRaw
+  H5Route, InviteRoutes, RouteTable, UpdateStatusRaw
 } from 'core';
 import {
   CouliColors, CouliFontWeight, CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography
@@ -189,7 +189,7 @@ struct RootPage {
     } else if (name === RoutePolicy.BIND_PHONE) {
       // 绑手机页（APP-05b）。
       AppBindPhonePage()
-    } else if (name === 'InviteBackfill' || name === 'InviteLink') {
+    } else if (InviteRoutes.handles(name)) {
       InvitePage({ param: param })
     } else if (name === SEARCH_ROUTE) {
       // 搜索页（APP-06a）。参数只认 Router 放进来的 RouteDestination（q、platform）。
@@ -258,7 +258,7 @@ struct RootPage {
       AppH5Destination({
         name: name,
         destination: param instanceof RouteDestination ? param as RouteDestination : null,
-        fromForceUpdate: AppUpdate.shared.belowMin && name === 'Agreement'
+        fromForceUpdate: AppUpdate.shared.belowMin && RoutePolicy.FORCE_UPDATE_SECONDARY_ROUTES.indexOf(name) >= 0
       })
     } else if (name === UPGRADE_PROMPT_PAGE || RouteTable.has(name)) {
       RouteStatusPage({ messageKey: name === UPGRADE_PROMPT_PAGE ? 'error.10405' : 'web_page.maintenance' })
