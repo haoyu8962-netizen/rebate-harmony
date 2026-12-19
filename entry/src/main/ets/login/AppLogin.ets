@@ -9,6 +9,7 @@ import {
 } from 'core';
 import { CouliDialog, CouliDialogOptions, CouliToast } from 'designsystem';
 import { BindPhonePageConfig, LoginPageConfig, LoginTexts } from 'auth';
+import { BundledLegal } from '../privacy/BundledLegal';
 import { AppPrivacy } from '../privacy/AppPrivacy';
 import { AppPendingInvite } from '../invite/AppPendingInvite';
 import { AppClientCore } from '../clientcore/AppClientCore';
@@ -291,6 +292,9 @@ export class AppLogin {
     config.showThirdPartySlot = false;
     // 第三方登录（APP-05b）：按钮由适配器决定（Release 微信适配器不可用 → 不显示）。
     config.oauth = this.oauthService();
+    const legal = BundledLegal.versions();
+    service.setPresentedLegal(legal);
+    config.oauth?.setPresentedLegal(legal);
     config.onOAuthLoggedIn = (outcome: OAuthLoginOutcome): void => {
       this.lastProvider = OAuthProvider.WECHAT;
       if (outcome.routeRaw === OAuthLoginRoute.BIND_PHONE_GUIDE) {
@@ -313,6 +317,9 @@ export class AppLogin {
     config.onAgreement = (type: string): void => {
       const params: Record<string, Object> = {};
       params['type'] = type;
+      if (type === 'privacy' || type === 'agreement') {
+        params['version'] = type === 'privacy' ? legal.privacy : legal.agreement;
+      }
       if (restricted) {
         AppRouting.shared.openFromForceUpdatePage(AGREEMENT_ROUTE, params);
       } else {
@@ -344,6 +351,7 @@ export class AppLogin {
         }
       };
       const deps: QuickLoginDeps = new QuickLoginDeps(port, client, service, config.oauth, available, consented);
+      deps.legal = legal;
       deps.restricted = restricted;
       deps.clock = config.clock;
       deps.pageFlow = config.pageFlow;

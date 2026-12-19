@@ -248,7 +248,12 @@ export class OAuthLoginService {
   private readonly client: ApiClient;
   private readonly login: LoginService;
   private readonly adapters: Map<string, ThirdPartyAuthAdapter> = new Map<string, ThirdPartyAuthAdapter>();
-  private readonly legal: LegalVersions;
+  private legal: LegalVersions;
+
+  /** 一次登录页与点开的协议链接使用同一对版本，配置更新只影响下一页。 */
+  setPresentedLegal(versions: LegalVersions): void {
+    this.legal = versions;
+  }
   private readonly delay: (millis: number) => Promise<void>;
   readonly phoneBinding: PhoneBindingState;
   /** 本地授权尝试（观测：submitted / dropped）。 */

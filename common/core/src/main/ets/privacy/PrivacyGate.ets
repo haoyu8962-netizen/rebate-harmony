@@ -153,7 +153,7 @@ export class PrivacyGate {
 
   private readonly store: PrivacyStore;
   private readonly clock: () => number;
-  private readonly bundledPolicyVersion: string;
+  private bundledPolicyVersion: string;
   private stage: PrivacyPromptStage = PrivacyPromptStage.NONE;
   private readonly steps: Map<string, () => void> = new Map<string, () => void>();
   /** 异步的设备注册步骤（APP-03b，DeviceRegistry.register）：兑现 true = 成功；false 或抛错 = 本次失败，按退避重试。 */
@@ -278,10 +278,28 @@ export class PrivacyGate {
     this.stage = this.coldStartStage();
   }
 
+  /** 冷启动读出同环境上次有效的配置后再判断一次；当次已经放行时不因后台刷新突然打断。 */
+  reconcileVersion(version: number): boolean {
+    if (!Number.isSafeInteger(version) || version < 1 || version > 2147483647 ||
+      this.initializedCycle === this.cycle || this.bundledPolicyVersion === String(version)) {
+      return false;
+    }
+    this.bundledPolicyVersion = String(version);
+    const previous = this.stage;
+    this.stage = this.coldStartStage();
+    return this.stage !== previous;
+  }
+
   // ---------------------------------------------------------------- 用户操作
 
   /** 首启弹窗或二次说明点【同意】：记下决定、包内版本与点击时间（BR-ID-12：先本地记录，设备注册成功后上报）。 */
-  agree(now?: number): void {
+  agree(now?: number, presented?: number): void {
+    if (presented !== undefined) {
+      if (!Number.isSafeInteger(presented) || presented < 1 || presented > 2147483647) {
+        return;
+      }
+      this.bundledPolicyVersion = String(presented);
+    }
     const at: number = now ?? this.clock();
     this.store.decisionRaw = PrivacyDecision.CONSENTED;
     this.store.consentedVersion = this.bundledPolicyVersion;

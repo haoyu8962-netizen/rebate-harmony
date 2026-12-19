@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# QA-07 / QA-09。只读核验实际交付包，不签名，不分发。
+set -euo pipefail
+if [[ $# -ne 1 || ! -f "$1" ]]; then
+  echo 'usage: release-preflight.sh path/to/Release.hap' >&2
+  exit 2
+fi
+dir="$(cd "$(dirname "$0")" && pwd)"
+python3 -B "$dir/../legal/test_bundle.py"
+bash "$dir/release-scan.sh" "$1"
+python3 -B "$dir/../legal/bundle.py" check --env prod --hap "$1"

@@ -330,7 +330,12 @@ export class LoginService {
   private readonly client: ApiClient;
   private readonly tokens: SessionTokens;
   private readonly host: LoginHost;
-  private readonly legal: LegalVersions;
+  private legal: LegalVersions;
+
+  /** 一次登录页与点开的协议链接使用同一对版本，配置更新只影响下一页。 */
+  setPresentedLegal(versions: LegalVersions): void {
+    this.legal = versions;
+  }
   private readonly clock: () => number;
   /** 发码截止时间（按规范化号码）。 */
   readonly deadlines: SmsSendDeadlines = new SmsSendDeadlines();

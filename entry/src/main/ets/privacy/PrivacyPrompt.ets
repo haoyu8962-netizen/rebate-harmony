@@ -27,8 +27,7 @@ class PromptLink {
 const FIRST_LINKS: PromptLink[] = [
   new PromptLink(ShellDraftTexts.LINK_PRIVACY_POLICY, AgreementType.PRIVACY),
   new PromptLink(ShellDraftTexts.LINK_USER_AGREEMENT, AgreementType.AGREEMENT),
-  // routes.json 的 Agreement.type 没有「收集清单」，暂开隐私政策（compare-harmony.md 记为差异）。
-  new PromptLink(ShellDraftTexts.LINK_COLLECTION_LIST, AgreementType.PRIVACY),
+  new PromptLink(ShellDraftTexts.LINK_COLLECTION_LIST, AgreementType.COLLECT_LIST),
   new PromptLink(ShellDraftTexts.LINK_SDK_LIST, AgreementType.SDK_LIST)
 ];
 const SECOND_LINKS: PromptLink[] = [

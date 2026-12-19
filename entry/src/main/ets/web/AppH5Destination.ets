@@ -1,9 +1,12 @@
-import { ConfigSnapshot, ConfigStore, H5Route, RouteDestination } from 'core';
+import { ConfigSnapshot, ConfigStore, H5Route, LegalPage, RouteDestination } from 'core';
 import { DefaultTexts } from 'generated';
 import { CouliButton, CouliColors, CouliSpacing, CouliTypography } from 'designsystem';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppNetwork } from '../network/AppNetwork';
 import { AppPrivacy } from '../privacy/AppPrivacy';
+import { AppRouting } from '../routing/AppRouting';
+import { BundledLegal } from '../privacy/BundledLegal';
+import { LocalAgreementPage } from '../privacy/LocalAgreementPage';
 import { AppBridge } from './AppBridge';
 import { AppWebPage } from './WebPages';
 
@@ -51,10 +54,15 @@ export struct AppH5Destination {
   @Param name: string = '';
   @Param destination: RouteDestination | null = null;
   @Param fromForceUpdate: boolean = false;
+  @Local offline: LegalPage | null = null;
   @Local target: H5Route | null = null;
   private unsubscribe: (() => void) | null = null;
 
   aboutToAppear(): void {
+    this.offline = BundledLegal.offline(this.name, this.destination, AppRouting.shared.privacyState);
+    if (this.offline !== null) {
+      return;
+    }
     const store: ConfigStore | null = AppClientCore.shared.config;
     if (store !== null) {
       this.unsubscribe = store.subscribe((_snapshot: ConfigSnapshot): void => this.refresh(store));
@@ -89,7 +97,9 @@ export struct AppH5Destination {
   }
 
   build() {
-    if (this.target !== null && this.target.url.length > 0) {
+    if (this.offline !== null) {
+      LocalAgreementPage({ page: this.offline })
+    } else if (this.target !== null && this.target.url.length > 0) {
       AppWebPage({ url: this.target.url, route: this.name, fromForceUpdate: this.fromForceUpdate })
     } else if (this.target !== null && this.target.maintenance) {
       RouteStatusPage()
