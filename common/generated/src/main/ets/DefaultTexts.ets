@@ -1,13 +1,23 @@
 // 生成物，禁止手改；来源 contract.lock（tools/codegen/gen.py 生成）
 
 // 包内默认文案：contracts/texts.default.json。同一份快照也原样复制到 resources/rawfile/texts.default.json，
-// 供以后运行时热替换；这里用常量表，单测不需要 Context。两者由 gen.py 同时产出、--check 保证一致。
+// 运行时由客户端装配已核对过的配置与字典。默认表和兜底表独立不变，两者由 gen.py 同时产出。
 
 export class DefaultTexts {
   private static readonly texts: Map<string, string> = DefaultTexts.buildTexts();
   private static readonly fallbacks: Map<string, string> = DefaultTexts.buildFallbacks();
 
+  private static overrides: Map<string, string> = new Map<string, string>();
+
+  static setOverrides(texts: Map<string, string>): void {
+    DefaultTexts.overrides = new Map<string, string>(texts);
+  }
+
   static text(key: string): string | undefined {
+    return DefaultTexts.overrides.get(key) ?? DefaultTexts.bundled(key);
+  }
+
+  static bundled(key: string): string | undefined {
     return DefaultTexts.texts.get(key);
   }
 

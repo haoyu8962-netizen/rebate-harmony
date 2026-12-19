@@ -8,6 +8,7 @@ export {
 } from './ConfigStore';
 export { AsyncEventSink, EventSink, TrackerQueue, UploadTicket } from './TrackerQueue';
 export { ApiEventSink } from './ApiEventSink';
+export { RemoteTexts } from './RemoteTexts';
 export {
   TrackerQueueCleaner, RepeatingTimer, SystemRepeatingTimer, TrackerFlushScheduler
 } from './TrackerLifecycle';

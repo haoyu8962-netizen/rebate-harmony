@@ -2,11 +2,11 @@ import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   ApiClient, ApiConfigFetcher, ApiEventSink, AppConfig, BridgeOriginsCheck, BridgeOriginsWiring, ClientEvent, ClientPlatformRaw,
-  ConfigFetcher, ConfigSignKeys, ConfigStore, CryptoKitEs256, DeviceRegistry, EnvironmentSource, EnvironmentSwitchGate,
+  ConfigFetcher, ConfigSignKeys, ConfigSnapshot, ConfigStore, CryptoKitEs256, DeviceRegistry, EnvironmentSource, EnvironmentSwitchGate,
   EventSink, FileSlot, LocalDataCleaner, PermissionRequester, PermissionResult, PrivacyState, PrivacyStateRaw,
-  SystemRepeatingTimer, TrackerFlushScheduler, TrackerQueue, TrackerQueueCleaner
+  RemoteTexts, SystemRepeatingTimer, TrackerFlushScheduler, TrackerQueue, TrackerQueueCleaner
 } from 'core';
-import { BundledConfig } from 'generated';
+import { BundledConfig, DefaultTexts } from 'generated';
 import { APP_ID, AppNetwork } from '../network/AppNetwork';
 import { HarmonyPermissionSystem } from '../permission/HarmonyPermissionSystem';
 import { PermissionPromptModel } from '../permission/PermissionPromptModel';
@@ -72,6 +72,8 @@ export class AppClientCore {
   private system: HarmonyPermissionSystem | null = null;
   private configStore: ConfigStore | null = null;
   private configStarted: boolean = false;
+  private dictionary: RemoteTexts | null = null;
+  private fetchTexts: boolean = false;
   private tracker: TrackerQueue | null = null;
   private trackerSlot: FileSlot | null = null;
   private permissions: PermissionRequester | null = null;
@@ -104,6 +106,17 @@ export class AppClientCore {
     AppConfig.cleaners.register(new ConfigLkgCleaner(store));
     // 运行中切换环境完成（新环境已提交、闸门重新打开）：重新拉取配置（旧环境的 LKG 已在清理阶段删除）。
     store.attachEnvironment(EnvironmentSwitchGate.shared);
+    const file = FileSlot.at(files, 'couli_text_dictionary.json');
+    const gate = EnvironmentSwitchGate.shared;
+    const texts = new RemoteTexts((): string | null => file.read(), (raw: string | null): void => file.write(raw),
+      (): ApiClient | null => AppNetwork.client,
+      (): string | null => gate.open ? (AppConfig.endpoints()?.apiBase ?? null) : null,
+      (values: Map<string, string>): void => DefaultTexts.setOverrides(values));
+    this.dictionary = texts;
+    AppConfig.cleaners.register(texts);
+    gate.onClosed((): void => texts.reset());
+    gate.onReopened((_switched: boolean): void => this.refreshTexts());
+    store.subscribe((_snapshot: ConfigSnapshot): void => this.refreshTexts());
 
     this.trackerSlot = FileSlot.at(files, TRACKER_QUEUE_FILE);
     // 同名替换撤回清理名单里的占位（R1-06）：撤回同意（cleanOnly）与切换环境（cleanAll）都清空队列，删不掉报告失败。
@@ -150,6 +163,7 @@ export class AppClientCore {
     }
     this.configStarted = true;
     store.onColdStart();
+    this.refreshTexts();
   }
 
   /** 回前台：带 ETag 拉配置；埋点尝试上报一次。 */
@@ -157,6 +171,7 @@ export class AppClientCore {
     const store: ConfigStore | null = this.configStore;
     if (store !== null && this.configStarted) {
       store.onForeground();
+      this.refreshTexts();
     }
     this.flushEvents();
   }
@@ -169,6 +184,8 @@ export class AppClientCore {
     const decided: string = state === PrivacyState.CONSENTED ? PrivacyStateRaw.CONSENTED :
       state === PrivacyState.BASIC_MODE ? PrivacyStateRaw.BASIC_MODE : PrivacyStateRaw.NOT_DECIDED;
     const raw: string = TrackerQueue.effectivePrivacy(decided, withdrawalCleanupDone);
+    this.fetchTexts = raw === PrivacyStateRaw.CONSENTED;
+    this.refreshTexts();
     const existing: TrackerQueue | null = this.tracker;
     if (existing !== null) {
       existing.onPrivacyChanged(raw);
@@ -196,6 +213,25 @@ export class AppClientCore {
     queue.asyncSink = ApiEventSink.create((): ApiClient | null => AppNetwork.client,
       (): boolean => AppClientCore.uploadAllowed());
     this.tracker = queue;
+  }
+
+  /** 不等待文案网络响应才展示页面。配置的字典版本变化立即重读，环境关闭时先还原包内文案。 */
+  private refreshTexts(): void {
+    const store = this.configStore;
+    const dictionary = this.dictionary;
+    if (!this.configStarted || store === null || dictionary === null) {
+      return;
+    }
+    let version = '';
+    try {
+      const raw = JSON.parse(store.value('dict_version') ?? 'null') as Object | null;
+      if (typeof raw === 'string') {
+        version = raw as string;
+      }
+      dictionary.sync(version, store.value('texts'), this.fetchTexts).catch((): void => {});
+    } catch (error) {
+      dictionary.reset();
+    }
   }
 
   /** 采集一个事件（只能来自 ClientEvents 的生成函数）。还没创建队列时丢弃。 */

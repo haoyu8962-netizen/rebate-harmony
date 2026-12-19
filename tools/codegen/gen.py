@@ -1171,12 +1171,22 @@ def gen_default_home(text):
 def gen_texts():
     data = load("contracts/texts.default.json")
     lines = [HEADER, "// 包内默认文案：contracts/texts.default.json。同一份快照也原样复制到 resources/rawfile/texts.default.json，\n"
-             "// 供以后运行时热替换；这里用常量表，单测不需要 Context。两者由 gen.py 同时产出、--check 保证一致。\n"]
+             "// 运行时由客户端装配已核对过的配置与字典。默认表和兜底表独立不变，两者由 gen.py 同时产出。\n"]
     lines.append("export class DefaultTexts {")
     lines.append("  private static readonly texts: Map<string, string> = DefaultTexts.buildTexts();")
     lines.append("  private static readonly fallbacks: Map<string, string> = DefaultTexts.buildFallbacks();")
     lines.append("")
+    lines.append("  private static overrides: Map<string, string> = new Map<string, string>();")
+    lines.append("")
+    lines.append("  static setOverrides(texts: Map<string, string>): void {")
+    lines.append("    DefaultTexts.overrides = new Map<string, string>(texts);")
+    lines.append("  }")
+    lines.append("")
     lines.append("  static text(key: string): string | undefined {")
+    lines.append("    return DefaultTexts.overrides.get(key) ?? DefaultTexts.bundled(key);")
+    lines.append("  }")
+    lines.append("")
+    lines.append("  static bundled(key: string): string | undefined {")
     lines.append("    return DefaultTexts.texts.get(key);")
     lines.append("  }")
     lines.append("")
