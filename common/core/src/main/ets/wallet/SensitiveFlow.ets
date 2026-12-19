@@ -1,7 +1,7 @@
 // APP-09 两个敏感写操作（提现 createWithdrawal、收款账号 savePayoutAccount）共用的提交 / 确认 / 放弃流程（brief §0 第 3、4 条，§2.5、§2.7；
 // BR-ID-10 细则「敏感操作的幂等键」）。页面状态机在 WithdrawController / PayoutAccountController，这里只管：
 // - 每次用户点【提交】/【保存】生成新键（ApiClient 发首包前由 PendingKeyStore 写未决记录：键、operation、请求体、脱敏摘要、账号）；
-// - 10003 打开二次验证，拿到 token 后沿用原键重放 1 次；10002 / 10402 由网络层沿用原键自动重发；
+// - 仅改收款 10003 打开二次验证，拿到 token 后沿用原键重放 1 次；10002 / 10402 由网络层沿用原键自动重发；
 // - 结果未知（超时、断连、进程被杀、没有统一外壳）不换键、不自动重发，进入待确认，只有用户点的【确认上一笔】（原键原体）与【放弃上一笔】；
 // - 待确认状态有自己的版本号：一个键结束后，其余在途请求的响应只用于核对，不再改变页面；
 // - 提交、确认、放弃的请求离开页面不取消（flow-map §21 B 类）：响应回来后不改已出栈的页面，结论只落到未决记录。
@@ -249,7 +249,7 @@ export class SensitiveFlow {
 
   /**
    * 取缓存 token（LOCK-harmony 段 3，D10-2141 ⑥）：按摘要键严格相等复用。改收款必须有摘要键——取不到（原体解析不了、未决记录已不是
-   * 这个键）时不取，不让 null 键匹配到任何改收款 token；提现等不带摘要的操作仍以 null 键复用（行为照旧）。
+   * 这个键）时不取，不让 null 键匹配到任何改收款 token；提现不读取或发送 token。
    */
   private cachedToken(account: string, summaryKey: string | null): string | null {
     if (summaryKey === null && this.stepUpAction === StepUpBusinessSummary.PAYOUT_ACTION) {
