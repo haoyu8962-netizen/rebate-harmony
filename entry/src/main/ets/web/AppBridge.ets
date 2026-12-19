@@ -87,8 +87,8 @@ export class AppBridgeState implements BridgeStatePort {
  *   没有上次可用（含 Release 现在没有 prod 公钥）时为空、WebPage 一律不加载；不拿 h5_base_url 等别的配置项代替。
  *   Debug 构建另加本机一致性测试源（BuildVariant.debugTrustedOrigins，Release 为空、产物里没有回环地址）。
  * - 宿主：登记 Core 能力（app.getConfig、auth.getUser / getH5Token / login、net.signedRequest、nav.open、perm.*、
- *   clipboard.write / setAutoDetect、track.event），容器再登记 app.getEnv、ui.*、nav.close。trade.*、share.open、media.*、
- *   ext.*、cs.open 不登记（返回 90001，TODO 见 BridgeHost）。
+ *   clipboard.write / setAutoDetect、track.event），容器再登记 app.getEnv、ui.*、nav.close。
+ *   需要页面上下文的交易、客服、分享与媒体由 AppWebPage 在创建本容器时装配。
  * - Router 的 WebPage / ExternalPage 目标白名单（03 §4.4）：bridgeOrigins = 可信 origin（只认 https），externalHosts =
  *   /v1/config.external_hosts。
  */
@@ -211,6 +211,8 @@ export class AppBridge {
     host.register('net.signedRequest', BridgeHandlers.signedRequest(api));
     // R1-10：nav.open 先判定并回复，回复交出后再执行导航（打开 Home 清栈会让本容器出栈）。
     host.register('nav.open', BridgeHandlers.navOpenAfterReply((route: string, params: Record<string, Object>,
+      update: UpdateState): BridgeRouteOpening => AppBridge.openRoute(route, params, update)));
+    host.register('trade.openProduct', BridgeHandlers.productAfterReply((route: string, params: Record<string, Object>,
       update: UpdateState): BridgeRouteOpening => AppBridge.openRoute(route, params, update)));
     host.register('perm.getPushStatus', BridgeHandlers.pushStatus((): Promise<boolean> => {
       try {

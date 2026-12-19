@@ -1,5 +1,11 @@
 import { ExternalPageOptions, RouteDestination } from 'core';
-import { CouliColors } from 'designsystem';
+import {
+  CouliButton, CouliColors, CouliShadowMask, CouliSpacing
+} from 'designsystem';
+import { ShareImageViewer } from 'designsystem/Share';
+import { ShareDraftTexts } from '../share/ShareDraftTexts';
+import { NativeWebActions } from './NativeWebActions';
+import { WebDraftTexts } from './WebDraftTexts';
 import { ExternalWebConfig, ExternalWebView, TrustedWebConfig, TrustedWebView } from 'web';
 import { AppBridge } from './AppBridge';
 
@@ -20,27 +26,65 @@ export function destinationUrl(param: Object): string {
 export struct AppWebPage {
   @Param url: string = '';
   private config: TrustedWebConfig | null = null;
+  private readonly actions: NativeWebActions = new NativeWebActions();
 
   aboutToAppear(): void {
     this.config = AppBridge.trustedConfig(this.url, false, (): void => {
       this.queryNavigationInfo()?.pathStack.pop();
     });
+    this.actions.bind(this.config.host, this.getUIContext());
   }
 
   build() {
     NavDestination() {
-      if (this.config !== null) {
-        TrustedWebView({ config: this.config })
+      Stack() {
+        if (this.config !== null) {
+          TrustedWebView({ config: this.config })
+        }
+        if (this.actions.preview.items.length > 0) {
+          ShareImageViewer({
+            items: this.actions.preview.items, index: this.actions.preview.index, selectable: false,
+            positionText: this.actions.preview.position('product.gallery.position'),
+            positionA11y: this.actions.preview.position('product.gallery.position.a11y'),
+            closeText: ShareDraftTexts.text('share.viewer.close'),
+            failedText: ShareDraftTexts.text('share.images.failed'), retryText: ShareDraftTexts.text('share.retry'),
+            onClose: () => this.actions.preview.close(), onIndexChange: (index: number) => this.actions.preview.move(index),
+            onRetry: (index: number) => this.actions.preview.move(index)
+          })
+        }
+        if (this.actions.busy.length > 0) {
+          Column({ space: CouliSpacing.space3 }) {
+            LoadingProgress().width(32).height(32).color(CouliColors.textInverse)
+            CouliButton({
+              text: this.actions.busy === 'save' ? WebDraftTexts.CANCEL_SAVE : WebDraftTexts.CANCEL_SHARE,
+              buttonId: 'web_media_cancel', onTap: () => this.actions.clear()
+            })
+          }
+          .justifyContent(FlexAlign.Center)
+          .width('100%')
+          .height('100%')
+          .backgroundColor(CouliShadowMask.color)
+          .hitTestBehavior(HitTestMode.Block)
+        }
       }
+      .width('100%')
+      .height('100%')
     }
     .hideTitleBar(true)
     .backgroundColor(CouliColors.backgroundCanvas)
-    .onBackPressed((): boolean => this.config !== null && this.config.systemBack())
+    .onBackPressed((): boolean => this.actions.back() || (this.config !== null && this.config.systemBack()))
     // F-X-25：被别的页面压着时，切号清理的新 Web 可能等不到挂上——按延期处理，不判失败（D10-279 b）。
-    .onShown((): void => this.config?.hostVisible(true))
-    .onHidden((): void => this.config?.hostVisible(false))
+    .onShown((): void => {
+      this.actions.show(true);
+      this.config?.hostVisible(true);
+    })
+    .onHidden((): void => {
+      this.actions.show(false);
+      this.config?.hostVisible(false);
+    })
     // 共性 47：路由一确定出栈就同步撤销调用、停止加载（onWillDisappear 早于退场动画；只被盖住时不触发）。
     .onWillDisappear((): void => {
+      this.actions.show(false);
       this.config?.teardown();
       // APP-07 G06：容器出栈，clipboard.setAutoDetect 的临时抑制随之失效。
       if (this.config !== null) {

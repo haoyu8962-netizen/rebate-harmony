@@ -263,6 +263,17 @@ export class BridgeHandlers {
     };
   }
 
+  /** 固定商品路由，仍用来源 bridge 的路由守卫，先送回复再重新核对并导航。 */
+  static productAfterReply(decide: BridgeRouteDecider): BridgeHandler {
+    const open = BridgeHandlers.navOpenAfterReply(decide);
+    return (call: BridgeCall): Promise<BridgeResult> => {
+      const payload: BridgeJson = {};
+      payload['route'] = 'ProductDetail';
+      payload['params'] = call.params;
+      return open(new BridgeCall(call.id, call.method, payload, call.update, call.valid, call.hostValid));
+    };
+  }
+
   /** nav.close（R1-10）：成功回复交出之后再关闭本容器。 */
   static closeAfterReply(close: () => void): BridgeHandler {
     return (_call: BridgeCall): Promise<BridgeResult> => Promise.resolve(BridgeResult.okThen({}, close));

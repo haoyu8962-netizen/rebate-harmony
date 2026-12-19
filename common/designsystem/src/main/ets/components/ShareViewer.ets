@@ -40,6 +40,8 @@ export class ShareViewerItem {
 @ComponentV2
 export struct ShareImageViewer {
   @Param items: ShareViewerItem[] = [];
+  /** 纯预览没有勾选动作，保留两侧等宽槽以便标题居中。 */
+  @Param selectable: boolean = true;
   @Param index: number = 0;
   /** 顶部「k / N」（调用方按文案键 product.gallery.position 拼好）。 */
   @Param positionText: string = '';
@@ -197,6 +199,7 @@ export struct ShareImageViewer {
           .accessibilitySelected(this.current().selected)
           .focusBox(CouliFocus.box)
           .id('share_viewer_badge')
+          .visibility(this.selectable ? Visibility.Visible : Visibility.None)
           .onClick(() => {
             this.onToggle();
           })

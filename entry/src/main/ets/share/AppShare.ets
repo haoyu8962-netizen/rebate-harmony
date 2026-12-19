@@ -492,7 +492,7 @@ export class AppShare {
   }
 
   /** 扩展名 → UTD（统一类型描述符）。 */
-  private static utdOf(ext: string): string {
+  static utdOf(ext: string): string {
     switch (ext) {
       case ShareImageKind.PNG:
         return uniformTypeDescriptor.UniformDataType.PNG;

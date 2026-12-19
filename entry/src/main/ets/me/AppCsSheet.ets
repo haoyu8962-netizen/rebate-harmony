@@ -34,7 +34,9 @@ export class AppCsSheet {
     a.texts = new AppMeTexts();
     a.openWechat = (): void => {
       const entry: CustomerServiceEntry | null = AppMe.shared.customerService;
-      entry?.openWechat(AppMe.topRoute());
+      if (entry?.decision !== null && AppCsSheet.shared.shown) {
+        entry?.openWechat(AppMe.topRoute());
+      }
     };
     a.copyLink = (): void => {
       const entry: CustomerServiceEntry | null = AppMe.shared.customerService;
@@ -69,6 +71,9 @@ export class AppCsSheet {
 
   /** 半屏消失（系统返回、下滑、关闭按钮、按钮动作）：同步状态并把焦点还给触发控件。 */
   disappeared(ui: UIContext): void {
+    if (this.shown) {
+      AppMe.shared.customerService?.close();
+    }
     this.shown = false;
     this.onOverlayChanged();
     if (this.returnFocusId.length > 0) {

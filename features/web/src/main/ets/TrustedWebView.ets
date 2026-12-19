@@ -296,6 +296,7 @@ export class BridgeTransport implements TrustedAuthPage {
     this.diagnostic = diagnostic;
     this.nativeObject = this.proxyObject();
     this.host.pageGeneration = (): number => this.session.generation;
+    this.session.onChanged = (): void => this.host.onPageChanged();
     this.replies = BridgeTransport.replyChannel(controller);
   }
 

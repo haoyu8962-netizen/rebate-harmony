@@ -32,3 +32,4 @@ export { ExternalNavEvents } from './ExternalNavEvents';
 export {
   StatusBarStyle, NavBarState, NavBarPort, NavBarHandler, ExternalNavStyle, ExternalPageOptions, WebFullScreen
 } from './WebChrome';
+export { BridgeDevice } from './BridgeDevice';
