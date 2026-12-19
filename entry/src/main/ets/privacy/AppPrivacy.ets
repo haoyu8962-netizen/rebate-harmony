@@ -166,6 +166,7 @@ export class AppPrivacy {
       if (!await AppNetwork.registerDevice() || cycle !== gate.consentCycle || env !== AppConfig.environment()?.current) {
         return false;
       }
+      AppClientCore.shared.usage.deviceReady();
       return consent.report(AppNetwork.client);
     });
     return gate;

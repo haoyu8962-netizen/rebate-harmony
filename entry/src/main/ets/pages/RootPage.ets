@@ -10,6 +10,8 @@ import { BuildVariant, VariantDestination } from 'entry/ets/variant/BuildVariant
 import { PermissionPrompt } from '../permission/PermissionPrompt';
 import { PermissionPromptModel } from '../permission/PermissionPromptModel';
 import { AppDataCopyPage, AppReverifyPage } from '../me/IdentityPages';
+import { AppClientCore } from '../clientcore/AppClientCore';
+import { ShellState } from '../shell/ShellState';
 import { AppPrivacy } from '../privacy/AppPrivacy';
 import { PrivacyPrompt } from '../privacy/PrivacyPrompt';
 import { AppRouting, UPGRADE_PROMPT_PAGE } from '../routing/AppRouting';
@@ -33,7 +35,7 @@ import { AuthManagePage } from '../trade/AuthManagePage';
 import { AppClipboard } from '../clipboard/AppClipboard';
 import { AppOrders } from '../orders/AppOrders';
 import { AppOrderDetailPage, appOrdersTabBuilder } from '../orders/OrderPages';
-import { TabRootSlots } from '../shell/TabRoots';
+import { SHELL_TABS, TabRootSlots } from '../shell/TabRoots';
 import { appAgentTabBuilder } from '../agent/AgentPages';
 import { AppAgent } from '../agent/AppAgent';
 import { AppWallet } from '../wallet/AppWallet';
@@ -112,6 +114,15 @@ struct RootPage {
   @Local update: AppUpdate = AppUpdate.shared;
   @Local permissionPrompt: PermissionPromptModel = PermissionPromptModel.shared;
   @Local cs: AppCsSheet = AppCsSheet.shared;
+
+  private readonly usagePages: () => string[] = (): string[] => {
+    const shell = ShellState.shared;
+    const stack = this.pathStack.getAllPathName();
+    if (stack.length === 0 && (!this.shellVisible() || !shell.rootsOpened)) {
+      return [];
+    }
+    return [SHELL_TABS[shell.selected]?.route ?? '', ...stack];
+  };
 
   aboutToAppear(): void {
     // APP-08：订单 Tab 根页（entry 组合）在外壳构建前登记（见 TabRootSlots）。
@@ -343,6 +354,7 @@ struct RootPage {
               AppHome.shared.navigationShown(this.pathStack.getAllPathName());
               // APP-10：Agent 页被盖住 / 回到导航根（同意弹窗打开前复核可见性、购买续执行许可）。
               AppAgent.shared.navigationShown(this.pathStack.getAllPathName());
+              AppClientCore.shared.usage.shown();
             }
           });
           AppRouting.shared.attachNavigation(this.pathStack);
@@ -357,6 +369,13 @@ struct RootPage {
           AppMe.shared.attachUi(this.getUIContext());
           AppHome.shared.attachUi(this.getUIContext());
           AppAgent.shared.attachUi(this.getUIContext());
+          ShellState.onRootShown.register('client_usage', (_destination: RouteDestination): void => {
+            AppClientCore.shared.usage.shown();
+          });
+          AppClientCore.shared.usage.attach(this.usagePages);
+        })
+        .onDisAppear(() => {
+          AppClientCore.shared.usage.detach(this.usagePages);
         })
 
         if (this.promptVisible()) {

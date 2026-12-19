@@ -172,6 +172,7 @@ export default class EntryAbility extends UIAbility {
    * 滚动停下的回调与异步 flush）。
    */
   onBackground(): void {
+    AppClientCore.shared.usage.foreground(false);
     AppRouting.shared.setForeground(false);
     // APP-07：进后台即作废（PasteButton 临时授权随之失效；在途读取与 parse 的迟到结果只丢弃）。
     AppClipboard.shared.onBackground();

@@ -97,6 +97,7 @@ export { Sha256 } from './src/main/ets/clientcore/Sha256';
 export { FileOps, FileProbe, SystemFileOps, FileSlot } from './src/main/ets/storage/FileSlot';
 // clientcore（APP-03b）：设备标识判定、配置与 LKG、埋点队列、权限申请；设备注册（device）。
 export * from './src/main/ets/clientcore/ClientCore';
+export { ClientUsage } from './src/main/ets/clientcore/ClientUsage';
 export { ApiConfigFetcher } from './src/main/ets/clientcore/ApiConfigFetcher';
 export {
   DeviceIdReader, OdidReader, StoredDeviceKind, StoredDevice, DeviceCredentialStore, MemoryDeviceCredentialStore,

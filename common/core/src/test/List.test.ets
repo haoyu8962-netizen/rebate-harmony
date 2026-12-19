@@ -1,3 +1,4 @@
+import clientUsageTest from './ClientUsage.test';
 import launchLinksTest from './LaunchLinks.test';
 import consentRenewalTest from './ConsentRenewal.test';
 import firstConsentTest from './FirstConsent.test';
@@ -416,6 +417,7 @@ export default function testsuite() {
   sdkBaichuanAdapterR3Test();
   // FU-HM-PDD-INSTALLED（D10-2818）：安装检测读生成的 AppQueries（verified 的鸿蒙 query_schemes）+ canOpenLink；空表 unknown。
   pddInstalledTest();
+  clientUsageTest();
   launchLinksTest();
   consentRenewalTest();
   firstConsentTest();

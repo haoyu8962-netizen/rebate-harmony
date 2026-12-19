@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   ApiClient, ApiConfigFetcher, ApiEventSink, AppConfig, BridgeOriginsCheck, BridgeOriginsWiring, ClientEvent, ClientPlatformRaw,
+  ClientUsage,
   ConfigFetcher, ConfigSignKeys, ConfigSnapshot, ConfigStore, CryptoKitEs256, DeviceRegistry, EnvironmentSource, EnvironmentSwitchGate,
   EventSink, FileSlot, LocalDataCleaner, PermissionRequester, PermissionResult, PrivacyState, PrivacyStateRaw,
   RemoteTexts, SystemRepeatingTimer, TrackerFlushScheduler, TrackerQueue, TrackerQueueCleaner
@@ -74,6 +75,7 @@ export class AppClientCore {
   private configStarted: boolean = false;
   private dictionary: RemoteTexts | null = null;
   private fetchTexts: boolean = false;
+  readonly usage: ClientUsage = new ClientUsage((event: ClientEvent): boolean => this.track(event));
   private tracker: TrackerQueue | null = null;
   private trackerSlot: FileSlot | null = null;
   private permissions: PermissionRequester | null = null;
@@ -168,6 +170,7 @@ export class AppClientCore {
 
   /** 回前台：带 ETag 拉配置；埋点尝试上报一次。 */
   onForeground(): void {
+    this.usage.foreground(true);
     const store: ConfigStore | null = this.configStore;
     if (store !== null && this.configStarted) {
       store.onForeground();
@@ -185,6 +188,7 @@ export class AppClientCore {
       state === PrivacyState.BASIC_MODE ? PrivacyStateRaw.BASIC_MODE : PrivacyStateRaw.NOT_DECIDED;
     const raw: string = TrackerQueue.effectivePrivacy(decided, withdrawalCleanupDone);
     this.fetchTexts = raw === PrivacyStateRaw.CONSENTED;
+    this.usage.privacy(this.fetchTexts);
     this.refreshTexts();
     const existing: TrackerQueue | null = this.tracker;
     if (existing !== null) {
@@ -282,6 +286,7 @@ export class AppClientCore {
 
   /** 切换环境的清理项调用：清空队列（内存与文件）；还没创建队列时直接删文件。删不掉抛错。 */
   clearTrackerQueue(): void {
+    this.usage.privacy(false);
     const queue: TrackerQueue | null = this.tracker;
     if (queue !== null) {
       queue.clear();
