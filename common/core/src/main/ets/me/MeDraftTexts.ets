@@ -29,6 +29,17 @@ export class MeDraftTexts {
     m.set('reverify.loading', '正在查询核实方式');
     m.set('reverify.return', '返回原页面');
     m.set('reverify.done', '已完成核实，请返回原页面重新操作');
+    // 个人信息副本（代拟，提取码只走短信）。
+    m.set('data_copy.title', '个人信息副本');
+    m.set('data_copy.loading', '正在查询可下载的副本');
+    m.set('data_copy.note', '副本为加密压缩包，提取码已通过短信发到你的绑定手机号。请保存在安全的位置。');
+    m.set('data_copy.generated', '生成时间 {date}');
+    m.set('data_copy.expires', '请在 {date} 前下载');
+    m.set('data_copy.save', '下载并保存');
+    m.set('data_copy.saved', '已保存，可使用短信里的提取码解压');
+    m.set('data_copy.empty', '暂无可下载的个人信息副本');
+    m.set('data_copy.failed', '没有保存成功，请检查网络和存储空间后重试');
+    m.set('data_copy.unavailable', '这份副本暂时无法下载');
     // ---- 「我的」（Me、MeGuest、MeHidden；BR-TEXT-14 表 C invite.copy_code.done）
     m.set('me.title', '我的');
     m.set('me.guest.title', '还没有登录');

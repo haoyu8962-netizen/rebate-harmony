@@ -18,6 +18,7 @@ import { AppPrivacy } from '../privacy/AppPrivacy';
 import { AppRouting } from '../routing/AppRouting';
 import { AppMe } from './AppMe';
 import { AppAgent } from '../agent/AppAgent';
+import { ownCopies } from './IdentityPages';
 import { AppMeTexts } from './AppMeTexts';
 import { AppAccount } from '../account/AppAccount';
 
@@ -372,6 +373,13 @@ export struct AppRiskNoticePage {
     AppMe.shared.attachUi(this.getUIContext());
     const controller: RiskNoticeController = AppMe.shared.riskNotice();
     const c: RiskNoticeConfig = new RiskNoticeConfig(controller);
+    c.copies = ownCopies(controller.identity);
+    c.openCopies = (): void => {
+      if (controller.life.visible && controller.identity === AppMe.scopeKey() && AppMe.routeAvailable('DataCopy') &&
+        c.copies !== null && c.copies.items.some((item) => item.expires > Date.now())) {
+        AppRouting.shared.openInApp('DataCopy');
+      }
+    };
     // APP-13a G01：封禁态底部「注销账号」只在路由可用时显示。
     c.deleteAccountAvailable = (): boolean => AppAccount.deletionAvailable();
     c.deleteAccount = (identity: string): void => AppAccount.shared.openFromRiskNotice(identity);
@@ -400,6 +408,7 @@ export struct AppRiskNoticePage {
 
   /** 出栈同步出口（含会话换代被移出，MeSession.LOGIN_ROUTES）：作废执行器、关掉绑定旧归属的确认框。 */
   private leave(): void {
+    this.config?.copies?.leave();
     this.config?.controller.leave();
     this.closeConfirm();
     this.closeConfirm = () => {
@@ -428,6 +437,7 @@ export struct AppRiskNoticePage {
     .onBackPressed((): boolean => AppPrivacy.shared.blocksBack || this.blocksBack())
     .onShown(() => {
       this.config?.controller.shown();
+      this.config?.copies?.load();
       // 提交申诉后返回时重取（G15）；第一次进入在 aboutToAppear 已取。
       if (this.shown) {
         this.config?.controller.load();

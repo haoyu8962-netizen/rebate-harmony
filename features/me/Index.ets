@@ -17,3 +17,4 @@ export {
   AccountStepUpPanel, accountStepUpDriver, accountStepUpTexts, AccountBound, AccountAnnouncer, AccountCheckRow
 } from './src/main/ets/AccountKit';
 export { ReverifyView } from './src/main/ets/ReverifyView';
+export { DataCopyView } from './src/main/ets/DataCopyView';
