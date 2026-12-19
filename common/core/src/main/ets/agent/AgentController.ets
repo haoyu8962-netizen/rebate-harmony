@@ -251,7 +251,10 @@ export class AgentConsentTicket {
   /** 待重放的 run（同一 client_msg_id 重放一次）；进入页面时的 10004 没有待重放请求。 */
   readonly pendingRun: string | null;
 
-  constructor(controller: number, serial: number, pendingRun: string | null) {
+  readonly version: number | null;
+
+  constructor(controller: number, serial: number, pendingRun: string | null, version: number | null = null) {
+    this.version = version;
     this.controller = controller;
     this.serial = serial;
     this.pendingRun = pendingRun;
@@ -613,8 +616,9 @@ export class AgentDeps {
   /** 企业微信客服（APP-12 已有的客服打开实现，G21）。 */
   customerService: () => void = () => {
   };
-  /** recordConsent{type: ai_third_party, accepted, channel: agent_sheet}（G16）。 */
-  recordConsent: (accepted: boolean) => Promise<AgentHttpResult> = (_a: boolean) =>
+  /** 弹窗展示时的版本与用户选择绑定。只有版本仍一致才允许提交同意。 */
+  consentVersion: () => number | null = (): number | null => null;
+  recordConsent: (accepted: boolean, shown?: number | null) => Promise<AgentHttpResult> = (_a: boolean) =>
   Promise.resolve(AgentHttpResult.notSentResult());
   track: (event: ClientEvent) => void = (_e: ClientEvent) => {
   };
@@ -3175,7 +3179,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
 
   private openConsent(pendingRun: string | null): void {
     this.consentSerial++;
-    this.consent = new AgentConsentTicket(this.serial, this.consentSerial, pendingRun);
+    this.consent = new AgentConsentTicket(this.serial, this.consentSerial, pendingRun, this.deps.consentVersion());
     // 待同意：从这一刻起禁发（R1-01），直到 recordConsent 成功。
     this.consentGate = AgentConsentGate.AWAITING;
     this.publish();
@@ -3213,7 +3217,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     this.submitting = t;
     const entry: number = this.entry;
     this.publish();
-    return this.deps.recordConsent(true).then((r: AgentHttpResult): boolean => {
+    return this.deps.recordConsent(true, t.version).then((r: AgentHttpResult): boolean => {
       if (!this.alive() || this.submitting !== t) {
         return false;
       }
@@ -3276,7 +3280,7 @@ export class AgentController implements AgentOwnershipTarget, AgentConsentLapseT
     this.dropPending(t.pendingRun);
     this.phase = AgentPhase.CONSENT_DECLINED;
     this.publish();
-    this.deps.recordConsent(false).then((r: AgentHttpResult): void => {
+    this.deps.recordConsent(false, t.version).then((r: AgentHttpResult): void => {
       if (!r.ok && this.alive()) {
         this.deps.log('agent consent decline not recorded ' + String(r.code));
       }

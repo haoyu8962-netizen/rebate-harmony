@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AgentBuyTap, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
+  AgentBuyTap, AgentConsentVersion, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
   RouteDestination, AgentController, AgentDeps, AgentHttpResult, AgentIdentity, AgentJson, AgentJsonObject, AgentPageTicket,
   AgentProductRef, AgentRetryTap, AgentRunTicket, AgentSnapshot, AgentTap, AgentWithdrawFlow, AgentWithdrawOutcome,
   AmountMaskStore, ApiClient, ApiOutcome, ApiRequest, ApiResult,
@@ -31,8 +31,6 @@ import { AppUpdate } from '../update/AppUpdate';
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CouliAgent';
 const AGENT_ROUTE: string = 'AgentChat';
-/** AI 同意版本（G16：契约没有 AgentConsent 版本键，Debug / Staging 用代拟常量 1）。TODO(N-36)：契约补版本键后改读配置，提审前必须替换。 */
-const AI_CONSENT_VERSION: number = 1;
 
 class CardTexts implements ProductCardTexts {
   text(key: string): string {
@@ -514,8 +512,9 @@ export class AppAgent {
     };
     deps.buy = (product: AgentJsonObject, ref: AgentProductRef): void => this.buy(product, ref);
     deps.customerService = (): void => AppLogin.openCustomerService();
-    deps.recordConsent = (accepted: boolean): Promise<AgentHttpResult> => this.recordConsent(accepted, 'agent_sheet',
-      identity.key);
+    deps.consentVersion = (): number | null => AgentConsentVersion.current(AppClientCore.shared.config);
+    deps.recordConsent = (accepted: boolean, shown?: number | null): Promise<AgentHttpResult> =>
+      this.recordConsent(accepted, 'agent_sheet', identity.key, shown ?? null);
     deps.track = (e: ClientEvent): void => {
       AppClientCore.shared.track(e);
     };
@@ -704,21 +703,39 @@ export class AppAgent {
   // ---------------------------------------------------------------- 同意
 
   /** recordConsent{type: ai_third_party, version, accepted, channel, client_at}（经真实 ApiClient；绑定发起时的身份）。 */
-  private recordConsent(accepted: boolean, channel: string, identityKey: string): Promise<AgentHttpResult> {
+  private async recordConsent(accepted: boolean, channel: string, identityKey: string,
+    presented: number | null = null): Promise<AgentHttpResult> {
     const client: ApiClient | null = AppNetwork.client;
     if (client === null) {
-      return Promise.resolve(AgentHttpResult.notSentResult());
+      return AgentHttpResult.notSentResult();
+    }
+    const store = AppClientCore.shared.config;
+    const current = (): boolean => this.identityKey() === identityKey && client === AppNetwork.client
+      && store === AppClientCore.shared.config && AppRouting.shared.privacyState === PrivacyState.CONSENTED;
+    const approval = await AgentConsentVersion.resolve(store, accepted, presented, current);
+    const version = approval.version;
+    if (version === null || !current() || AgentConsentVersion.current(store) !== version) {
+      if (current() && (accepted || channel === 'privacy_center')) {
+        this.toast(AgentDraftTexts.text(approval.hint || AgentConsentVersion.CHANGED));
+      }
+      return AgentHttpResult.notSentResult();
     }
     const body: Record<string, Object> = {};
     body['type'] = 'ai_third_party';
-    body['version'] = AI_CONSENT_VERSION;
+    body['version'] = version;
     body['accepted'] = accepted;
     body['channel'] = channel;
     body['client_at'] = shanghaiIso(Date.now());
     const request: ApiRequest = new ApiRequest('recordConsent', {}, '', JSON.stringify(body));
-    request.owner = (): boolean => this.identityKey() === identityKey;
+    request.owner = (): boolean => current() && AgentConsentVersion.current(store) === version;
     const ownerKey: string = this.identityNow().ownerKey;
     return client.request(request).then((r: ApiResult): AgentHttpResult => {
+      if (!current() || (accepted && AgentConsentVersion.current(store) !== version)) {
+        if (current() && accepted) {
+          this.toast(AgentDraftTexts.text(AgentConsentVersion.CHANGED));
+        }
+        return AgentHttpResult.notSentResult();
+      }
       if (r.ok) {
         AgentVariant.consentRecorded(accepted);
         if (accepted && this.identityKey() === identityKey) {

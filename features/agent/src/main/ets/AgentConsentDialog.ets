@@ -81,8 +81,6 @@ struct AgentConsentPanel {
           this.line('agent.draft.consent.line1')
           this.line('agent.draft.consent.line2')
           this.line('agent.draft.consent.line3')
-          Text(this.t('agent.draft.consent.pending'))
-            .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)

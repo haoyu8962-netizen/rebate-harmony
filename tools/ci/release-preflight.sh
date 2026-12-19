@@ -11,5 +11,6 @@ python3 -B "$dir/../launch/test_check.py"
 blocked=0
 bash "$dir/release-scan.sh" "$1" || blocked=1
 python3 -B "$dir/../legal/bundle.py" check --env prod --hap "$1" || blocked=1
+python3 -B "$dir/../legal/check_agent.py" "$1" || blocked=1
 python3 -B "$dir/../launch/check.py" --hap "$1" || blocked=1
 exit "$blocked"

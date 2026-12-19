@@ -6,7 +6,7 @@ import { WalletDraftTexts } from '../wallet/WalletDraftTexts';
  * 整张表都是「待定稿，不得提审」：TODO(N-36) 契约补键后改为契约优先、本表兜底。
  * - agent.guide.*、agent.earnings.*：逐字照抄 规划/08 BR-TEXT-22 细则表（G12）。
  * - 输入框、按钮、胶囊、额度页、未开放态：照设计稿 Agent / AgentStreaming / AgentDisconnected / AgentUnavailable / AgentQuota* 的原文。
- * - AgentConsent（G16）：照 AgentConsent 稿的可见文字，「[待定：同意文本其余正文]」待法务定稿（Q-F3），不得提审。
+ * - AgentConsent（G16）：照 AgentConsent 稿的可见文字，单独同意与撤回文案待法务定稿（Q-F3），不得提审。
  * - 标「代拟」的：规划与设计稿都没有原文。
  * 收益卡字段标签复用 APP-09 钱包草稿表的同义词（BR-TEXT-01 术语：可提现余额、预估收益、入账核对中）。
  */
@@ -98,7 +98,8 @@ export class AgentDraftTexts {
     m.set('agent.draft.consent.line1', '对话内容和搜索词将发送给阿里云通义千问');
     m.set('agent.draft.consent.line2', '对话日志保存期限：190 天');
     m.set('agent.draft.consent.line3', '请勿输入他人姓名、地址等个人信息');
-    m.set('agent.draft.consent.pending', '[待定：同意文本其余正文]');
+    m.set('agent.draft.consent.config_missing', 'AI 服务配置加载失败，请稍后重试。');
+    m.set('agent.draft.consent.config_changed', 'AI 服务说明已更新，请重新阅读后选择。');
     m.set('agent.draft.consent.check', '我已阅读并同意以上说明');
     m.set('agent.draft.consent.agree', '同意并使用');
     m.set('agent.draft.consent.decline', '暂不使用');
