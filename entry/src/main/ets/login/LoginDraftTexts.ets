@@ -42,6 +42,11 @@ export class LoginDraftTexts {
     m.set('login.get_code', '获取验证码');
     m.set('login.invite.entry', '有邀请码？填写邀请码（选填）');
     m.set('login.other_methods', '其他登录方式');
+    m.set('login.huawei.terms', '《华为账号用户认证协议》');
+    m.set('login.quick.bound', '华为账号绑定号码');
+    m.set('login.quick.other', '其他手机号登录');
+    m.set('login.quick.action', '华为账号一键登录');
+    m.set('login.quick.loading', '正在获取登录方式');
     m.set('login.huawei', '华为账号登录');
     // ---- LoginAgreeConfirm
     m.set('login.agree_confirm.title', '请阅读并同意以下条款');

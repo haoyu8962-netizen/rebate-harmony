@@ -1,6 +1,7 @@
 import operationSlotsTest from './OperationSlots.test';
 import sensitiveContractTest from './SensitiveContract.test';
 import productExtrasTest from './ProductExtras.test';
+import huaweiAccountTest from './HuaweiAccount.test';
 import productActionsTest from './ProductActions.test';
 import harmonyMemberTest from './HarmonyMember.test';
 import authChangeDecisionTest from './AuthChangeDecision.test';
@@ -395,6 +396,7 @@ export default function testsuite() {
   pddInstalledTest();
   operationSlotsTest();
   sensitiveContractTest();
+  huaweiAccountTest();
   productActionsTest();
   harmonyMemberTest();
   productExtrasTest();

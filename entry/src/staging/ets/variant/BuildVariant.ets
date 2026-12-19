@@ -177,8 +177,15 @@ export class BuildVariant {
     return new GatedHuaweiQuickLogin(new DebugHuaweiQuickLogin((): string => DebugHuaweiQuickLoginScene.current), DebugFakeServer.mockGate);
   }
 
+  static alternateQuickAction(port: HuaweiQuickLoginPort): (() => Promise<void>) | null {
+    return port instanceof GatedHuaweiQuickLogin ? (): Promise<void> => (port as GatedHuaweiQuickLogin).tap() : null;
+  }
+
+  // 假号码须显式指定一键登录场景，普通调试登录页仍从短信进入。
+  private static quickSceneSelected: boolean = false;
+
   static huaweiQuickLoginCapable(): boolean {
-    return DebugFakeServer.mockGate();
+    return BuildVariant.quickSceneSelected && DebugFakeServer.mockGate();
   }
 
   /**
@@ -626,9 +633,12 @@ export class BuildVariant {
         DebugFakeServer.mockGate, 600, (): void => AppClipboard.shared.shareArrived('text/plain', sample)));
     }
     const huaweiScene: Object | undefined = want.parameters?.[DebugHuaweiQuickLoginScene.LAUNCH_KEY];
-    if (typeof huaweiScene === 'string') {
+    if (typeof huaweiScene === 'string' && [DebugHuaweiQuickLoginScene.PHONE, DebugHuaweiQuickLoginScene.NOT_LOGGED_IN,
+      DebugHuaweiQuickLoginScene.NO_PERMISSION, DebugHuaweiQuickLoginScene.AGREEMENT_NOT_ACCEPTED,
+      DebugHuaweiQuickLoginScene.USER_CANCEL, DebugHuaweiQuickLoginScene.NETWORK_ERROR].includes(huaweiScene as string)) {
       DebugHuaweiQuickLoginScene.current = huaweiScene;
-      hilog.info(0x0000, 'Couli', 'huawei scene %{public}s %{public}s', huaweiScene, DebugHuaweiQuickLoginScene.MARKER);
+      BuildVariant.quickSceneSelected = true;
+      hilog.info(0x0000, 'Couli', 'huawei scene %{public}s', DebugHuaweiQuickLoginScene.MARKER);
     }
     const scene: Object | undefined = want.parameters?.['couli_debug_wechat_scene'];
     if (typeof scene === 'string') {

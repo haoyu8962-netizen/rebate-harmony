@@ -49,6 +49,10 @@ export class BuildVariant {
     return new UnavailableHuaweiQuickLogin();
   }
 
+  static alternateQuickAction(port: HuaweiQuickLoginPort): (() => Promise<void>) | null {
+    return null;
+  }
+
   static huaweiQuickLoginCapable(): boolean {
     return false;
   }

@@ -1,10 +1,11 @@
+import { HuaweiAccountAuth, HuaweiAccountKit } from './HuaweiAccountKit';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   AppConfig, InviteBackfill, InviteOptions, PURCHASE_PENDING_ACTION, GuardDecisionKind, LastLoginMethodStore, PreferencesLastLoginMethodBackend, ApiClient, BindPhoneForm,
   BindPhoneHost, BindPhoneRecheck, BindPhoneService, ConfigStore, LoginOutcome, LoginService,
   OAuthLoginOutcome, OAuthLoginRoute, OAuthLoginService, OAuthProvider, PhoneBindingState, RouterLoginHost, RoutePolicy,
-  PrivacyDecision, QuickLoginDeps, QuickLoginFlow, SessionState, SessionTokens, Router, StackNavigator, UpdateCheckStatus
+  HuaweiAccountRules, HuaweiQuickLoginPort, PrivacyDecision, QuickLoginDeps, QuickLoginFlow, SessionState, SessionTokens, Router, StackNavigator, UpdateCheckStatus
 } from 'core';
 import { CouliDialog, CouliDialogOptions, CouliToast } from 'designsystem';
 import { BindPhonePageConfig, LoginPageConfig, LoginTexts } from 'auth';
@@ -195,7 +196,10 @@ export class AppLogin {
     if (login === null || client === null) {
       return null;
     }
-    const oauth: OAuthLoginService = new OAuthLoginService(client, login, [BuildVariant.wechatAdapter(), BuildVariant.huaweiAdapter()],
+    const huawei = HuaweiAccountRules.ordinaryLive() ? new HuaweiAccountAuth((): boolean =>
+      AppPrivacy.shared.decision === PrivacyDecision.CONSENTED && AppPrivacy.shared.credentialsReadable()) :
+      BuildVariant.huaweiAdapter();
+    const oauth: OAuthLoginService = new OAuthLoginService(client, login, [BuildVariant.wechatAdapter(), huawei],
       this.phoneBinding);
     // /v1/config.invite.bind_phone_guide（缺省 on，BR-INV-21）。
     oauth.guideEnabled = (): boolean => AppLogin.inviteFlag('bind_phone_guide')
@@ -324,9 +328,21 @@ export class AppLogin {
     };
     const client: ApiClient | null = AppNetwork.client;
     if (client !== null) {
-      const deps: QuickLoginDeps = new QuickLoginDeps(BuildVariant.huaweiQuickLogin(), client, service, config.oauth,
-        (): boolean => BuildVariant.huaweiQuickLoginCapable(),
-        (): boolean => AppPrivacy.shared.decision === PrivacyDecision.CONSENTED && AppPrivacy.shared.credentialsReadable());
+      const consented = (): boolean => AppPrivacy.shared.decision === PrivacyDecision.CONSENTED
+        && AppPrivacy.shared.credentialsReadable();
+      const alternate: boolean = BuildVariant.huaweiQuickLoginCapable();
+      const available = (): boolean => alternate === BuildVariant.huaweiQuickLoginCapable()
+        && (alternate || HuaweiAccountRules.live());
+      const port: HuaweiQuickLoginPort = alternate ? BuildVariant.huaweiQuickLogin() :
+        new HuaweiAccountKit((): boolean => consented() && available());
+      config.quickPort = port;
+      config.quickAction = BuildVariant.alternateQuickAction(port);
+      config.releaseQuick = (): void => {
+        if (port instanceof HuaweiAccountKit) {
+          port.release();
+        }
+      };
+      const deps: QuickLoginDeps = new QuickLoginDeps(port, client, service, config.oauth, available, consented);
       deps.restricted = restricted;
       deps.clock = config.clock;
       deps.pageFlow = config.pageFlow;
