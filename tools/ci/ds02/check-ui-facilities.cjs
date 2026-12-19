@@ -396,6 +396,22 @@ function pageDriver(rows, mutation = '', tallIndex = 2, tallHeight = 2800) {
   assert.equal(checked, 830);
   console.log('REFERENCE_ONLY traversal: 63 components x 2 modes, 830 cases, linear swipe bound, tall rows pass');
   const required = rows.filter(row => row.component === 'ProductCard');
+  // 浅色从首项扫到末项，切深色后从当前位置扫回；起点确在屏内时不再发整页定位手势。
+  // 若单跑深色，从页首出发仍须先定位到页尾（离屏节点也能被查到，不能只看是否存在）。
+  for (const directions of [[false, true], [true]]) {
+    const driver = pageDriver(required);
+    const wait = driver.waitForComponent;
+    const seeks = [];
+    driver.waitForComponent = async selector => {
+      const list = await wait(selector);
+      return { ...list, scrollToTop: async () => { seeks.push('top'); await list.scrollToTop(); },
+        scrollToBottom: async () => { seeks.push('bottom'); await list.scrollToBottom(); } };
+    };
+    for (const reverse of directions) await collect(driver, 'ProductCard', required, reverse);
+    assert.deepEqual(seeks, directions.length === 2 ? [] : ['bottom']);
+    assert.equal(driver.stats().staleReads, 0);
+  }
+  console.log('REFERENCE_ONLY edge scroll: reuse visible start in either direction, seek missing start');
   // S1：完整 36 行目录，测 search 六状态；不是裁小后的假列表。
   const searchRows = required.filter(row => row.variant === 'search');
   assert.equal(searchRows.length, 6);
@@ -560,6 +576,36 @@ function pageDriver(rows, mutation = '', tallIndex = 2, tallHeight = 2800) {
     assert.equal(moves, 1, 'nothing may keep scrolling after traversal exits');
   } finally { Date.now = realClock; }
   console.log('REFERENCE_ONLY v7d traversal budget: fails missing id after one overdue swipe; no later search/swipe');
+
+  // 录得的商品目录视口为 1953 px，隔两组商品才到下一目标。用模拟时钟给每页加固定延迟，
+  // 核对长列表能到达第 12 页、缺失仍退出，普通列表和反向补查仍按原速。
+  try {
+    let now = 0, page = 0;
+    Date.now = () => now;
+    const search = async (longList, present = true) => {
+      const list = { getBounds: async () => ({ left: 0, right: 1120, top: 781, bottom: 2734 }) };
+      const target = { getBounds: async () => ({ left: 20, right: 900, top: 1400, bottom: 1490 }) };
+      return sessionMod.searchUiComponent({
+        findComponent: async sel => sel.idValue === 'list' ? list : present && page === 12 ? target : undefined,
+        swipe: async (x, from, x2, to, speed) => {
+          if (to > from || !longList || page < 2) assert.equal(speed, 600);
+          now += 3300 + Math.abs(from - to) * 1000 / speed;
+          page += from > to ? 1 : -1;
+        },
+        waitForIdle: async () => true,
+      }, ON.id('list'), ON.id('target'), longList);
+    };
+    await assert.rejects(search(false), /DS02_UI_SEARCH_EXHAUSTED/);
+    assert.ok(now >= 120000 && now < 126000);
+    now = 0; page = 0;
+    await search(true);
+    assert.equal(page, 12);
+    assert.ok(now < 60000);
+    now = 0; page = 0;
+    await assert.rejects(search(true, false), /DS02_UI_SEARCH_EXHAUSTED/);
+    assert.ok(now >= 120000 && now < 126000);
+  } finally { Date.now = realClock; }
+  console.log('REFERENCE_ONLY long list: reaches a distant item within the same forward budget');
 
   const helpers = load(path.join(testRoot, 'Ds02Ui.test.ets')).facilities;
   for (const scale of ['100', '200']) {

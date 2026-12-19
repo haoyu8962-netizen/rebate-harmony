@@ -950,6 +950,8 @@ export default function me12wcUiTest(): void {
         await textNotTruncated(T_REASON_BANNED, ID_RISK_SCROLL, 1.2, 2, '200% 原因值');
         await centerText(T_PERIOD_NONE, ID_RISK_SCROLL, '200% 限制期限值');
         await textNotTruncated(T_PERIOD_NONE, ID_RISK_SCROLL, 1.2, 2, '200% 限制期限值');
+        // 期限值在屏内不保证下一行的胶囊也已露全。先在同一滚动区定位胶囊，再重取边界。
+        await reveal(chipOf(ID_RISK_UPHELD), '200% 维持胶囊', ID_RISK_SCROLL);
         const c: Rect = await box(chipOf(ID_RISK_UPHELD), '200% 维持胶囊');
         check(c.left >= 0 && c.right <= d.x + 1, 'ME12WC_CHIP_CLIPPED 200% 胶囊越出窗口');
         await exitsRow(ID_RISK_EXITS, [ID_RISK_CS, ID_RISK_DELETE, ID_RISK_LOGOUT], [T_CONTACT_CS, T_DELETE, T_LOGOUT], '200% × 320 出口行', false);
