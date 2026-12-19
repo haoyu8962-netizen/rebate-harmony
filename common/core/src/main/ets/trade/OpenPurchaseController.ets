@@ -414,6 +414,8 @@ export class PurchaseDeps {
   keyGenerator: () => string = (): string => PurchaseDeps.uuid();
   timeoutMillis: number = OpenPurchaseController.TIMEOUT_MILLIS;
   browserNoticeMillis: number = OpenPurchaseController.BROWSER_NOTICE_MILLIS;
+  /** 页面外的其他购买动作（同一会话的购买只允许一笔）。 */
+  anotherPurchase: () => boolean = (): boolean => false;
 
   constructor(api: SearchApiPort, executor: TradeJumpExecutor, ports: JumpPorts, env: PurchaseEnv,
     pending: PurchasePending, counter: AuthSheetCounter, tips: JumpTipService, webCode: WebCodeAuthorizer,
@@ -546,6 +548,9 @@ export class OpenPurchaseController {
   private spm: string | null = null;
   private permit: Permit | null = null;
   private ready: ReadyJump | null = null;
+  private executing: ReadyJump | null = null;
+  private webReply: ((outcome: JumpOutcome | null) => void) | null = null;
+  private webValid: (() => boolean) | null = null;
   private authContext: AuthContext | null = null;
   private awaitingAuthReturn: boolean = false;
   /**
@@ -617,6 +622,51 @@ export class OpenPurchaseController {
 
   // ---------------------------------------------------------------- 点击与发送
 
+  /** 包含等待下单须知、App 外跳及外部授权返回的间隔。 */
+  get performing(): boolean {
+    return !this.left && (this.busy() || this.executing !== null || this.s.browserNotice || this.webReply !== null
+      || (this.ready !== null && this.permitted(this.ready.attempt)) || this.authJumpInFlight || this.awaitingAuthReturn);
+  }
+
+  /** convertLink 已经登记和复价。沿用原生确认、下单须知、归因埋点与外跳，不再发一次 openLink。 */
+  acceptConverted(card: Record<string, Object>, result: ApiResult,
+    valid: () => boolean): Promise<JumpOutcome | null> {
+    const linkId = TradeJson.text(result.data, 'link_id');
+    if (this.left || !this.foreground || this.performing || !valid() || !this.d.env.loggedIn() ||
+      this.d.env.basicMode() || result.outcome !== ApiOutcome.SUCCESS || linkId === null ||
+      TradeJson.text(card, 'link_id') !== linkId || !this.purchasable(card) ||
+      TradeJson.text(result.data, 'attempt_id') === null || TradeJson.object(result.data, 'jump') === null) {
+      return Promise.resolve(null);
+    }
+    const attempt = new PurchaseAttempt(++this.click, card, linkId, '', '', false, null, InstalledState.UNKNOWN, false);
+    this.card = card;
+    this.current = attempt;
+    this.webValid = valid;
+    this.grantPermit(attempt);
+    this.update((state: PurchaseState): void => {
+      state.card = card;
+      state.platform = attempt.platform;
+      state.latest = card;
+    });
+    return new Promise<JumpOutcome | null>((resolve: (outcome: JumpOutcome | null) => void): void => {
+      this.webReply = resolve;
+      this.onSuccess(result, attempt);
+      if (this.ready === null && this.executing === null && !this.busy()) {
+        this.finishConverted(null);
+      }
+    });
+  }
+
+  private finishConverted(outcome: JumpOutcome | null): void {
+    const reply = this.webReply;
+    this.webReply = null;
+    if (reply !== null) {
+      this.revokePermit();
+      this.ready = null;
+      reply(outcome);
+    }
+  }
+
   /** 用户点了【购买】。spm 为按钮的 页面.模块.坑位（03 §4.7）。 */
   buy(card: Record<string, Object>, spm: string | null): void {
     this.buyWith(card, spm, false);
@@ -637,7 +687,7 @@ export class OpenPurchaseController {
     if (shop && !this.shopSupported(card)) {
       return;
     }
-    if (this.left || this.busy()) {
+    if (this.left || this.busy() || this.executing !== null || this.d.anotherPurchase()) {
       return;
     }
     const platform: string = TradeJson.text(card, 'platform') ?? '';
@@ -897,6 +947,7 @@ export class OpenPurchaseController {
     }
     if (outcome.actionRaw === OpenActions.OFF_SHELF) {
       this.toast(OpenPurchaseController.OFF_SHELF_KEY);
+      this.finishConverted(null);
     } else if (outcome.actionRaw === OpenActions.CONFIRM_PRICE || outcome.actionRaw === OpenActions.CONFIRM_COUPON) {
       const dialog: PurchaseDialog = new PurchaseDialog(PurchaseDialogKind.CONFIRM_PRICE, attempt.platform);
       dialog.oldFen = outcome.oldFinalFen;
@@ -1123,6 +1174,7 @@ export class OpenPurchaseController {
         this.proceed(jump);
       } else {
         this.ready = null;
+        this.finishConverted(null);
       }
     } else if (dialog.kind === PurchaseDialogKind.JUMP_TIP) {
       this.hideDialog();
@@ -1133,6 +1185,7 @@ export class OpenPurchaseController {
         this.execute(jump);
       } else {
         this.ready = null;
+        this.finishConverted(null);
       }
     } else {
       this.hideDialog();
@@ -1171,11 +1224,13 @@ export class OpenPurchaseController {
     this.ready = null;
     this.resumeCard = null;
     this.revokePermit();
+    this.finishConverted(null);
   }
 
   private proceed(jump: ReadyJump): void {
     const granted: Permit | null = this.permit !== null && this.permit.attempt === jump.attempt ? this.permit : null;
-    if (granted === null) {
+    if (granted === null || !this.allowed(granted)) {
+      this.finishConverted(null);
       return;
     }
     if (!this.d.env.loggedIn()) {
@@ -1185,11 +1240,13 @@ export class OpenPurchaseController {
     this.d.tips.shouldShow(jump.attempt.platform, this.owner()).then((show: boolean) => {
       // 等待之后复核许可：期间进入后台、被覆盖、离开、再点了别的都不再继续（共性第 3 条）
       if (!this.allowed(granted) || this.ready !== jump) {
+        this.finishConverted(null);
         return;
       }
       // 等下单须知期间平台关闭 / 维护、商品下架：停止续执行（H-R2-02，共性第 32 条）；按钮随配置与卡片状态置灰
       if (!this.purchasable(this.latestCard(jump.attempt))) {
         this.ready = null;
+        this.finishConverted(null);
         return;
       }
       if (show) {
@@ -1198,27 +1255,41 @@ export class OpenPurchaseController {
         this.execute(jump);
       }
     }).catch((): void => {
+      this.finishConverted(null);
     });
   }
 
   private execute(jump: ReadyJump): void {
     const granted: Permit | null = this.permit !== null && this.permit.attempt === jump.attempt ? this.permit : null;
     if (granted === null || !this.allowed(granted)) {
+      this.finishConverted(null);
       return;
     }
     this.ready = null;
     // 最终外跳前统一复核最新平台购买状态与商品可购状态（H-R2-02，共性第 32 条）：须知、浏览器提示等异步等待之后的路径都经这里
     if (!this.purchasable(this.latestCard(jump.attempt))) {
+      this.finishConverted(null);
       return;
     }
     // 执行器两种许可分开（H-R3-02，共性第 40 条）：「允许开始下一步」每个新步骤前（含 scheme 等系统返回、浏览器提示停留之后）
     // 复核续执行许可 + 最新平台购买状态与商品可购状态；「允许上报已执行步骤」只看尝试与取消许可，已执行的步骤照常上报
+    this.executing = jump;
     this.d.executor.execute(jump.plan, jump.attempt.platform, jump.attempt.installed, jump.identity,
       (): boolean => this.continuable(granted), (): Promise<boolean> => this.confirmBrowser(granted),
       (): boolean => this.allowed(granted), jump.attempt.shop)
       .then((outcome: JumpOutcome) => {
+        if (this.executing !== jump) {
+          return;
+        }
+        this.executing = null;
         if (!this.left) {
           this.afterJump(jump, outcome);
+          this.finishConverted(outcome);
+        }
+      }).catch((): void => {
+        if (this.executing === jump) {
+          this.executing = null;
+          this.finishConverted(null);
         }
       });
   }
@@ -1972,6 +2043,9 @@ export class OpenPurchaseController {
   /** 发起页被盖住或 App 进入后台：作废续执行许可；在途响应之后只更新卡片（03 §4.5，共性第 3 条）。 */
   onBackground(): void {
     this.foreground = false;
+    if (this.executing === null) {
+      this.finishConverted(null);
+    }
     if (this.authJumpInFlight) {
       this.authLeftApp = true;
     }
@@ -1992,6 +2066,7 @@ export class OpenPurchaseController {
    * 清栈（AppPrivacy 结论变化重开首页）不删补同意待办，由 App 在同意后重开详情再执行一次（鸿蒙实现发现 H01）。
    */
   leave(keepConsent: boolean = false): void {
+    this.finishConverted(null);
     if (this.left) {
       return;
     }
@@ -2077,7 +2152,8 @@ export class OpenPurchaseController {
 
   /** 续执行许可仍有效：是当前尝试的、没作废、页面没离开且在前台。 */
   private allowed(granted: Permit): boolean {
-    return granted.valid && this.permit === granted && granted.attempt === this.current && !this.left && this.foreground;
+    return granted.valid && this.permit === granted && granted.attempt === this.current && !this.left && this.foreground
+      && (this.webValid === null || this.webValid());
   }
 
   private permitted(attempt: PurchaseAttempt): boolean {

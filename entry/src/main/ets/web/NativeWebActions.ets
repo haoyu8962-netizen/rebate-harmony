@@ -8,12 +8,15 @@ import { AppMe } from '../me/AppMe';
 import { AlbumSaver } from '../share/PhotoLibrary';
 import { ShareDraftTexts } from '../share/ShareDraftTexts';
 import { HarmonyJumpPorts } from '../trade/HarmonyJumpPorts';
+import { AppBridge } from './AppBridge';
+import { WebTrade } from './WebTrade';
 import { WebPreview, WebShare } from './WebMedia';
 
 /** 每个可信容器各一份。所有入口都在 BridgeHost 完成协议和强更检查后运行。 */
 @ObservedV2
 export class NativeWebActions {
   readonly preview = new WebPreview();
+  readonly trade = new WebTrade();
   @Trace busy: string = '';
   private readonly jumps = new HarmonyJumpPorts();
   private readonly album = new AlbumSaver();
@@ -36,6 +39,10 @@ export class NativeWebActions {
       }
     };
     host.onPageChanged = (): void => this.clear();
+    const purchase = (call: BridgeCall): Promise<BridgeResult> => this.free(call) ?
+      this.trade.start(call, ui, AppBridge.linkPatterns()) : Promise.resolve(BridgeResult.fail(BridgeCode.NATIVE_ERROR));
+    host.register('trade.authorize', purchase);
+    host.register('trade.convertAndOpen', purchase);
     host.register('media.saveImage', (call: BridgeCall): Promise<BridgeResult> => this.save(context, ui, call));
     host.register('media.previewImage', (call: BridgeCall): Promise<BridgeResult> =>
       Promise.resolve(this.free(call) ? this.preview.start(context, call) : BridgeResult.fail(BridgeCode.CANCELLED)));
@@ -52,7 +59,7 @@ export class NativeWebActions {
   }
 
   private free(call: BridgeCall): boolean {
-    return this.visible && call.valid() && !this.busy && this.preview.items.length === 0 && this.service === null;
+    return this.visible && call.valid() && !this.trade.busy && !this.busy && this.preview.items.length === 0 && this.service === null;
   }
 
   private async save(context: common.UIAbilityContext, ui: UIContext, call: BridgeCall): Promise<BridgeResult> {
@@ -137,6 +144,9 @@ export class NativeWebActions {
   }
 
   back(): boolean {
+    if (this.trade.back()) {
+      return true;
+    }
     if (!this.busy && this.preview.items.length === 0) {
       return false;
     }
@@ -146,12 +156,18 @@ export class NativeWebActions {
 
   show(visible: boolean): void {
     this.visible = visible;
+    this.trade.show(visible);
     if (!visible) {
-      this.clear();
+      this.clearMedia();
     }
   }
 
   clear(): void {
+    this.trade.cancel();
+    this.clearMedia();
+  }
+
+  private clearMedia(): void {
     this.revision++;
     this.album.cancel();
     this.sharing?.cancel();

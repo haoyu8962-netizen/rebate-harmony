@@ -33,3 +33,4 @@ export {
   StatusBarStyle, NavBarState, NavBarPort, NavBarHandler, ExternalNavStyle, ExternalPageOptions, WebFullScreen
 } from './WebChrome';
 export { BridgeDevice } from './BridgeDevice';
+export { BridgeTrade, WebTradePort } from './BridgeTrade';

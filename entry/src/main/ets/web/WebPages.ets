@@ -3,6 +3,8 @@ import {
   CouliButton, CouliColors, CouliShadowMask, CouliSpacing
 } from 'designsystem';
 import { ShareImageViewer } from 'designsystem/Share';
+import { TradeKeys, TradeOverlay } from '../trade/TradeOverlay';
+import { TradeDraftTexts } from '../trade/TradeDraftTexts';
 import { ShareDraftTexts } from '../share/ShareDraftTexts';
 import { NativeWebActions } from './NativeWebActions';
 import { WebDraftTexts } from './WebDraftTexts';
@@ -52,11 +54,14 @@ export struct AppWebPage {
             onRetry: (index: number) => this.actions.preview.move(index)
           })
         }
-        if (this.actions.busy.length > 0) {
+        if (this.actions.trade.overlay.visible) {
+          TradeOverlay({ model: this.actions.trade.overlay })
+        } else if (this.actions.busy.length > 0 || this.actions.trade.busy) {
           Column({ space: CouliSpacing.space3 }) {
             LoadingProgress().width(32).height(32).color(CouliColors.textInverse)
             CouliButton({
-              text: this.actions.busy === 'save' ? WebDraftTexts.CANCEL_SAVE : WebDraftTexts.CANCEL_SHARE,
+              text: this.actions.trade.busy ? TradeDraftTexts.text(TradeKeys.OPENING_CANCEL) :
+                (this.actions.busy === 'save' ? WebDraftTexts.CANCEL_SAVE : WebDraftTexts.CANCEL_SHARE),
               buttonId: 'web_media_cancel', onTap: () => this.actions.clear()
             })
           }
@@ -86,6 +91,7 @@ export struct AppWebPage {
     .onWillDisappear((): void => {
       this.actions.show(false);
       this.config?.teardown();
+      this.actions.clear();
       // APP-07 G06：容器出栈，clipboard.setAutoDetect 的临时抑制随之失效。
       if (this.config !== null) {
         AppBridge.trustedClosed(this.config);

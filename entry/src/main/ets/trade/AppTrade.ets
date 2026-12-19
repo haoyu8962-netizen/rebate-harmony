@@ -291,6 +291,22 @@ export class AppTrade {
   readonly overrides: PlatformStatusOverrides = new PlatformStatusOverrides(
     (): number => AppTrade.store()?.issuedFetchId ?? 0, (): number => AppTrade.store()?.appliedFetchId ?? 0);
   private live: LiveController[] = [];
+  private webAction: (() => void) | null = null;
+
+  /** 网页从转链请求开始即占用购买入口，等待授权返回也不能插入第二笔。 */
+  beginWeb(cancel: () => void): boolean {
+    if (this.webAction !== null || this.live.some((item: LiveController): boolean => item.controller.performing)) {
+      return false;
+    }
+    this.webAction = cancel;
+    return true;
+  }
+
+  endWeb(cancel: () => void): void {
+    if (this.webAction === cancel) {
+      this.webAction = null;
+    }
+  }
   /** 授权管理页的执行器（拼多多授权回来后按前台刷新）。 */
   private authManage: AuthManageController | null = null;
   /** 基本模式下点购买、补同意的弹窗正在等结论。 */
@@ -363,6 +379,8 @@ export class AppTrade {
       this.tips, BuildVariant.webCodeAuthorizer(), baichuan);
     deps.browserNoticeMillis = BuildVariant.browserNoticeMillis(OpenPurchaseController.BROWSER_NOTICE_MILLIS);
     const controller: OpenPurchaseController = new OpenPurchaseController(deps);
+    deps.anotherPurchase = (): boolean => this.webAction !== null ||
+      this.live.some((item: LiveController): boolean => item.controller !== controller && item.controller.performing);
     baichuan.lateSink = (token: BaichuanAuthResult): boolean => controller.onLateSdkToken(token);
     this.live.push(new LiveController(controller, baichuan));
     this.hookHoldRelease();
@@ -463,6 +481,9 @@ export class AppTrade {
   }
 
   onAppBackground(): void {
+    if (this.webAction !== null) {
+      this.webAction();
+    }
     this.counter.onBackground();
     this.baichuanForeground(false);
     // 授权管理页的授权外跳许可同样随进入后台作废（H-R1-03）
