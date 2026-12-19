@@ -727,7 +727,7 @@ export class ClientScope {
 export class ApiClient {
   /** 签发会话的操作（响应 data 为 TokenPair）。 */
   static readonly SESSION_ISSUING: string[] = ['loginBySms', 'loginByWechat', 'loginByApple', 'loginByHuawei',
-    'refreshToken', OneTapLoginPort.OPERATION_ID];
+    'refreshToken', 'mergeAccount', OneTapLoginPort.OPERATION_ID];
   static readonly REFRESH_OPERATION: string = 'refreshToken';
   /** 登出（settings.logout）：回 10404 时不发会话级跳登录 Effect。 */
   static readonly LOGOUT_OPERATION: string = 'logout';
@@ -2942,6 +2942,11 @@ export class ApiClient {
       }
       pair = tokens as Record<string, Object>;
       account = typeof userId === 'string' ? userId as string : null;
+      if (op.operationId === 'mergeAccount' && (account === null || account.trim().length === 0 ||
+        account === this.sessionAccount() || data['is_new_user'] !== false ||
+        (pair['session_scope'] !== SessionScope.FULL && pair['session_scope'] !== SessionScope.DELETION_ONLY))) {
+        return LocalRejectReason.INVALID_SESSION_TOKENS;
+      }
     }
     const parsed: SessionTokenSet | null = ApiClient.tokenSet(pair, account);
     if (parsed === null) {

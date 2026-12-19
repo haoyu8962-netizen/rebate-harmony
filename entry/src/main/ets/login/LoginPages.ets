@@ -79,6 +79,11 @@ export struct AppBindPhonePage {
         this.exitOwnInstance();
         AppLogin.shared.bindPageClosed();
       };
+      config.onMergeFinished = (loginRequired: boolean): void => {
+        const alreadyLogin: boolean = this.ownStack?.getAllPathName().includes('Login') ?? false;
+        this.exitOwnInstance();
+        AppLogin.shared.mergedAccount(loginRequired && !alreadyLogin);
+      };
       config.onRecheckBound = (): void => this.exitOwnInstance();
     }
     this.config = config;

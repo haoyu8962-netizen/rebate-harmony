@@ -182,6 +182,7 @@ import bridgeOriginsLiteralsTest from './BridgeOriginsLiterals.test';
 import bridgeOriginsCodecTest from './BridgeOriginsCodec.test';
 import configStoreBridgeOriginsTest from './ConfigStoreBridgeOrigins.test';
 import bridgeOriginsWiringTest from './BridgeOriginsWiring.test';
+import phoneAccountMergeTest from './PhoneAccountMerge.test';
 import apiEventSinkTest from './ApiEventSink.test';
 import baichuanPromotionTest from './BaichuanPromotion.test';
 import sdkBaichuanAdapterTest from './SdkBaichuanAdapter.test';
@@ -392,6 +393,7 @@ export default function testsuite() {
   bridgeOriginsWiringTest();
   // HM-17（TB-APP-AUTH-HM，#24 只加；D10-3742 / D10-3738 Q1 乙 / D10-3745）：百川 SDK 逻辑层（初始化、单飞与 1 秒间隔、码映射、
   // 超时兜底与晚到令牌、换人先 logout）、sdk_app_key 与 excluded、控制器本会话排除 sdk_token、两个控制器的晚到令牌、want 分流。
+  phoneAccountMergeTest();
   apiEventSinkTest();
   baichuanPromotionTest();
   sdkBaichuanAdapterTest();

@@ -457,6 +457,18 @@ export class LoginService {
     return ticket.issued === this.serial;
   }
 
+  async finishMergedSession(result: ApiResult): Promise<void> {
+    // 源会话已在服务端撤销。清它的待办和外部授权，不向服务器发送针对新账号的登出请求。
+    this.invalidateAttempt();
+    this.heldGeneration = -1;
+    this.host.sessionEnded();
+    this.pendingInvite?.clear();
+    if (this.onPhoneVerifiedSession !== null) {
+      this.onPhoneVerifiedSession(this.client.sessionAccount());
+    }
+    await this.loggedIn(result, this.serial, false, false, true);
+  }
+
   /**
    * 第三方登录的会话已由 ApiClient 保存（APP-05b）：与短信登录同一套登录后流程（R1-01 / R1-02 / R1-04、R2-02）。
    * holdPending：第三方新号要先弹绑手机引导（BR-INV-03 细则 ①「用户点【暂不】或完成绑定后继续执行 pending_action」）——

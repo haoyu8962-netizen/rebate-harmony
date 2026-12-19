@@ -137,6 +137,7 @@ export {
   BindOutcome, BindPendingGuide, BindPhoneFields, BindPhoneForm, BindPhoneFormBinding, BindPhoneHost, BindPhoneIdentity, BindPhonePagePermit,
   BindPhoneRecheck, BindPhoneService, BindPhoneTickScheduler, BindPhoneTicker, SystemBindPhoneTickScheduler
 } from './src/main/ets/login/BindPhoneService';
+export { MergeStatus } from './src/main/ets/login/PhoneAccountMerge';
 export { AuthFeedback } from './src/main/ets/login/AuthFeedback';
 export { AuthAnnouncement, BindPhoneAnnouncer } from './src/main/ets/login/BindPhoneAnnouncer';
 export { BridgeLoginWait } from './src/main/ets/login/BridgeLoginWait';

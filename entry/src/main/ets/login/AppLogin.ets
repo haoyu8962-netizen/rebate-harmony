@@ -220,6 +220,7 @@ export class AppLogin {
     }
     const service: BindPhoneService = new BindPhoneService(client, login.deadlines, this.phoneBinding,
       new AppBindPhoneHost());
+    service.login = login;
     // APP-13a harmony-review-r1 R1-03、R1-04、R1-08：与换号共用 phoneGate、getMe 读取闸门与内存 token（AccountSession 一份）。
     service.accountPort = AppAccount.shared.session;
     service.forceUpdate = (): void => AppUpdate.shared.onServerForced();
@@ -561,6 +562,17 @@ export class AppLogin {
   }
 
   /** 设置页【退出登录】确认之后。返回 true = 已回到游客。 */
+  /** 合并成功是一次新登录，原账号下的邀请、绑号引导与待办不转给目标账号。 */
+  mergedAccount(relogin: boolean): void {
+    AppPendingInvite.clear();
+    this.guideAccount = null;
+    this.boundWithGuide = null;
+    this.guideHolding = false;
+    if (relogin && AppNetwork.client?.sessionAccount() === null) {
+      AppRouting.shared.openInApp('Login');
+    }
+  }
+
   async logout(): Promise<boolean> {
     AppPendingInvite.clear();
     this.guideAccount = null;

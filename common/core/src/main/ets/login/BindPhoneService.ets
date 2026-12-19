@@ -2,7 +2,8 @@ import { ApiClient, ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClie
 import { EffectKind, ErrorEffect } from '../network/ErrorActionMapper';
 import { LocalRejectReason } from '../network/NetworkPolicy';
 import { CodeInput, CodeRevision, CodeStamp, LoginErrorMapper, PhoneNumber, PhoneResult, SmsCountdown, SmsCountdownResult } from './LoginFlow';
-import { LoginSendState, SendCodeOutcome, SendDeadline, SmsSendDeadlines } from './LoginService';
+import { MergeStatus, PhoneAccountMerge } from './PhoneAccountMerge';
+import { LoginService, LoginSendState, SendCodeOutcome, SendDeadline, SmsSendDeadlines } from './LoginService';
 import { BindActionResult, BindPhoneAction, MergeDecision, MergeResult } from './OAuthLoginFlow';
 import { PhoneBindingState } from './OAuthLoginService';
 import { PendingKeyRecord, PendingKeyStateRaw } from '../network/PendingKeyStore';
@@ -749,8 +750,7 @@ export interface BindPhoneHost {
  *   截止前不再发出；50401 按错误提示（trace6）。
  * - 绑定：手机号 + 6 位码。首次绑定不带 step-up（契约：step-up 只用于换号）。成功 → 刷新 getMe（phone_bound）→ 通知会话状态
  *   变化并恢复待办；30411 mergeable（带 merge_ticket）→ 并号确认（不自动并号，ticket 只在内存）；其余按 BindPhoneAction。
- * - 并号：取消 → 不发请求、不并号、不保存会话；确认 → 锁定契约没有并号接口（TODO(N-29) MERGE-SUCCESS），不伪造请求，
- *   给出明确的「暂不可用」结果。
+ * - 只有确认时调用 mergeAccount。与原绑定分开，票据只留内存，成功后转入手机号账号会话。
  * - 归属（harmony-review-r2 R2-07）：页面离开、换号时 invalidate 只让在途请求的结果不再改页面（serial），不取消传输——
  *   bindPhone 写请求离页不取消（flow-map §21 B 类），由未决记录兜底，共享状态（绑手机、token、phoneGate、未决记录）照常结算；
  *   发码只按会话归属结算（APP-09 第 40 条），截止时间照记。
@@ -772,7 +772,8 @@ export class BindPhoneService {
   private sending: boolean = false;
   private binding: boolean = false;
   /** 并号凭据（30411 mergeable 的 merge_ticket）：只在内存，取消、离页、换号时清除。 */
-  private mergeTicket: string | null = null;
+  private readonly merge: PhoneAccountMerge;
+  login: LoginService | null = null;
   /** 页面实例号（capturePage 每次加 1）。 */
   private pages: number = 0;
   /** 上一次 syncSession 看到的会话（账号|世代|作用域）；undefined = 还没同步过。 */
@@ -800,6 +801,7 @@ export class BindPhoneService {
     clock: () => number = () => Date.now()) {
     this.client = client;
     this.deadlines = deadlines;
+    this.merge = new PhoneAccountMerge(client, clock);
     this.phoneBinding = phoneBinding;
     this.host = host;
     this.clock = clock;
@@ -811,7 +813,7 @@ export class BindPhoneService {
    */
   invalidate(): void {
     this.serial++;
-    this.mergeTicket = null;
+    this.merge.set(null);
   }
 
   /** R2-04：bindPhone 未决记录有结论了（存储已结算）：通知同一操作的其他发起页（换号页、别的 BindPhone 实例）按存储重新同步。 */
@@ -965,12 +967,12 @@ export class BindPhoneService {
 
   /** 页面许可失效时到达的并号结果（FU-HM-0720，共性 22）：清掉凭据，回来不补弹。 */
   discardMerge(): void {
-    this.mergeTicket = null;
+    this.merge.set(null);
   }
 
   /** 有待确认的并号（30411 mergeable）。 */
   get mergePending(): boolean {
-    return this.mergeTicket !== null;
+    return this.merge.offered;
   }
 
   /** 这个号码此刻的发码状态（按规范化号码的截止时间现算）。 */
@@ -1099,7 +1101,7 @@ export class BindPhoneService {
     if (this.binding) {
       return new BindOutcome(BindOutcome.BUSY);
     }
-    this.mergeTicket = null;
+    this.merge.set(null);
     const issued: number = this.serial;
     const generation: number = this.client.sessionGenerationId();
     const account: string | null = this.client.sessionAccount();
@@ -1160,7 +1162,7 @@ export class BindPhoneService {
       const mapped: BindActionResult = BindPhoneAction.ofCode(BindPhoneService.BIND_OPERATION, result.code,
         result.data);
       if (mapped.actionRaw === BindPhoneAction.MERGE_CONFIRM) {
-        this.mergeTicket = BindPhoneAction.mergeTicket(result.data);
+        this.merge.set(BindPhoneAction.mergeTicket(result.data));
         return new BindOutcome(mapped.actionRaw, mapped.textKey ?? null, result.trace6, 0,
           PhoneNumber.masked(phone.normalized));
       }
@@ -1266,7 +1268,7 @@ export class BindPhoneService {
     if (o.keyEnds) {
       // 3xxxx：键已结束，显示原结果；30411 mergeable 沿用 APP-05b 的并号确认（与本键无关）。
       if (result.code === 30411 && BindPhoneAction.mergeTicket(result.data) !== null) {
-        this.mergeTicket = BindPhoneAction.mergeTicket(result.data);
+        this.merge.set(BindPhoneAction.mergeTicket(result.data));
         return new BindOutcome(BindPhoneAction.MERGE_CONFIRM, 'error.30411.mergeable', result.trace6);
       }
       // FU-HM-0722 R1-01：与别处结算同一口径（错误、30414 客服入口、已处理完轻提示、字段保留策略）。
@@ -1342,15 +1344,31 @@ export class BindPhoneService {
     }
   }
 
-  /**
-   * 并号确认框的决定（BR-ID-06 OPS-04）：
-   * - cancel：请求发出前取消，不并号、不保存会话，清除凭据；留在绑手机页（落点未规定，TODO(N-29) MERGE-CANCEL）。
-   * - confirm：锁定契约（9cd1e6f）没有 POST /v1/auth/merge 的 operation 与成功 schema——不伪造接口、不发请求，返回
-   *   unavailable（页面提示「暂不可用」），凭据清除（TODO(N-29) MERGE-SUCCESS）。
-   */
+  get mergeRevision(): number {
+    return this.merge.revision;
+  }
+
+  async confirmMerge(identity: BindPhoneIdentity, revision: number, visible: () => boolean): Promise<string> {
+    const login: LoginService | null = this.login;
+    if (this.busy || login === null || !this.identityValid(identity) || !visible()) {
+      return MergeStatus.STALE;
+    }
+    this.binding = true;
+    try {
+      const status = await this.merge.confirm(revision, visible, login);
+      if (status === MergeStatus.MERGED) {
+        this.phoneBinding.set(this.client.sessionAccount(), true);
+      }
+      return status;
+    } finally {
+      this.binding = false;
+    }
+  }
+
+  /** 无页面与账号许可的同步决定只能关闭，不从旧入口发出合并。 */
   decideMerge(decision: string): MergeResult {
-    const hadTicket: boolean = this.mergeTicket !== null;
-    this.mergeTicket = null;
+    const hadTicket: boolean = this.merge.offered;
+    this.merge.set(null);
     if (decision === MergeDecision.CONFIRM && hadTicket) {
       return MergeDecision.apply(MergeDecision.CONFIRM, undefined);
     }

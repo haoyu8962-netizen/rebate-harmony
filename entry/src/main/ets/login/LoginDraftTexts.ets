@@ -106,6 +106,11 @@ export class LoginDraftTexts {
     m.set('bind_phone.merge.cancel', '取消');
     m.set('bind_phone.merge.ok', '并入');
     // TODO(N-29) MERGE-SUCCESS：锁定契约没有并号接口，确认后给明确的「暂不可用」（不发请求、不并号）。
+    m.set('bind_phone.merge.expired', '本次确认已失效，请重新获取验证码后绑定');
+    m.set('bind_phone.merge.target_verify', '该手机号账号需要身份验证。请先用手机号登录并完成验证，再绑定第三方登录方式。');
+    m.set('bind_phone.merge.login_required', '请用手机号重新登录，查看绑定结果');
+    m.set('bind_phone.merge.uncertain', '暂时没收到并入结果。可以按原请求重试，也可以取消后用手机号登录查看。');
+    m.set('bind_phone.merge.retry', '重试原请求');
     m.set('bind_phone.merge.unavailable', '暂时无法并入原账号，请稍后再试，或退出后用手机号登录');
     // ---- 设置页·退出登录（BR-TEXT-14 表 C settings.logout.*，契约快照未同步）
     m.set('settings.logout', '退出登录');
