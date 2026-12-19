@@ -1,4 +1,5 @@
 // HM-08 走正式请求管线 + 本机传输替身，不连接真实服务。
+import { ApiOperation, ApiOperations } from 'generated';
 import { describe, expect, it } from '@ohos/hypium';
 import {
   AgreementText, ApiClientMePort, DeepLinkConfig, DeepLinkParser, InviteBackfill, InviteOptions, MeTabController, LaborAgreementController, LaborRemote, MeSettingsRemote,
@@ -12,6 +13,11 @@ const STATUS: string = '/v1/me/labor-agreement';
 const SIGN: string = STATUS + '/sign';
 const META: string = '/v1/agreements/labor_agreement';
 const ARTICLE: string = '/v1/articles/a-2';
+function readOperation(planned: boolean, scopes: string[] = ['full']): ApiOperation {
+  return new ApiOperation('getPrivacySettings', 'GET', '/v1/me/privacy-settings', 'login',
+    false, false, null, [], scopes, 'not_marked', planned);
+}
+
 const PREFS: string = '/v1/me/notification-settings';
 const SHA: string = 'ab'.repeat(32);
 const RAW: string = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Read all"}]}]}';
@@ -210,11 +216,47 @@ export default function harmonyMemberTest() {
       store.clearDevice();
       expect(store.guestPreference() === null).assertTrue();
     });
+    it('privacy_pending_or_restricted_read_does_not_probe_or_replace_login_consent', 0, async () => {
+      const ops: ApiOperation[] = [readOperation(true), readOperation(false, ['deletion_only'])];
+      for (const op of ops) {
+        const f = new WalletFixture();
+        const store = new MeLocalStore();
+        let scope = 'A';
+        const privacy = new MePrivacyReader(new ApiClientMePort(f.rig.client), store, (): string => scope, op);
+        await privacy.sync();
+        privacy.accepted(true);
+        await privacy.sync(true);
+        expect(store.personalizationOn()).assertFalse();
+        store.setPersonalization(true, NOW);
+        await privacy.sync(true);
+        expect(store.personalizationOn()).assertTrue();
+        privacy.accepted(true);
+        scope = '';
+        await privacy.sync();
+        expect(store.personalizationOn()).assertTrue();
+        expect(store.guestPreference() === null).assertTrue();
+        expect(f.count('GET /v1/me/privacy-settings')).assertEqual(0);
+      }
+    });
+    it('privacy_default_read_follows_the_generated_contract', 0, async () => {
+      const f = new WalletFixture();
+      const store = new MeLocalStore();
+      const privacy = new MePrivacyReader(new ApiClientMePort(f.rig.client), store, (): string => 'account');
+      const key = 'GET /v1/me/privacy-settings';
+      f.reply(key, (_: TransportRequest) => envelope(0,
+        '{"personalization_off":false,"personalization_switched_at":null}'));
+      privacy.accepted(true);
+      await privacy.sync(true);
+      const available = ApiOperations.byId('getPrivacySettings')?.planned === false;
+      expect(f.count(key)).assertEqual(available ? 1 : 0);
+      expect(store.personalizationOn()).assertEqual(available);
+    });
     it('privacy_remote_account_result_is_read_once_and_never_persisted_as_guest', 0, async () => {
       const f = new WalletFixture();
       const store = new MeLocalStore();
       let scope = '';
-      const privacy = new MePrivacyReader(new ApiClientMePort(f.rig.client), store, (): string => scope);
+      const privacy = new MePrivacyReader(new ApiClientMePort(f.rig.client), store, (): string => scope,
+        readOperation(false));
       const key = 'GET /v1/me/privacy-settings';
       f.reply(key, (_: TransportRequest) => envelope(0,
         '{"personalization_off":true,"personalization_switched_at":"2026-10-01T11:00:00+08:00"}'));
@@ -237,7 +279,7 @@ export default function harmonyMemberTest() {
       const f = new MeFixture();
       const store = new MeLocalStore();
       let scope = 'A';
-      const privacy = new MePrivacyReader(f.deps().api, store, (): string => scope);
+      const privacy = new MePrivacyReader(f.deps().api, store, (): string => scope, readOperation(false));
       const key = 'GET /v1/me/privacy-settings';
       const reply = '{"personalization_off":false,"personalization_switched_at":null}';
       f.reply(key, (_: TransportRequest) => null);

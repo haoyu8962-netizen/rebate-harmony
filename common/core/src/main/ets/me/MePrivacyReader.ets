@@ -1,4 +1,5 @@
 // BR-ID-13。合并由服务端完成。仅应用同一账号、本次请求之后没有再次操作的响应。
+import { ApiOperation, ApiOperations } from 'generated';
 import { ApiRequest } from '../network/ApiClient';
 import { MeApiPort, MeLocalStore } from './MeSession';
 
@@ -6,10 +7,13 @@ export class MePrivacyReader {
   private readonly api: MeApiPort;
   private readonly store: MeLocalStore;
   private readonly current: () => string;
+  private readonly operation: ApiOperation | undefined;
   private bound: string = '';
   private owner: (() => boolean) | null = null;
 
-  constructor(api: MeApiPort, store: MeLocalStore, current: () => string) {
+  constructor(api: MeApiPort, store: MeLocalStore, current: () => string,
+    operation: ApiOperation | undefined = ApiOperations.byId('getPrivacySettings')) {
+    this.operation = operation;
     this.api = api;
     this.store = store;
     this.current = current;
@@ -44,12 +48,19 @@ export class MePrivacyReader {
     if (scope.length === 0 || this.bound !== scope) {
       return;
     }
+    // 接口已登记但尚未开通时仍要切换本机作用域，保留登录返回的偏好，不用 404 探测。
+    const op = this.operation;
+    if (op === undefined || op.planned || op.operationId !== 'getPrivacySettings' ||
+      op.pathTemplate !== '/v1/me/privacy-settings' || op.method !== 'GET' || op.auth !== 'login' ||
+      !op.sessionScopes.includes('full')) {
+      return;
+    }
     const revision = this.store.preferenceVersion;
     const owns: () => boolean = (): boolean => this.owner === owns && this.current() === scope
       && this.store.preferenceVersion === revision;
     this.owner = owns;
     try {
-      const request = new ApiRequest('getPrivacySettings');
+      const request = new ApiRequest(op.operationId);
       request.owner = owns;
       request.sendAllowed = owns;
       request.singleShot = true;
