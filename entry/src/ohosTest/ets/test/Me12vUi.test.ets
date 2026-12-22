@@ -454,6 +454,10 @@ export default function me12vUiTest(): void {
         await revealMe(GROUP_IDS[g], titles[g]);
         const group: Record<string, Object> = await treeNode(GROUP_IDS[g]);
         check(textNodes(group, titles[g]).length === 1, 'ME12V_GROUP_TITLE ' + titles[g]);
+        // 第四批：钱包、设置已移到余额卡与标题栏，宫格里不得再有（按 id 找只会先命中上面那个，所以在组内按格名查）。
+        for (const label of ['钱包', '设置']) {
+          check(textNodes(group, label).length === 0, 'ME12V_TOP_ACTION_IN_GRID ' + titles[g] + ' 里又出现「' + label + '」');
+        }
       }
       const rects: Rect[] = [];
       for (const id of all) {
@@ -477,11 +481,18 @@ export default function me12vUiTest(): void {
       for (const r of row) {
         near(vpOf(r.top), vpOf(row[0].top), 1, 'ME12V_FOUR_COLUMNS 订单与钱包各格应同一行');
       }
-      // 三等分的列宽不是整像素，UiTest 的框向外取整会与邻格重合 1px：各边先收 1px 再比。
-      disjoint(row.map((r: Rect): Rect => {
-        const inner: Rect = { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
-        return inner;
-      }), ORDERS_CELLS, '订单与钱包');
+      // 三格等分铺满卡内宽（MeTabView.gridCard：卡左右内边距各 8，格宽 = 100% / 格数）。列宽不是整像素，UiTest 的框向外取整：
+      // 首尾与格宽容 2px；相邻两格的边界最多重叠或空开 1px。
+      const card: Rect = await frame(GROUP_IDS[0], titles[0]);
+      const left: number = card.left + 8 * density();
+      const right: number = card.right - 8 * density();
+      const cellW: number = (right - left) / row.length;
+      const spans: string = row.map((r: Rect): string => r.left + '–' + r.right).join(' ') + ' 应铺满 ' + left + '–' + right;
+      check(Math.abs(row[0].left - left) <= 2 && Math.abs(row[row.length - 1].right - right) <= 2, 'ME12V_ROW_NOT_FILLED 订单与钱包', spans);
+      for (let i: number = 0; i < row.length; i++) {
+        check(Math.abs(row[i].right - row[i].left - cellW) <= 2, 'ME12V_CELL_NOT_EQUAL ' + ORDERS_CELLS[i], spans);
+        check(i === 0 || Math.abs(row[i - 1].right - row[i].left) <= 1, 'ME12V_CELL_SEAM ' + ORDERS_CELLS[i], spans);
+      }
       // 每个有路由的格真点一次：恰好打开一页（去向由各自页面在，Router 不变）。
       // 测试 v2：OrderList 是底栏 Tab 根，Router 打开它 = 切到「订单」Tab（不压栈，按返回会退出 App），按切 Tab 判。
       await revealMe('me_grid_OrderList', '我的订单');
@@ -641,6 +652,11 @@ export default function me12vUiTest(): void {
           }
           check(first >= 2 && first <= 3, 'ME12V_COLUMNS_NOT_DROPPED 200% 第一行应 2–3 格，实际 ' + first + tag);
           disjoint(rects, ORDERS_CELLS.slice(0, rects.length), '宫格' + tag);
+          // 上面跳过的格只能是还没滚到：逐格滚进来都要在、命中 48（真缺一格 → 红）。
+          for (const id of ORDERS_CELLS) {
+            await revealMe(id, id + tag);
+            await hit48(id, id + tag);
+          }
         }
       } finally {
         await relaunchCold(meDefaults(''));

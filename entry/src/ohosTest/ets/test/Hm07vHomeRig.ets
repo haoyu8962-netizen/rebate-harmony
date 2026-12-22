@@ -1530,12 +1530,24 @@ export async function deckFaceShare(card: Rect): Promise<number> {
   return patchShare(card.left + (card.right - card.left) * 0.065, (card.top + card.bottom) / 2, 4, [8, 78, 70], 26);
 }
 
-/** 段卡外框的圆角（组件树原文）：id 挂在外包一层 Column 上，圆角在与它同框的那一层卡片上。 */
+/** 节点四角圆角（左上,右上,左下,右下 的组件树原文）：borderRadius 四角相同时可能只写一个值，否则是逐角对象；缺的角为空串。 */
+function cornersOf(n: Record<string, Object>): string {
+  const raw: Object | undefined = attrsOf(n)['borderRadius'];
+  return ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'].map((k: string): string =>
+    text(typeof raw === 'object' && raw !== null ? (raw as Record<string, Object>)[k] : raw)).join(',');
+}
+
+/**
+ * 段卡外框的四角圆角：id 挂在外包一层 Column 上，底色与圆角在它里面同框的那一层（HomeCards 各段根节点）。只取同框且真的画了底色
+ * （组件树 backgroundColor 为 #AARRGGBB，没设时是 #00000000）的节点；外层透明节点的圆角不参与。一个都没有时返回空数组，由用例判红。
+ */
 export async function sectionRadii(id: string): Promise<string[]> {
   const root: Record<string, Object> = await subtree(id);
   const out: string[] = [];
   const walk = (n: Record<string, Object>): void => {
-    if (text(n['$rect']) === text(root['$rect'])) { out.push(JSON.stringify(attrsOf(n)['borderRadius'] ?? '')); }
+    if (text(n['$rect']) === text(root['$rect']) && /^#(?!00)[0-9a-f]{8}$/i.test(attr(n, 'backgroundColor'))) {
+      out.push(cornersOf(n));
+    }
     childrenOf(n).forEach(walk);
   };
   walk(root);

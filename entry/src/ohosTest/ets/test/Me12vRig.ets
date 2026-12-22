@@ -47,6 +47,7 @@ export const T_GROUP_ORDERS: string = '订单与钱包';
 export const T_GROUP_PROMO: string = '推广与邀请';
 export const T_GROUP_MORE: string = '更多服务';
 export const T_LOGOUT: string = '退出登录';
+const T_LOGOUT_CONFIRM: string = '确定退出登录？';
 export const T_INVITE_CODE: string = 'K7M3QX';
 /** 鸿蒙系统通知设置半屏（设备实拍 probe-dev4/p2-guide-after-tap.jpeg）。 */
 export const T_SYS_NOTIFY_PANEL: string = '通知管理';
@@ -661,11 +662,15 @@ export async function logoutViaSettings(scene: string): Promise<void> {
     }
   }
   check(btn !== null, 'ME12V_NO_LOGOUT 设置页没有【退出登录】', await safeTexts());
-  await (btn as Component).click();
+  // 滑动停稳后重新取按钮再点，避免点在旧位置上。
+  await idle();
+  await (await node(ON.id('settings_logout'), '【退出登录】')).click();
+  // 等确认框真的出来：慢一拍时屏上只有页面按钮这一处同名文字，点了等于没确认。
+  check((await maybe(ON.text(T_LOGOUT_CONFIRM), 5000)) !== null, 'ME12V_NO_LOGOUT_CONFIRM 确认框没出来', await safeTexts());
   await idle();
   const confirms: Component[] = await all(ON.text(T_LOGOUT));
   // 确认框里的【退出登录】（页面按钮与确认按钮同字，取最后出现的一个）。
-  check(confirms.length >= 1, 'ME12V_NO_LOGOUT_CONFIRM', await safeTexts());
+  check(confirms.length >= 2, 'ME12V_NO_LOGOUT_CONFIRM 确认框里没有【退出登录】', await safeTexts());
   await confirms[confirms.length - 1].click();
   await hm07vDriver.delayMs(2000);
   await idle();

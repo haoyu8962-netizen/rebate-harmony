@@ -11,7 +11,8 @@
      PrivacyAboutCsParts.ets；SettingsParts / SettingsView / MeKit 在内；不许新增别的文件）；common/designsystem 清单内 8 项（D10-951 ② 从整树收窄，
      frozen_deps.py 实算；清单外增删改不报）
   G2 只许插入行（REV 的每一行按原顺序仍在）：MeDraftTexts.ets（H-P07 推荐零改动）、staging DebugFakeMe / BuildVariant（H-P15 场景、同意记录计数）
-  G3 RootPage.ets：客服半屏 bindSheet(this.cs.shown, …) 的选项对象只多 `maskColor: CouliColors.overlayScrim,` 一行，其余逐字节同 REV（H-P06 / P27）
+  G3 RootPage.ets：客服半屏 bindSheet(this.cs.shown, …) 的选项对象只多 `maskColor: CouliColors.overlayScrim,` 一行，其余选项（含 onDisappear 的
+     关闭调用）与 csSheet() 同 REV（H-P06 / P27）；RootPage 其他内容不比
   G4 三视图守卫区（§3.2，按符号）与 REV 逐字节一致：类、方法（confirmWithdraw / aboutToDisappear / apply 等）、content 分支条件、
      回调体与关键表达式（四个协议去向按行 id 配对、个性化 onToggle、撤回 / 开启完整功能按钮、复制回调、客服四个动作按按钮 id 配对、go_help 键选择、
      ForEach 与键函数、onClose）
@@ -283,7 +284,7 @@ def load_fixture(root):
     data = p.read_bytes()
     if sha(data) != FIXTURE_SHA256:
         return None, 'G0 fixture 被改 ' + FIXTURE + '（sha256 ' + sha(data)[:12] + ' ≠ 钉住的 ' + FIXTURE_SHA256[:12] + '）'
-    return json.loads(data.decode('utf-8')), None
+    return {**json.loads(data.decode('utf-8')), 'added': ADDED_FILES}, None
 
 
 # FU-HM-ROOTSHOWN-CHAIN（编排 D10-1652；D10-1657 批准的 #24 换钉；me12v / me12wa / me12wb / me12wc 同一条）：AppMe.ets 只改 onRootShown 接线
@@ -300,6 +301,26 @@ TREE_D10_1668 = dict((rel, digest) for digest, rel in [
     ('afc838a88059afa8e03d68175a8440a77d524ee9050b3bd561462fb3e2e258ed', 'common/core/src/main/ets/me/account/DeleteAccountController.ets'),
     ('97aaf68df3edc28a92d040b777d5e2cc465aa09338ff27b976bc6ed7a5d7b687', 'features/me/src/main/ets/DeleteAccountView.ets'),
 ])
+
+
+# 基线之后因功能开发合法新增的文件：只登记路径（注明来自哪次提交），不比内容；以后新增 / 删除文件要同步改这里。
+ADDED_FILES = [
+    'features/me/src/main/ets/DataCopyView.ets',  # 4248fa0 个人信息副本页
+    'features/me/src/main/ets/IdentityContent.ets',  # dcc85bf 账户核实与副本页共用的正文滚动区
+    'features/me/src/main/ets/ReverifyView.ets',  # 67e5d9b 敏感操作前的账户核实页
+    'common/core/src/main/ets/me/DataCopies.ets',  # 4248fa0 个人信息副本列表与下载
+    'common/core/src/main/ets/me/MePrivacyReader.ets',  # 0cde011 隐私开关从服务端读取
+    'common/core/src/main/ets/me/MeSettingsRemote.ets',  # cf77375 会员设置接真实接口
+    'common/core/src/main/ets/me/Reverify.ets',  # 67e5d9b 账户核实流程
+    'common/core/src/main/ets/privacy/ConsentRenewal.ets',  # cd11cb8 登录后协议更新确认
+    'common/core/src/main/ets/privacy/FirstConsent.ets',  # fd2e81b 设备注册后补报首启同意
+    'common/core/src/main/ets/privacy/LegalBundle.ets',  # 87a02c3 离线协议核验
+    'entry/src/main/ets/me/DataCopyFile.ets',  # 4248fa0 副本存到用户所选位置
+    'entry/src/main/ets/me/IdentityPages.ets',  # 67e5d9b 账户核实与副本的路由页
+    'entry/src/main/ets/privacy/AppConsentRenewal.ets',  # cd11cb8 协议更新确认的页面接线
+    'entry/src/main/ets/privacy/BundledLegal.ets',  # 87a02c3 读取随包离线协议
+    'entry/src/main/ets/privacy/LocalAgreementPage.ets',  # 87a02c3 离线协议阅读页
+]
 
 
 # ---------------------------------------------------------------- 检查
@@ -323,9 +344,14 @@ def check_logic(root, base):
                 if p.is_file() and not skipped(rel) and rel not in exempt:
                     now[rel] = sha(p.read_bytes())
         want = {rel: s for rel, s in tree.items() if rel.startswith(top + '/')}
-        for rel in sorted(set(want) | set(now)):
+        added = {rel for rel in base.get('added', []) if rel.startswith(top + '/')}
+        for rel in sorted(set(want) | set(now) | added):
+            if rel in added:
+                if rel not in now:
+                    v.append('G1 ' + top + ' 有删除：' + rel)
+                continue
             if want.get(rel) != now.get(rel) and not (now.get(rel) is not None and now.get(rel) == TREE_D10_1668.get(rel)):
-                kind = '新增' if rel not in want else ('删除' if rel not in now else '改动')
+                kind = '删除' if rel not in now else ('新增' if rel not in want else '改动')
                 hint = {'features/me': '（H-P01：私有件只放 PrivacyAboutCsParts.ets，MeKit / SettingsParts 等不动）'}.get(top, '（§3.1 逻辑零改动）')
                 v.append('G1 ' + top + ' 有' + kind + '：' + rel + hint)
     # FU-HM-G1-SYSTEM-CONTROLS（D10-951 ② / #24）：designsystem（me12wa 另有 staging）不再整树冻结，只守 fixture tree 里不属于任何整树的清单文件（frozen_deps.py 实算）；清单外增删改不报。
@@ -349,6 +375,18 @@ def check_logic(root, base):
     return v
 
 
+# RootPage 里客服半屏现行写法，只供自测拼变异。
+CS_SHEET_BLOCK = '''.bindSheet(this.cs.shown, this.csSheet(), {
+        height: SheetSize.FIT_CONTENT,
+        dragBar: false,
+        showClose: false,
+        maskColor: CouliColors.overlayScrim,
+        onDisappear: () => {
+          this.cs.disappeared(this.getUIContext());
+        }
+      })'''
+
+
 def cs_sheet_options(text):
     """RootPage 里 .bindSheet(this.cs.shown, this.csSheet(), {…}) 的选项对象（含花括号）在全文里的 [起, 止]；找不到为 None。"""
     m = re.search(r'\.bindSheet\(\s*this\.cs\.shown\s*,\s*this\.csSheet\(\)\s*,\s*\{', text)
@@ -359,7 +397,8 @@ def cs_sheet_options(text):
 
 
 def check_root_page(root, base):
-    now = read(root, ROOT_PAGE)
+    # 先去注释再找：注释掉的旧写法不能顶替实际代码。
+    now = strip_comments(read(root, ROOT_PAGE))
     span = cs_sheet_options(now)
     if span is None:
         return ['G3 RootPage 找不到客服半屏 .bindSheet(this.cs.shown, this.csSheet(), {…})']
@@ -371,8 +410,12 @@ def check_root_page(root, base):
         v.append('G3 客服半屏 bindSheet 选项须恰好一行 `' + MASK_LINE + '`（H-P06 / P27，旧为系统遮罩），现 %d 行' % len(hits))
     if hits:
         rest = '\n'.join(l for i, l in enumerate(lines) if i != hits[0])
-        if now[:span[0]] + rest + now[span[1]:] != base['root_page']:
-            v.append('G3 RootPage 除客服半屏 maskColor 一行外有别的改动（§3.1：csSheet() 与文件其余部分逐字节同 ' + REV + '）')
+        old = base['root_page']
+        at = cs_sheet_options(old)
+        if squash(strip_comments(rest)) != squash(strip_comments(old[at[0]:at[1]])):
+            v.append('G3 客服半屏 bindSheet 选项除 maskColor 外被改（onDisappear 须调 this.cs.disappeared，关闭 / 清理 / 回焦都靠它）')
+        if squash(strip_comments(method_text(now, 'csSheet') or '')) != squash(strip_comments(method_text(old, 'csSheet'))):
+            v.append('G3 客服半屏 csSheet() 被改（须把 decision 与 actions 传给 CsSheetView）')
     return v
 
 
@@ -1016,7 +1059,8 @@ MUTANTS = [
     ('新图标没用 Symbol', PARTS, "      SymbolGlyph($r('sys.symbol.info_circle')).id(this.noticeId + '_icon')\n",
      "      CouliIcon({ name: 'info' }).id(this.noticeId + '_icon')\n"),
     ('客服半屏遮罩仍系统缺省', ROOT_PAGE, '        ' + MASK_LINE + '\n', ''),
-    ('RootPage 别处也改了', ROOT_PAGE, '        dragBar: false,\n        showClose: false,\n        ' + MASK_LINE,
+    ('客服半屏消失不再走关闭处理', ROOT_PAGE, 'this.cs.disappeared(this.getUIContext());', ''),
+    ('客服半屏其他选项被改', ROOT_PAGE, '        dragBar: false,\n        showClose: false,\n        ' + MASK_LINE,
      '        dragBar: true,\n        showClose: false,\n        ' + MASK_LINE),
     # ---- 私有件约束
     ('私有件读 config', PARTS, '@ComponentV2\nexport struct CsBadge {', '@ComponentV2\nexport struct CsBadge {\n  @Param config: Object = {};'),
@@ -1098,9 +1142,9 @@ def build_stub_tree(tmp):
     return synth
 
 
-# 2026-12-22：「只改界面」小单早已合并。逻辑文件逐字节冻结（G1、G2）和后来因功能开发改过的下列几项不再拦；
-# 其余守卫区（确认框、归属核对、关框等行为）照旧逐字节比对，要改就连同基线一起评审。
-RETIRED = re.compile(r'^G[12] |^G3 RootPage 除客服半屏 maskColor 一行外有别的改动')
+# 2026-12-22：「只改界面」小单早已合并。逻辑文件的内容冻结（G1 被改 / 改动、G2）不再拦；
+# 文件新增 / 删除（G1，已合法新增的见 ADDED_FILES）与其余守卫区照旧拦，要改就连同基线一起评审。
+RETIRED = re.compile(r'^G1 (逻辑 / 边界文件被改 |清单内文件被改：|\S+ 有改动：)|^G2 ')
 
 
 def check_repo(root):
@@ -1115,14 +1159,16 @@ def run_mutants(tmp, layer, base, mutants, loose):
             failures.append('[%s] 变异目标缺失：%s（%s）' % (layer, name, rel))
             continue
         original = p.read_text(encoding='utf-8')
-        n = original.count(old)
+        n = 1 if old is None else original.count(old)
         if n == 0 or (not loose and n != 1):
             failures.append('[%s] 定位串在 %s 里出现 %d 次（须恰好 1 次）：%s' % (layer, rel, n, name))
             continue
         extra = None
-        if name == 'features/me 新增文件':
+        if name.endswith('features/me 新增文件'):
             extra = tmp / (ME + 'PrivacyExtra.ets')
             extra.write_text('export const E: number = 1;\n', encoding='utf-8')
+        elif old is None:
+            p.unlink()
         else:
             p.write_text(original.replace(old, new, 1), encoding='utf-8')
         if rel == FIXTURE:
@@ -1204,6 +1250,12 @@ def self_test():
                 ('[真]复制改打开微信', V_CS, 'onTap: () => this.actions.copyLink()', 'onTap: () => this.actions.openWechat()'),
                 ('[真]复制结果总成功', V_ABOUT, "ok ? 'about.copy_diagnostics.done' : 'me.copy_failed'", "'about.copy_diagnostics.done'"),
                 ('[真]半屏遮罩去掉', ROOT_PAGE, MASK_LINE, ''),
+                ('[真]客服半屏消失不再走关闭处理', ROOT_PAGE, 'this.cs.disappeared(this.getUIContext());', ''),
+                ('[真]旧半屏留在注释里、实际不再走关闭处理', ROOT_PAGE, CS_SHEET_BLOCK,
+                 '/*' + CS_SHEET_BLOCK + '*/' + CS_SHEET_BLOCK.replace('this.cs.disappeared(this.getUIContext());', '')),
+                ('[真]features/me 新增文件', 'features/me/src/main/ets/DeleteAccountView.ets', 'export', 'export'),
+                ('[真]features/me 删除文件', 'features/me/src/main/ets/DeleteAccountView.ets', None, None),
+                ('[真]features/me 删除登记过的新增文件', 'features/me/src/main/ets/DataCopyView.ets', None, None),
                 ('[真]私有件读 config', PARTS, '@ComponentV2', "import { AboutConfig } from './AboutView';\n@ComponentV2"),
                 ('[真]说明句可点', V_PRIVACY, "'privacy_withdraw_desc'", "'privacy_withdraw_desc').onClick(() => {})//"),
             ]

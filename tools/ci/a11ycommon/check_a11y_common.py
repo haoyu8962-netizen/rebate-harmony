@@ -6,7 +6,7 @@
     python3 tools/ci/a11ycommon/check_a11y_common.py --self-test        # 参照件（fixtures/good）全过 + 每个变异都要被杀 + 良性改写不误报
 
 退出码：0 通过；1 有违反（自测：有变异没被杀、参照件不过或良性改写被误报）；2 参数不对；3 解析工具链不可用（复用 lint.hm10_toolchain，
-node + 鸿蒙 SDK ohos-typescript）；4 无法保证判定完整（文件缺失、语法错误、找不到 struct / class / DefaultTexts.buildTexts、me12wc 基线读不到）。解析错误不算「红在断言」，一律 4。
+node + 鸿蒙 SDK ohos-typescript）；4 无法保证判定完整（文件缺失、语法错误、找不到 struct / class / DefaultTexts.buildTexts）。解析错误不算「红在断言」，一律 4。
 
 判定在 a11ycommon_ast.cjs（AST，不用正则切块；注释与字符串里的字不算）。规则：
     AC1 订单【复制】读屏名带本行单号（共性 ①，FU-HM-A11Y-09，D10-1248 ⑨）：

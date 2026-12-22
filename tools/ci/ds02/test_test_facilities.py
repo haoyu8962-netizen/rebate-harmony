@@ -343,7 +343,7 @@ run_device_tests core common/core core_test
             # 即使坏报告谎称总数全过，也必须被逐例记录拦住。
             events += [f'Tests run: {len(case_names)}, Failure: 0, Error: 0, Pass: {len(case_names)}']
             if footer:
-                events += ['OHOS_REPORT_CODE: 0', 'TestFinished-ResultCode: 0']
+                events += ['OHOS_REPORT_CODE: 0', 'OHOS_REPORT_STATUS: taskconsuming=1', 'TestFinished-ResultCode: 0']
             return '\n'.join(events)
 
         self.assertEqual(validate(report(names)), 377)  # HM-BATCH1-FREEZE 集成 2：348 → 353；集成 3：353 → 358；LOCK-harmony 段 3：358 → 373；C3 修：373 → 374；PHONECHANGE-B120B：374 → 375；LOGIN-KEYBOARD-AVOID：375 → 376；FU-HM-LOGIN-BRAND：376 → 377（同上）
@@ -365,6 +365,7 @@ run_device_tests core common/core core_test
         for missing in product_names:
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 validate(report([name for name in names if name != missing]))
+        started = 'OHOS_REPORT_STATUS: test=' + names[0] + '\nOHOS_REPORT_STATUS_CODE: 1'
         bad_reports = {
             'only_hello_world': report(['helloWorld']),
             'missing_dark_case': report([name for name in names if name != 'render_all_declared_states_ProductCard_large_dark']),
@@ -377,6 +378,14 @@ run_device_tests core common/core core_test
             'assertion_failure_hidden_by_summary': report(names, failed=names[0]),
             'no_finish': report(names, footer=False),
             'summary_only': 'Tests run: 141, Failure: 0, Error: 0, Pass: 141',
+            # 通过的报告后面又接了失败 / 中断 / 完整的第二轮；汇总前有用例没跑完；最终结束码非 0。
+            'interrupted_run_appended': report(names) + '\n' + started + '\nOHOS_REPORT_CODE: 1\nTestFinished-ResultCode: 1',
+            'unfinished_tail': report(names) + '\n' + started,
+            'second_full_run_appended': report(names) + '\n' + report(names),
+            'empty_second_run_appended': report(names) + '\n' + report([]),
+            'unfinished_before_summary': started + '\n' + report(names),
+            'final_code_failed': report(names) + '\nOHOS_REPORT_CODE: 1',
+            'final_result_code_failed': report(names).replace('TestFinished-ResultCode: 0', 'TestFinished-ResultCode: 1'),
         }
         for reason, text in bad_reports.items():
             with self.subTest(reason=reason), self.assertRaises(ValueError):

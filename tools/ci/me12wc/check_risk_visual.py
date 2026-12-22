@@ -437,7 +437,7 @@ def load_fixture(root):
     data = p.read_bytes()
     if sha(data) != FIXTURE_SHA256:
         return None, 'G0 fixture 被改 ' + FIXTURE + '（sha256 ' + sha(data)[:12] + ' ≠ 钉住的 ' + FIXTURE_SHA256[:12] + '）'
-    return json.loads(data.decode('utf-8')), None
+    return {**json.loads(data.decode('utf-8')), 'added': ADDED_FILES}, None
 
 
 # FU-HM-ROOTSHOWN-CHAIN（编排 D10-1652；D10-1657 批准的 #24 换钉；me12v / me12wa / me12wb / me12wc 同一条）：AppMe.ets 只改 onRootShown 接线
@@ -454,6 +454,21 @@ TREE_D10_1668 = dict((rel, digest) for digest, rel in [
     ('afc838a88059afa8e03d68175a8440a77d524ee9050b3bd561462fb3e2e258ed', 'common/core/src/main/ets/me/account/DeleteAccountController.ets'),
     ('97aaf68df3edc28a92d040b777d5e2cc465aa09338ff27b976bc6ed7a5d7b687', 'features/me/src/main/ets/DeleteAccountView.ets'),
 ])
+
+
+# 基线之后因功能开发合法新增的文件：只登记路径（注明来自哪次提交），不比内容；以后新增 / 删除文件要同步改这里。
+ADDED_FILES = [
+    'features/me/src/main/ets/DataCopyView.ets',  # 4248fa0 个人信息副本页
+    'features/me/src/main/ets/IdentityContent.ets',  # dcc85bf 账户核实与副本页共用的正文滚动区
+    'features/me/src/main/ets/ReverifyView.ets',  # 67e5d9b 敏感操作前的账户核实页
+    'common/core/src/main/ets/me/DataCopies.ets',  # 4248fa0 个人信息副本列表与下载
+    'common/core/src/main/ets/me/MePrivacyReader.ets',  # 0cde011 隐私开关从服务端读取
+    'common/core/src/main/ets/me/MeSettingsRemote.ets',  # cf77375 会员设置接真实接口
+    'common/core/src/main/ets/me/Reverify.ets',  # 67e5d9b 账户核实流程
+    'common/core/src/main/ets/wallet/LaborRemote.ets',  # cf77375 劳务协议原生签署
+    'entry/src/main/ets/me/DataCopyFile.ets',  # 4248fa0 副本存到用户所选位置
+    'entry/src/main/ets/me/IdentityPages.ets',  # 67e5d9b 账户核实与副本的路由页
+]
 
 
 # ---------------------------------------------------------------- 检查
@@ -477,9 +492,14 @@ def check_logic(root, base):
                 if p.is_file() and not skipped(rel) and rel not in exempt:
                     now[rel] = sha(p.read_bytes())
         want = {rel: s for rel, s in tree.items() if rel.startswith(top + '/')}
-        for rel in sorted(set(want) | set(now)):
+        added = {rel for rel in base.get('added', []) if rel.startswith(top + '/')}
+        for rel in sorted(set(want) | set(now) | added):
+            if rel in added:
+                if rel not in now:
+                    v.append('G1 ' + top + ' 有删除：' + rel)
+                continue
             if want.get(rel) != now.get(rel) and not (now.get(rel) is not None and now.get(rel) == TREE_D10_1668.get(rel)):
-                kind = '新增' if rel not in want else ('删除' if rel not in now else '改动')
+                kind = '删除' if rel not in now else ('新增' if rel not in want else '改动')
                 hint = {'features/me': '（H-R01：私有件只放 RiskAppealParts.ets，MeKit / 其余 features/me 文件不动）',
                         'contracts': '（契约快照与锁不动）'}.get(top, '（§3.1 逻辑零改动）')
                 v.append('G1 ' + top + ' 有' + kind + '：' + rel + hint)
@@ -1675,9 +1695,9 @@ def build_stub_tree(tmp):
     return synth
 
 
-# 2026-12-22：「只改界面」小单早已合并。逻辑文件逐字节冻结（G1、G2）和后来因功能开发改过的下列几项不再拦；
-# 其余守卫区（确认框、归属核对、关框等行为）照旧逐字节比对，要改就连同基线一起评审。
-RETIRED = re.compile(r'^G[12] |^G4 RiskNoticeView\.ets 守卫区被改：class\.RiskNoticeConfig（§3\.2')
+# 2026-12-22：「只改界面」小单早已合并。逻辑文件的内容冻结（G1 被改 / 改动、G2）和后来因功能开发改过的 RiskNoticeConfig 不再拦；
+# 文件新增 / 删除（G1，已合法新增的见 ADDED_FILES）与其余守卫区照旧拦，要改就连同基线一起评审。
+RETIRED = re.compile(r'^G1 (逻辑 / 边界文件被改 |清单内文件被改：|\S+ 有改动：)|^G2 |^G4 RiskNoticeView\.ets 守卫区被改：class\.RiskNoticeConfig（§3\.2')
 
 
 def check_repo(root):
@@ -1692,14 +1712,16 @@ def run_mutants(tmp, layer, base, mutants, loose):
             failures.append('[%s] 变异目标缺失：%s（%s）' % (layer, name, rel))
             continue
         original = p.read_text(encoding='utf-8')
-        n = original.count(old)
+        n = 1 if old is None else original.count(old)
         if n == 0 or (not loose and n != 1):
             failures.append('[%s] 定位串在 %s 里出现 %d 次（须恰好 1 次）：%s' % (layer, rel, n, name))
             continue
         extra = None
-        if name == 'features/me 新增文件':
+        if name.endswith('features/me 新增文件'):
             extra = tmp / (ME + 'RiskExtra.ets')
             extra.write_text('export const E: number = 1;\n', encoding='utf-8')
+        elif old is None:
+            p.unlink()
         else:
             p.write_text(original.replace(old, new, 1), encoding='utf-8')
         if rel == FIXTURE:
@@ -1789,6 +1811,9 @@ def self_test():
                 ('[真]退出改读可观察身份', V_RISK, 'this.config.logout(this.config.controller.identity)', 'this.config.logout(this.model.errorText)'),
                 ('[真]注销不看路由可用', V_RISK, "this.config.deleteAccountAvailable() ? 'risk.banned.desc'", "true ? 'risk.banned.desc'"),
                 ('[真]信息行可点', PARTS, '@ComponentV2', '// .onClick(\n@ComponentV2'.replace('// ', '')),
+                ('[真]features/me 新增文件', 'features/me/src/main/ets/DeleteAccountView.ets', 'export', 'export'),
+                ('[真]features/me 删除文件', 'features/me/src/main/ets/DeleteAccountView.ets', None, None),
+                ('[真]features/me 删除登记过的新增文件', 'features/me/src/main/ets/DataCopyView.ets', None, None),
                 ('[真]私有件读 controller', PARTS, '@ComponentV2', "import { AppealConfig } from './AppealView';\n@ComponentV2"),
                 ('[真]标题回到旧分支', V_APPEAL, "return this.t('appeal.progress.title');", "return this.t('risk.title');"),
                 ('[真]避让放进 onDidBuild', V_APPEAL, '  onDidBuild(): void {\n',

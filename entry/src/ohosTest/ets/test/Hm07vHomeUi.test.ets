@@ -726,10 +726,9 @@ export default function hm07vHomeUiTest() {
         if (order[i] !== 'activities') {
           atLeast(await colorAt(r, 8, 8, 'background.surface', false), 0.8, order[i] + ' 段卡白底');
           const radii: string[] = await sectionRadii('home_section_' + order[i]);
-          // 四角相同时组件树只写一个值，不同时逐角写。
-          check(radii.some((r: string): boolean => /^"16(\.0+)?vp"$/.test(r)
-            || (r.match(/\b16(\.0+)?vp\b/g) as RegExpMatchArray | null)?.length === 4),
-            order[i] + ' 段卡四角圆角 16', radii.join('|'));
+          // 画底色的那一层四角都恰为 16（整值匹配）；找不到画底色的节点也红。
+          check(radii.length > 0 && radii.every((r: string): boolean => /^16(\.0+)?vp(,16(\.0+)?vp){3}$/.test(r)),
+            order[i] + ' 段卡四角圆角 16', radii.length > 0 ? radii.join('|') : '没有画底色的同框节点');
         }
       }
     });
