@@ -9,7 +9,7 @@ import { ON, Component, Point, Rect } from '@kit.TestKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { EXPECTED_COLORS, ExpectedColor } from './Ds02Expected';
 import {
-  appTree, appUi, attr, capture, density, findById, hm07vDriver, idle, launch, Launch, maybe, node, Pixels, regionRect, scrollTop,
+  appTree, appUi, attr, capture, density, findById, hm07vDriver, idle, launch, Launch, maybe, node, Pixels, regionRect, reveal, scrollTop,
   vp, boundsFresh, nodeById
 } from './Hm07vHomeRig';
 
@@ -461,6 +461,8 @@ async function pasteScene(): Promise<string> {
 /** 点 PasteButton 并等这次粘贴处理完（受理 → busy 结束）。 */
 async function clickPasteAndSettle(): Promise<void> {
   await scrollTop();
+  // 第四批首页：200% 字号下查返利卡在首屏之下，先完整滚进来再点。
+  await reveal(PASTE_ID, '首页 PasteButton');
   const btn: Component = await enabledPasteButton();
   const before: string = await pasteScene();
   const at: Rect = await btn.getBounds();

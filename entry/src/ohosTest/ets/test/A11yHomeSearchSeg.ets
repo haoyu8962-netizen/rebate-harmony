@@ -71,7 +71,7 @@ const NOTICE_B: string = '测试公告乙：订单没显示可在订单页找回
 const T_NOTICE_CLOSE: string = '关闭公告';
 const T_COMMA: string = '，';
 const T_PLACEHOLDER: string = '搜商品名，或粘贴商品链接';
-const T_INPUT_LABEL: string = '搜索商品';
+const T_INPUT_LABEL: string = '搜商品名、链接或口令';
 const T_SHEET_INVALID: string = '请输入 0.01–100000 元，最低价不能高于最高价';
 /** 假服务任意关键词都有结果（DebugFakeSearch.search 缺省分支）。 */
 const KEYWORD: string = '纸巾';
@@ -287,7 +287,7 @@ export function a11yHomeSearchCases(): void {
       'A11Y_HS_NOTICE_SUMMARY_TOO_LONG 关闭名不应读整条公告正文（前 12 字）', names.join(' | '));
   });
 
-  // 05 FU-13：搜索框读屏名是标签「搜索商品」，不是占位；占位照旧显示。
+  // 05 FU-13：搜索框读屏名是标签「搜商品名、链接或口令」，不是占位；占位照旧显示。
   it('a11y_hs_05_search_input_label_is_not_placeholder', 0, async () => {
     await homeAt(GUEST);
     await (await node(ON.id(ID_SEARCH_ENTRY), '首页搜索入口')).click();

@@ -20,7 +20,7 @@ import {
   ID_GUIDE_BODY, ID_GUIDE_CLOSE, ID_IDENTITY, ID_INVITER, ID_LOGIN, ID_MASK, ID_NICKNAME, ID_PAGE, ID_REFRESH_ERROR, ID_RETRY,
   ID_SCROLL, ID_SKELETON, ID_SKELETON_AVATAR, ID_TITLE, ID_WITHDRAW, ID_WITHDRAWABLE, ID_WITHDRAWABLE_LABEL, instanceId, isGuest, logoutViaSettings,
   meDefaults, meLaunch, memberReady, settleMeRead, MORE_CELLS, near, notTruncated, ofType, opensExactlyOnce, openMeTab, ORDERS_CELLS,
-  PROMO_CELLS, pullDown, reenterMe, revealMe, SKELETON_PARTS, spinners, squash, T_BELL, T_COPY_LABEL, T_ESTIMATED, T_GROUP_MORE,
+  PROMO_CELLS, pullDown, reenterMe, revealMe, SKELETON_PARTS, spinners, squash, TOP_ACTIONS, T_BELL, T_COPY_LABEL, T_ESTIMATED, T_GROUP_MORE,
   T_GROUP_ORDERS, T_GROUP_PROMO, T_GUEST_DESC, T_GUEST_TITLE, T_GUIDE, T_GUIDE_CLOSE, T_GUIDE_TAIL, T_HIDDEN, T_HIDE,
   T_INVITE_CODE, T_INVITE_LABEL, T_INVITER_BOUND, T_LOADING, T_LOGIN, T_MASK, T_SHOW, T_TITLE, T_WITHDRAW, T_WITHDRAWABLE,
   closeSystemPanels, CopyInk, copyInk, relogin, smsLogin, tapHitAt, textWidthVp, switchesTabOnce, systemNotifyPanel, T_APP_NAME, T_ORDERS_TAB, texts, textNodes, treeNode, attrsText, meTop, vpOf, weightOf, wVp
@@ -320,7 +320,11 @@ export default function me12vUiTest(): void {
       // 眼睛紧凑：视觉 20 居中于命中区 → 图标左缘 = 中心 − 10；与文字间距 4（旧约 18）。
       near(cxVp(eye) - 10 - vpOf(label.right), 4, 1.5, 'ME12V_EYE_GAP 眼睛与文字间距');
       const amount: Rect = await frame(ID_WITHDRAWABLE, '可提现金额');
-      near(vpOf(amount.top - label.bottom), 12, 1, 'ME12V_ROW_GAP 首行到大数 12（首行未被撑高）');
+      // 第四批余额卡：首行右侧是 48 高的「钱包」，首行文字与它垂直居中；大数在它之下 8。
+      const wallet: Rect = await hit48('me_grid_Wallet', '余额卡「钱包」');
+      near(cyVp(wallet), cyVp(label), 1, 'ME12V_WALLET_CENTER 「钱包」与首行文字垂直居中');
+      check(wallet.left >= label.right && wallet.right <= card.right, 'ME12V_WALLET_INSIDE 「钱包」应在首行文字右侧、余额卡内');
+      near(vpOf(amount.top - wallet.bottom), 8, 1, 'ME12V_ROW_GAP 首行到大数 8');
       near(fontOf(await treeNode(ID_WITHDRAWABLE)), 34, 0.5, 'ME12V_AMOUNT_SIZE 大数 34');
       // 【提现】：命中 ≥ 48、最小宽 96、在卡内；底色 button.inverse.background（白）。
       const w: Rect = await hit48(ID_WITHDRAW, '【提现】');
@@ -343,7 +347,7 @@ export default function me12vUiTest(): void {
       check(countStarting(us, T_WITHDRAWABLE) === 1 && countStarting(us, T_ESTIMATED) === 1, 'ME12V_BALANCE_READ_TWICE ' + us.join('|'));
       check(us.filter((u: string): boolean => u === T_WITHDRAWABLE || u === T_ESTIMATED).length === 0,
         'ME12V_LABEL_ALONE 标签单独成读屏单元（应与金额合读）');
-      disjoint([eye, w], ['眼睛', '【提现】'], '余额卡命中区');
+      disjoint([eye, w, wallet], ['眼睛', '【提现】', '钱包'], '余额卡命中区');
       // 【提现】恰好打开一页（Wallet）。
       await opensExactlyOnce(ID_WITHDRAW, '【提现】');
     });
@@ -464,22 +468,34 @@ export default function me12vUiTest(): void {
         check(attr(cell, 'accessibilityGroup') === 'true', 'ME12V_CELL_GROUP ' + id);
         rects.push(r);
       }
-      // 100% 下 4 列：订单与钱包四格同一行。
+      // 100% 下按格数等分：订单与钱包三格同一行。
       await revealMe(ORDERS_CELLS[0], '我的订单');
       const row: Rect[] = [];
       for (const id of ORDERS_CELLS) {
         row.push(await frame(id, id));
       }
       for (const r of row) {
-        near(vpOf(r.top), vpOf(row[0].top), 1, 'ME12V_FOUR_COLUMNS 订单与钱包四格应同一行');
+        near(vpOf(r.top), vpOf(row[0].top), 1, 'ME12V_FOUR_COLUMNS 订单与钱包各格应同一行');
       }
-      disjoint(row, ORDERS_CELLS, '订单与钱包');
+      // 三等分的列宽不是整像素，UiTest 的框向外取整会与邻格重合 1px：各边先收 1px 再比。
+      disjoint(row.map((r: Rect): Rect => {
+        const inner: Rect = { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
+        return inner;
+      }), ORDERS_CELLS, '订单与钱包');
       // 每个有路由的格真点一次：恰好打开一页（去向由各自页面在，Router 不变）。
       // 测试 v2：OrderList 是底栏 Tab 根，Router 打开它 = 切到「订单」Tab（不压栈，按返回会退出 App），按切 Tab 判。
       await revealMe('me_grid_OrderList', '我的订单');
       await switchesTabOnce('me_grid_OrderList', T_ORDERS_TAB, '宫格 me_grid_OrderList');
-      for (const id of ['me_grid_Wallet', 'me_grid_Ledger', 'me_grid_FindOrder', 'me_grid_InviteShare',
-        'me_grid_Help', 'me_grid_AuthManage', 'me_grid_Settings']) {
+      // 第四批：钱包、设置不在宫格里重复出现，在余额卡与标题栏各一个，命中 48、有读屏名，同样只打开一页。
+      for (const id of TOP_ACTIONS) {
+        await meTop();
+        await hit48(id, id);
+        const spoken: string = attr(await treeNode(id), 'accessibilityText');
+        check(spoken === (id === 'me_grid_Wallet' ? '钱包' : '设置'), 'ME12V_TOP_ACTION_LABEL ' + id + ' ' + spoken);
+        await opensExactlyOnce(id, id);
+        await backToMe();
+      }
+      for (const id of ['me_grid_WithdrawRecords', 'me_grid_Ledger', 'me_grid_InviteShare', 'me_grid_Help', 'me_grid_AuthManage']) {
         await revealMe(id, id);
         await opensExactlyOnce(id, '宫格 ' + id);
         await backToMe();
@@ -583,7 +599,8 @@ export default function me12vUiTest(): void {
           await meTop();
           const tag: string = ' @200%×' + width;
           // 文字不截断（节点高 ≥ 需要的行数 × 行高，且不越出窗口）。
-          await notTruncated(ID_NICKNAME, 1.5, 2, '昵称 16 字' + tag);
+          // 昵称是标题字（22 / 行高 1.3）。
+          await notTruncated(ID_NICKNAME, 1.3, 2, '昵称 16 字' + tag);
           await notTruncated(ID_CODE, 1.5, 2, '我的邀请码行' + tag);
           await notTruncated(ID_INVITER, 1.5, 2, '邀请人' + tag);
           // 复制仍紧随码、不盖住邀请人；首行仍 = 文字行高（42）。
@@ -648,7 +665,8 @@ export default function me12vUiTest(): void {
         const bar: Rect = await frame(ID_GUIDE, '引导条');
         colorNear(await meanRgb(bar.left + 5 * density(), (bar.top + bar.bottom) / 2, 3), 'background.muted', true, 10, '深色引导条');
         const scroll: Rect = await frame(ID_SCROLL, '滚动区');
-        colorNear(await meanRgb(scroll.left + 6 * density(), (bar.top + bar.bottom) / 2, 3), 'background.canvas', true, 10,
+        // 第四批页面底：上段 brand.subtle 渐变到 0.41 处为 background.canvas，取其下 0.7 处的左边距。
+        colorNear(await meanRgb(scroll.left + 6 * density(), scroll.top + (scroll.bottom - scroll.top) * 0.7, 3), 'background.canvas', true, 10,
           '深色页面底');
         const wf: Rect = await frame(ID_WITHDRAW, '【提现】');
         colorNear(await meanRgb(wf.left + 6 * density(), (wf.top + wf.bottom) / 2, 3), 'button.inverse.background', true, 12,

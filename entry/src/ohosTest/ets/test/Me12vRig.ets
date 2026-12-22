@@ -87,9 +87,11 @@ export const SKELETON_PARTS: string[] = ['me_skeleton_identity', 'me_skeleton_ba
 export const ID_SKELETON_AVATAR: string = 'me_skeleton_identity_avatar';
 export const GROUP_IDS: string[] = ['me_grid_group_orders_wallet', 'me_grid_group_promo', 'me_grid_group_more'];
 /** 会员宫格（routes_beta，宫格 id = me_grid_<路由>，联系客服 = me_grid_cs）。 */
-export const ORDERS_CELLS: string[] = ['me_grid_OrderList', 'me_grid_Wallet', 'me_grid_Ledger', 'me_grid_FindOrder'];
+// 第四批「我的」（design-hifi B4）：钱包移到余额卡右上、设置移到标题栏（TOP_ACTIONS），宫格次序为订单、提现记录、余额流水。
+export const ORDERS_CELLS: string[] = ['me_grid_OrderList', 'me_grid_WithdrawRecords', 'me_grid_Ledger'];
 export const PROMO_CELLS: string[] = ['me_grid_InviteShare'];
-export const MORE_CELLS: string[] = ['me_grid_Help', 'me_grid_cs', 'me_grid_AuthManage', 'me_grid_Settings'];
+export const MORE_CELLS: string[] = ['me_grid_Help', 'me_grid_cs', 'me_grid_AuthManage'];
+export const TOP_ACTIONS: string[] = ['me_grid_Settings', 'me_grid_Wallet'];
 export const GUEST_CELLS: string[] = ['me_guest_grid_Help', 'me_guest_grid_Settings'];
 
 export const FAKE_FILE: string = 'couli_debug_fake';

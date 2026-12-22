@@ -16,8 +16,8 @@ import {
   a11yOf, all, AMOUNT_UNKNOWN_LABEL, hitRects, regionRaw, appUi, atLeast, BASIS_COUPON, BASIS_GENERAL, BASIS_REBATE, bestDiff, hitRect,
   startTileFixture, capture, defaults, density, ensureBasic, ensureFull,
   ensureMemberHome, flatten, fullRect, fullRectOrNull, gone, GUEST_DESC, GUEST_LOGIN, hit48, hm07vDriver, launch, Launch, loginOnLoginPage,
-  maybe, mediaRef, near, node, OLD_PASTE_SUBTITLE, OLD_PASTE_TITLE, overlaps, PASTE_HINT, patchShare, Pixels, rect,
-  relaunchCold, reveal, scrollTop, SEARCH_PLACEHOLDER, settledTap, subtree, swipeDown, swipeUp, tap, token, units, vp, windowLayoutWidth,
+  maybe, deckFaceShare, mediaRef, near, node, OLD_PASTE_SUBTITLE, OLD_PASTE_TITLE, overlaps, PASTE_HINT, patchShare, Pixels, rect,
+  relaunchCold, reveal, scrollTop, sectionRadii, SEARCH_PLACEHOLDER, settledTap, subtree, swipeDown, swipeUp, tap, token, units, vp, windowLayoutWidth,
   windowWidthVp, withRefind, freshRead, boundsFresh, settleWait
 } from './Hm07vHomeRig';
 
@@ -241,9 +241,9 @@ export default function hm07vHomeUiTest() {
         String((await all(ON.type('PasteButton'))).length));
       const btn: Rect = await hit48(ON.id('home_paste_card_paste'), '粘贴按钮');
       check(btn.left >= paste.left && btn.right <= paste.right && btn.bottom <= paste.bottom, '粘贴按钮在卡内');
-      // 卡片底 brand.subtle、高约 132（≥ 120vp）。
-      atLeast(vp(paste.bottom - paste.top), 120, '粘贴卡高 vp');
-      atLeast(await colorAt(paste, 6, 6, 'brand.subtle', false), 0.8, '粘贴卡底色 brand.subtle');
+      // 深绿卡面、高至少 186（第四批卡组）。
+      atLeast(vp(paste.bottom - paste.top), 185, '粘贴卡高 vp');
+      atLeast(await deckFaceShare(paste), 0.8, '查返利卡深绿卡面画出来');
       // 插图是装饰：读屏单元里没有未隐藏的图片；不压在 PasteButton 上（安全控件被遮挡会拒绝授权，§3.2）。
       const heardPaste: string[] = await units('home_paste_card');
       check(heardPaste.filter((u: string): boolean => u === 'Image=IMAGE').length === 0, '粘贴卡插图读屏隐藏', heardPaste.join(','));
@@ -300,10 +300,11 @@ export default function hm07vHomeUiTest() {
       const ai: Rect = await hit48(ON.id('home_ask_ai'), '【问 AI】');
       const row: Rect = await rect(ON.id('home_search_row'), '固定搜索行');
       check(ai.top >= row.top && ai.bottom <= row.bottom, '【问 AI】在固定搜索行内');
-      // 浅底次按钮：brand.subtle 底（不是实心主按钮 brand.primary）。
-      atLeast(await colorAt(ai, 4, (ai.bottom - ai.top) / density() / 2, 'brand.subtle', false), 0.6, '【问 AI】底色 brand.subtle');
+      // 第四批首页：只有图标、无底色（页面底 background.surface），不是实心主按钮 brand.primary。
+      atLeast(await colorAt(ai, 4, (ai.bottom - ai.top) / density() / 2, 'background.surface', false), 0.6, '【问 AI】无底色');
       check(await colorAt(ai, 4, (ai.bottom - ai.top) / density() / 2, 'brand.primary', false) < 0.2, '【问 AI】不是实心主按钮');
-      await node(ON.text('问 AI').within(ON.id('home_ask_ai')), '【问 AI】文字');
+      const spoken: string[] = await a11yOf('home_ask_ai');
+      check(spoken[0] === 'true' && spoken[2] === '问 AI', '【问 AI】图标按钮有读屏名', spoken.join('|'));
     });
 
     it('hm07va_icon_grid_five_columns_official_platform_icons_read_once', 0, async () => {
@@ -442,7 +443,7 @@ export default function hm07vHomeUiTest() {
       // 两张信息流卡之间露出页面底色（独立白卡，不是一张大白卡）。
       if (feedWant === 2) {
         const gapX: number = (f0.right + feed.left) / 2;
-        atLeast(await patchShare(gapX, cy(f0), 2, token('background.canvas', false), 10), 0.6, '信息流卡间露页面底');
+        atLeast(await patchShare(gapX, cy(f0), 2, token('background.surface', false), 10), 0.6, '信息流卡间露页面底');
       }
       // 测试 v3（R1-07）：「量宽偏小」探针——把布局宽设到「段卡内可用宽 = 2×下界 + 列距 − 4」（连下界都放不下两列），常规字号下
       // 超市百货必须单列。量宽漏量返利首行的 i / 钟表等（偏小）时产品会排两列，此处即红。宽度参数只在根页构建时读，冷启动生效。
@@ -507,10 +508,10 @@ export default function hm07vHomeUiTest() {
       const icons: string[][] = nodes.filter((n: string[]): boolean => ['Path', 'Shape', 'SymbolGlyph', 'Image', 'Button'].indexOf(n[0]) >= 0);
       check(icons.length === 0, '口径页脚无图标与按钮', icons.map((n: string[]): string => n[0]).join(','));
       const f: Rect = await boundsFresh(ON.id('home_disclaimer_footer'), '口径页脚', 'home_disclaimer_footer', footer);
-      atLeast(await colorAt(f, vp(f.right - f.left) - 6, vp(f.bottom - f.top) - 4, 'background.canvas', false), 0.6, '页脚无卡底');
+      atLeast(await colorAt(f, vp(f.right - f.left) - 6, vp(f.bottom - f.top) - 4, 'background.surface', false), 0.6, '页脚无卡底');
       // 页脚顶部 1vp 分隔线（border.subtle）：顶边 3vp 内存在非页面底色的横线。
-      const top: number = await colorAt(f, vp(f.right - f.left) / 2, 0.5, 'background.canvas', false);
-      check(top < 0.95, '页脚顶部有分隔线', 'canvasShare=' + top);
+      const top: number = await colorAt(f, vp(f.right - f.left) / 2, 0.5, 'background.surface', false);
+      check(top < 0.95, '页脚顶部有分隔线', 'surfaceShare=' + top);
     });
 
     it('hm07va_font200_w376_and_w320_single_column_buttons_reachable_amounts_whole', 0, async () => {
@@ -622,14 +623,14 @@ export default function hm07vHomeUiTest() {
           const list: Rect = await rect(ON.id('home_list'), '首页列表');
           const icons: Rect = await rect(ON.id('home_section_icons'), '金刚区');
           const mode: string = dark ? '深色' : '浅色';
-          // 页面底（列表左边距 8vp 处）= background.canvas；卡片 = background.surface；粘贴卡 = brand.subtle（深色按令牌）。
-          atLeast(await patchShare(list.left + 8 * density(), cy(icons), 4, token('background.canvas', dark), 10), 0.8,
-            mode + '页面底 background.canvas');
+          // 页面底（列表左边距 8vp 处）= background.surface（第四批首页）；卡片 = background.surface；查返利卡 = 深绿卡面（深浅色同图）。
+          atLeast(await patchShare(list.left + 8 * density(), cy(icons), 4, token('background.surface', dark), 10), 0.8,
+            mode + '页面底 background.surface');
           // 测试 v2（T12）：取色点避开 16vp 圆角——(4, 4) 的 4vp 方块大半落在圆角外（实测命中率 0.23），改 (8, 8)（方块 6–10vp 全在
           // 圆角内，与会员用例判白底同点），阈值不变。
           atLeast(await colorAt(icons, 8, 8, 'background.surface', dark), 0.8, mode + '金刚区卡 background.surface');
           const paste: Rect = await rect(ON.id('home_paste_card'), '粘贴卡');
-          atLeast(await colorAt(paste, 6, 6, 'brand.subtle', dark), 0.8, mode + '粘贴卡 brand.subtle');
+          atLeast(await deckFaceShare(paste), 0.8, mode + '查返利卡深绿卡面');
           const value: Rect = await rect(ON.id('home_guest_value'), '价值卡');
           atLeast(await colorAt(value, 8, 8, 'background.surface', dark), 0.8, mode + '价值卡 background.surface');
           // 平台官方图深色不变（F-X-05a V6）。
@@ -703,7 +704,13 @@ export default function hm07vHomeUiTest() {
       check((await maybe(ON.id('home_guest_value'))) === null, '会员无价值卡');
       const paste: Rect = await rect(ON.id('home_paste_card'), '粘贴卡');
       const icons: Rect = await rect(ON.id('home_section_icons'), '金刚区');
-      near(vp(icons.top - paste.bottom), 12, 2, '粘贴卡 → 金刚区间距 12vp');
+      // 第四批首页：查返利卡之下是会员入口（我的返利、分享赚、邀请好友，按资格显隐），再下 12vp 是金刚区。
+      let native: number = paste.bottom;
+      for (const id of ['home_deck_pager', 'home_promo_OrderList', 'home_promo_ShareHub', 'home_promo_InviteShare']) {
+        const c: Component | null = await maybe(ON.id(id));
+        if (c !== null) { native = Math.max(native, (await boundsFresh(ON.id(id), id, id, c)).bottom); }
+      }
+      near(vp(icons.top - native), 12, 2, '首页原生区 → 金刚区间距 12vp');
       const order: string[] = ['icons', 'scroll', 'activities', 'grid'];
       let prev: Rect = icons;
       for (let i: number = 1; i < order.length; i++) {
@@ -715,10 +722,14 @@ export default function hm07vHomeUiTest() {
           prev = p;
           near(vp(r.top - prev.bottom), 12, 2, order[i - 1] + ' → ' + order[i] + ' 间距 12vp');
         }
-        // 段卡白底 + 圆角 16：左上角 3vp 处不是卡片底（被圆角切掉），8vp 处是卡片底。
+        // 段卡白底 + 圆角 16。第四批首页的页面底与卡片同为 background.surface，切角取色分不出来，圆角读组件树属性。
         if (order[i] !== 'activities') {
           atLeast(await colorAt(r, 8, 8, 'background.surface', false), 0.8, order[i] + ' 段卡白底');
-          check(await colorAt(r, 1, 1, 'background.surface', false) < 0.8, order[i] + ' 段卡圆角');
+          const radii: string[] = await sectionRadii('home_section_' + order[i]);
+          // 四角相同时组件树只写一个值，不同时逐角写。
+          check(radii.some((r: string): boolean => /^"16(\.0+)?vp"$/.test(r)
+            || (r.match(/\b16(\.0+)?vp\b/g) as RegExpMatchArray | null)?.length === 4),
+            order[i] + ' 段卡四角圆角 16', radii.join('|'));
         }
       }
     });
