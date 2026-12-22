@@ -249,17 +249,45 @@ export struct HomeClipboardPaste {
     ClipboardCardListSheet({ systemHandle: true })
   }
 
-  @Monitor('model.promptId')
-  revealPrompt(): void {
-    if (this.model.promptId > 0 && this.model.promptEntry === HOME_ENTRY) {
-      HomeActions.revealClipboard('');
-    }
+  /** 已见过的读剪贴板次数：只有点「粘贴」才会读，系统分享、分享条确认与【重试】都不读。 */
+  private reads: number = 0;
+  /** 已见过的最大编号（提示条与结果共用一个递增编号）。 */
+  private seen: number = 0;
+  private pasted: boolean = false;
+
+  aboutToAppear(): void {
+    this.reads = HomeClipboardPaste.readCount();
+    this.seen = Math.max(this.model.promptId, this.model.resultSerial);
   }
 
-  @Monitor('model.resultSerial')
-  revealNotice(): void {
-    if (this.model.noticeFor(HOME_ENTRY)) {
-      HomeActions.revealClipboard(HOME_NOTICE_ID);
+  private static readCount(): number {
+    return AppClipboard.shared.controller?.readCount ?? 0;
+  }
+
+  /** 点「粘贴」后把这次新出的结果卡或邀请条滚进可视区。@Monitor 在 apply 整段写完后才回调，读到的是本轮完整值。 */
+  @Monitor('model.busy', 'model.promptId', 'model.resultSerial')
+  revealPasted(): void {
+    const reads: number = HomeClipboardPaste.readCount();
+    if (reads !== this.reads) {
+      this.reads = reads;
+      // 登录页粘贴邀请码也读一次，但不置 busy，不算。
+      this.pasted = this.model.busy;
+      if (this.pasted) {
+        HomeActions.revealClipboard(null);
+      }
+    }
+    if (this.model.busy) {
+      return;
+    }
+    const pasted: boolean = this.pasted;
+    const before: number = this.seen;
+    this.pasted = false;
+    this.seen = Math.max(before, this.model.promptId, this.model.resultSerial);
+    const notice: number = this.model.noticeFor(HOME_ENTRY) ? this.model.resultSerial : 0;
+    const invite: number = this.model.promptEntry === HOME_ENTRY && this.model.promptKind !== SHARE_KIND
+      ? this.model.promptId : 0;
+    if (pasted && Math.max(notice, invite) > before) {
+      HomeActions.revealClipboard(notice > invite ? HOME_NOTICE_ID : '');
     }
   }
 

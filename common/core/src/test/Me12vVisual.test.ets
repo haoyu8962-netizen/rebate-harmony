@@ -96,7 +96,7 @@ function pageCellGroups(v: MeRecord | null, order: string[]): string[] {
       if (c['group'] !== group) {
         continue;
       }
-      const key: string | null = MeDraftTexts.gridKey(c['item'] as string);
+      const key: string | null = MeDraftTexts.gridKey(c['item'] as string, v['loginPrompt'] === false);
       if (key === null) {
         continue;
       }
@@ -258,7 +258,7 @@ export default function me12vVisualTest(): void {
     // ---------------------------------------------------------------- 测试 v3（评审 S2-5）：MeGridGroups.visible 与页面 cells() 同口径
     it('me12v_grid_groups_match_page_cells_rule_on_all_vectors', 0, (): void => {
       // 页面 MeTabView.cells() 是 private（struct 内），单测调不到；pageCellGroups 逐条照抄它的过滤口径（宿主检查 S11 核对照抄的条件
-      // 与守卫 fixture 里的 method.cells 逐字一致，G4 又守 MeTabView.cells 与 fixture 逐字节一致）。全量向量对比：每种档位 × visualMe
+      // 与页面 cells() 当前写法一致）。全量向量对比：每种档位 × visualMe
       // 每份资料 × 路由表（全有 / 全无 / 逐个去掉一个）× 收益看板开关（开 / 关 / 未知）。
       const all: string[] = names(visual(), 'routes_beta');
       const routeSets: string[][] = [all, []];

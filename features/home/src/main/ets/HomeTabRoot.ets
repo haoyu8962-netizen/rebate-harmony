@@ -143,9 +143,10 @@ export class HomeActions {
   };
   static clipboardPrompt: WrappedBuilder<[]> | null = null;
   static clipboardPaste: WrappedBuilder<[]> | null = null;
-  /** 点「粘贴」后把结果滚进可视区：传结果卡 id；提示条在列表最前，传空串滚到顶。 */
-  static revealClipboard: (noticeId: string) => void = (_noticeId: string) => {
+  static readonly NO_REVEAL: (noticeId: string | null) => void = (_noticeId: string | null) => {
   };
+  /** 点「粘贴」后把结果滚进可视区：刚点时传 null 开始等；结果到了传结果卡 id；邀请条在列表最前，传空串滚到顶。 */
+  static revealClipboard: (noticeId: string | null) => void = HomeActions.NO_REVEAL;
   static model: HomeScreenModel = new HomeScreenModel();
   static basicNotice: WrappedBuilder<[]> | null = null;
   static footer: WrappedBuilder<[]> | null = null;
@@ -195,6 +196,11 @@ export struct HomeTabRoot {
   @Local askAiVisible: boolean = AgentEntryVisibility.shared.visible;
   private unsubscribeAskAi: (() => void) | null = null;
   private refreshSeq: number = 0;
+  /** 本实例登记到 HomeActions 的滚动回调，销毁时只解除自己的。 */
+  private revealHandler: ((noticeId: string | null) => void) | null = null;
+  /** 在等粘贴结果；用户一拖动或首页不可见就作废。 */
+  private revealWaiting: boolean = false;
+  private revealTimer: number = -1;
   private scroller: Scroller = new Scroller();
   /** 首页根视图宽（vp，onAreaChange 量到）：内容列宽由 ContentColumn 纯函数定（≥600 限宽 600 居中，D3 / D10-405）。 */
   @Local rootWidth: number = 0;
@@ -491,7 +497,10 @@ export struct HomeTabRoot {
 
   aboutToAppear(): void {
     this.syncPopupDialog();
-    HomeActions.revealClipboard = (noticeId: string): void => this.revealClipboard(noticeId);
+    if (!this.preview) {
+      this.revealHandler = (noticeId: string | null): void => this.revealClipboard(noticeId);
+      HomeActions.revealClipboard = this.revealHandler;
+    }
     this.unsubscribeAskAi = AgentEntryVisibility.shared.subscribe((visible: boolean): void => {
       this.askAiVisible = visible;
     });
@@ -499,22 +508,32 @@ export struct HomeTabRoot {
   }
 
   /** 新首页的查返利卡在首屏中下部，大字号或会员入口多时结果会落在屏外。等这一帧布局完再量，已完整可见时不动。 */
-  private revealClipboard(noticeId: string): void {
+  private revealClipboard(noticeId: string | null): void {
+    const waiting: boolean = this.revealWaiting;
+    this.cancelReveal();
+    if (noticeId === null) {
+      this.revealWaiting = true;
+      return;
+    }
+    if (!waiting) {
+      return;
+    }
     if (noticeId.length === 0) {
       this.scroller.scrollEdge(Edge.Top);
       return;
     }
-    setTimeout(() => {
+    this.revealTimer = setTimeout(() => {
+      this.revealTimer = -1;
       try {
         const ui: UIContext = this.getUIContext();
         const notice = ui.getComponentUtils().getRectangleById(noticeId);
         const list = ui.getComponentUtils().getRectangleById('home_list');
         const below: number = notice.windowOffset.y + notice.size.height - list.windowOffset.y - list.size.height;
-        // 比可视区还高时只滚到它的顶边。
-        const delta: number = Math.min(below, notice.windowOffset.y - list.windowOffset.y);
-        if (notice.size.height > 0 && delta > 0) {
+        // 底下多留一点间距；比可视区还高时只滚到它的顶边。
+        const delta: number = Math.min(below + ui.vp2px(CouliSpacing.space3), notice.windowOffset.y - list.windowOffset.y);
+        if (notice.size.height > 0 && below > 0 && delta > 0) {
           this.scroller.scrollTo({
-            xOffset: 0, yOffset: this.scroller.currentOffset().yOffset + ui.px2vp(delta) + CouliSpacing.space3, animation: true
+            xOffset: 0, yOffset: this.scroller.currentOffset().yOffset + ui.px2vp(delta), animation: true
           });
         }
       } catch (_) {
@@ -523,7 +542,28 @@ export struct HomeTabRoot {
     }, REVEAL_DELAY_MS);
   }
 
+  private cancelReveal(): void {
+    this.revealWaiting = false;
+    if (this.revealTimer >= 0) {
+      clearTimeout(this.revealTimer);
+      this.revealTimer = -1;
+    }
+  }
+
+  /** 切 Tab、进子页、退后台：不再滚动看不见的首页。 */
+  @Monitor('model.active')
+  onActiveChanged(): void {
+    if (!this.model.active) {
+      this.cancelReveal();
+    }
+  }
+
   aboutToDisappear(): void {
+    this.cancelReveal();
+    if (this.revealHandler !== null && HomeActions.revealClipboard === this.revealHandler) {
+      HomeActions.revealClipboard = HomeActions.NO_REVEAL;
+    }
+    this.revealHandler = null;
     const off: (() => void) | null = this.unsubscribeAskAi;
     this.unsubscribeAskAi = null;
     if (off !== null) {
@@ -587,6 +627,7 @@ export struct HomeTabRoot {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .onScrollStart(() => {
+        this.cancelReveal();
         this.model.port.interacted(t);
       })
       .onReachEnd(() => {
