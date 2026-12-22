@@ -186,6 +186,34 @@ export default function productShareTest() {
       expect(s.ordered().join(',')).assertEqual('2,0,1,3');
     });
 
+    it('s03b_select_all_skips_images_not_ready_and_can_be_cleared', 0, () => {
+      const s: ShareSelection = new ShareSelection(3);
+      const ready = (index: number): boolean => index !== 1;
+      expect(s.allSelected((_i: number): boolean => false)).assertFalse();
+      s.selectAll(ready);
+      expect(s.ordered().join(',')).assertEqual('0,2');
+      expect(s.allSelected(ready)).assertTrue();
+      expect(s.allSelected()).assertFalse();
+      s.clear();
+      expect(s.count).assertEqual(0);
+      expect(s.allSelected(ready)).assertFalse();
+    });
+
+    it('s04b_controller_refuses_images_not_ready_but_can_untick', 0, async () => {
+      const rig: Rig = new Rig();
+      const c: ProductShareController = await opened(rig, '000000000001', true);
+      expect(c.toggleImage(1)).assertTrue();
+      c.imageReady = (index: number): boolean => index === 0;
+      expect(c.toggleImage(2)).assertFalse();
+      expect(c.selection.isSelected(2)).assertFalse();
+      expect(c.toggleImage(1)).assertFalse();
+      expect(c.selection.count).assertEqual(0);
+      c.selectAll();
+      expect(c.selection.ordered().join(',')).assertEqual('0');
+      c.deselectAll();
+      expect(c.selection.count).assertEqual(0);
+    });
+
     it('s04_out_of_range_index_is_ignored', 0, () => {
       const s: ShareSelection = new ShareSelection(2);
       expect(s.toggle(2)).assertFalse();

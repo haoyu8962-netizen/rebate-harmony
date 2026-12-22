@@ -1,7 +1,8 @@
 // FU-HM-REALNAME-API-harmony 测试作者 v1：流程与错误（任务书 §3.1「流程」「错误」：成功放行 + 复查、复查失败仍已实名、
-// 断连 → 改表单 → 新键 → 回已实名按成功（D10-887 ③）、换号丢弃旧结果（提交与同意各一）、50301 回落 error.50001（D10-887 ②）、
+// 断连 → 改表单 → 新键 → 回已实名按成功（D10-887 ③）、换号丢弃旧结果（提交与同意各一）、50301 取正式场景文案 error.50301.realname_vendor（BR-TEXT-14 表 B，取代 D10-887 ② 的回落）、
 // 10010 不导航（D10-887 ④）、10004 重开半屏。接口见 RealnameRig.ets 文件头。实现前本文件编译不过，按「红」计。
 import { describe, it, expect } from '@ohos/hypium';
+import { DefaultTexts } from 'generated';
 import { RealNameController, SessionTokenSet, TransportRequest, TransportResponse } from '../../Index';
 import { envelope } from './NetworkTestRig';
 import { OK_JSON, OTHER_NAME, RealnameFixture, ScriptPort, bizReply, disconnect, held } from './RealnameRig';
@@ -171,15 +172,17 @@ export default function realnameFlowTest() {
       expect(c.snapshot.done).assertTrue();
     });
 
-    it('f10_50301_falls_back_to_50001_with_trace', 0, async () => {
+    it('f10_50301_uses_realname_vendor_text_with_trace', 0, async () => {
       const f: RealnameFixture = new RealnameFixture();
       f.script = [bizReply(50301)];
       const c: RealNameController = f.open();
       f.fill(c);
       expect(f.submit(c)).assertTrue();
       await f.drain();
-      expect(c.snapshot.banner?.textKey as string).assertEqual('error.50001');
+      expect(c.snapshot.banner?.textKey as string).assertEqual('error.50301.realname_vendor');
       const text: string = c.snapshot.banner?.text as string;
+      const official: string = DefaultTexts.text('error.50301.realname_vendor') as string;
+      expect(official.length > 0 && text.startsWith(official)).assertTrue();
       expect(text.indexOf('123456') >= 0).assertTrue();
       expect(text.indexOf('{') < 0 && text.indexOf('}') < 0 && !text.startsWith('维护中')).assertTrue();
     });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { PublicPhotoUrl, PhotoAsset, PhotoBatch, PhotoBatchPort, PhotoSummary } from '../../Index';
+import { PublicPhotoUrl, PhotoAsset, PhotoBatch, PhotoBatchPort, PhotoResult, PhotoSummary, SavedPhotos } from '../../Index';
 import { flush } from './NetworkTestRig';
 
 class TestAlbum implements PhotoBatchPort {
@@ -148,6 +148,18 @@ export default function photoBatchTest(): void {
       expect(expired.failed).assertEqual(3);
       expect(expired.items[0].reason).assertEqual('timeout');
       expect(slow.confirmed).assertEqual(0);
+    });
+
+    it('saved_photos_are_not_written_twice_and_failures_can_retry', 0, () => {
+      const saved = new SavedPhotos();
+      const urls = ['a', 'b', 'c'];
+      expect(saved.pending(urls, [2, 0]).join(',')).assertEqual('2,0');
+      saved.record(['c', 'a'], new PhotoSummary([new PhotoResult(0, 'saved'), new PhotoResult(1, 'failed', 'timeout')]));
+      expect(saved.pending(urls, [2, 0, 1]).join(',')).assertEqual('0,1');
+      saved.record(['a', 'b'], new PhotoSummary([new PhotoResult(0, 'saved'), new PhotoResult(1, 'cancelled')]));
+      expect(saved.pending(urls, [0, 2]).length).assertEqual(0);
+      expect(saved.pending(urls, [1]).length).assertEqual(1);
+      expect(saved.pending(['x', 'b', 'x'], [2, 0, 1]).join(',')).assertEqual('2,1');
     });
 
     it('photo_batch_all_success_and_no_unbounded_work', 0, async () => {

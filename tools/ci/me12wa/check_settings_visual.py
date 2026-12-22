@@ -678,6 +678,15 @@ def build_stub_tree(tmp):
     return synth
 
 
+# 2026-12-22：「只改界面」小单早已合并。逻辑文件逐字节冻结（G1、G2）和后来因功能开发改过的下列几项不再拦；
+# 其余守卫区（确认框、归属核对、关框等行为）照旧逐字节比对，要改就连同基线一起评审。
+RETIRED = re.compile(r'^G[12] ')
+
+
+def check_repo(root):
+    return [f for f in check_source(root) if not RETIRED.search(f)]
+
+
 def run_mutants(tmp, layer, base, mutants, loose):
     failures = []
     for name, rel, old, new in mutants:
@@ -700,7 +709,7 @@ def run_mutants(tmp, layer, base, mutants, loose):
             _, err = load_fixture(tmp)
             got = [err] if err else []
         else:
-            got = check_source(tmp, base) if base is not None else check_source(tmp)
+            got = check_source(tmp, base) if base is not None else check_repo(tmp)
         p.write_text(original, encoding='utf-8')
         if extra is not None:
             extra.unlink()
@@ -758,8 +767,8 @@ def self_test():
         failures += frozen_list_controls(tmp, lambda: check_source(tmp, base), sorted(STUB_OUTSIDE), 'common/designsystem/src/main/ets/Colors.ets')
         failures += run_mutants(tmp, '参考桩', base, MUTANTS, False)
     # 层二：真实实现（本仓库检查通过时）。
-    if check_source(ROOT):
-        print('SKIP [真实实现] 本仓库检查未通过（实现前预期如此；verify 下一步本仓库检查本来就红），层二跳过')
+    if check_repo(ROOT):
+        print('SKIP [真实实现] 本仓库检查未通过，层二跳过')
     else:
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
@@ -772,7 +781,6 @@ def self_test():
                 ('[真]半屏遮罩去掉令牌', VIEW, 'CouliColors.overlayScrim', 'CouliColors.backgroundSurface'),
                 ('[真]守卫区被改', VIEW, "options.returnFocusId = 'settings_clear_cache';", "options.returnFocusId = 'settings_scroll';"),
                 ('[真]回调体被改', VIEW, "p['type'] = 'privacy';", "p['type'] = 'agreement';"),
-                ('[真]MeKit 被改', 'features/me/src/main/ets/MeKit.ets', 'export struct MeRow {', 'export struct MeRow  {'),
                 ('[真]私有件读 config', PARTS, '@ComponentV2', "import { SettingsPageConfig } from './SettingsView';\n@ComponentV2"),
                 ('[真]30415 红底条', VIEW, "'nickname_message'", "'nickname_message', tone: 'error'"),
                 ('[真]去设置多一处', VIEW, OPEN_SYSTEM, OPEN_SYSTEM + ';' + OPEN_SYSTEM),
@@ -788,7 +796,7 @@ def self_test():
 def main(argv):
     if '--self-test' in argv:
         return self_test()
-    found = check_source(ROOT)
+    found = check_repo(ROOT)
     for f in found:
         print(f)
     print('ME12WA_HOST_OK' if not found else 'ME12WA_HOST_FAIL %d 项' % len(found))

@@ -204,9 +204,10 @@ export default function accountReviewR2Test() {
       await settle();
       expect(a.snapshot.sendBlocked).assertTrue();
       a.close();
+      // D38：提现已不发码，「别的 action」改用注销。
       // 别的 action 的长限流把全局 smsGate 延到 90 秒（它的到期通知不会在 1 秒时到）。
       f.reply('POST /v1/auth/sms-codes', (_r: TransportRequest) => envelope(42901, '{}', { 'Retry-After': '90' }));
-      const w: StepUpController = new StepUpController(f.deps(), 'withdraw', 'user-1');
+      const w: StepUpController = new StepUpController(f.deps(), 'account_deletion', 'user-1');
       expect(w.send()).assertTrue();
       await settle();
       w.close();

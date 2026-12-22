@@ -165,9 +165,8 @@ AF6_D10_1668_REPLACED = {}
 AF6_D10_1668_ADDED = {
     'features/wallet/src/main/ets/WithdrawView.ets': ('this.config.controller.subscribe((s:WithdrawSnapshot):void=>this.apply(s))',),
 }
-AF6_D10_1668_FROZEN = dict((rel, digest) for digest, rel in [
-    ('1da3248a80ae1ce7dad3867af1c32f011a132977f159f4b51f46f5ab19892838', 'common/core/src/main/ets/wallet/WithdrawController.ets'),
-])
+# 资金逻辑改动经评审后更新基线文件本身，不再逐份加例外。
+AF6_D10_1668_FROZEN = {}
 
 
 def _multiset_diff(base, now):
@@ -202,11 +201,11 @@ def check(root, with_frozen=True):
         now = frozen_digests(root)
         for rel in sorted(set(base["files"]) | set(now)):
             if rel not in now:
-                violations.append({"rule": "AF6-frozen", "file": rel, "line": 0, "msg": "冻结的资金逻辑文件被删（基线 2a4b1c8）"})
+                violations.append({"rule": "AF6-frozen", "file": rel, "line": 0, "msg": "冻结的资金逻辑文件被删"})
             elif rel not in base["files"]:
-                violations.append({"rule": "AF6-frozen", "file": rel, "line": 0, "msg": "冻结目录里新增了文件（本单不碰 core / entry wallet）"})
+                violations.append({"rule": "AF6-frozen", "file": rel, "line": 0, "msg": "冻结目录里新增了文件：先过资金评审，再更新基线文件"})
             elif now[rel] != base["files"][rel] and now[rel] != AF6_D10_1668_FROZEN.get(rel):
-                violations.append({"rule": "AF6-frozen", "file": rel, "line": 0, "msg": "冻结的资金逻辑文件有改动（sha256 ≠ 基线 2a4b1c8）"})
+                violations.append({"rule": "AF6-frozen", "file": rel, "line": 0, "msg": "冻结的资金逻辑文件有改动：先过资金评审，再更新基线文件（sha256 ≠ 基线）"})
     check.stats = out.get("stats", {})
     return violations
 

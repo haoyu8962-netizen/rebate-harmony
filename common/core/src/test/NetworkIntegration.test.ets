@@ -404,33 +404,40 @@ export default function networkIntegrationTest() {
       expect(rig.server.received.length).assertEqual(0);
     });
 
-    it('unknown_then_10003_confirm_with_step_up_token_same_key_and_body', 0, async () => {
-      const rig: Rig = new Rig();
-      let calls: number = 0;
-      rig.server.handler = (_r: TransportRequest): Promise<TransportResponse> => {
-        calls++;
-        if (calls === 1) {
-          return Promise.resolve(TransportResponse.failed(TransportFailure.TIMEOUT));
-        }
-        return Promise.resolve(calls === 2 ? envelope(10003, '{}') : envelope(0, '{}'));
-      };
-      const body: string = '{"amount_cent":1000}';
-      const first: ApiResult = await rig.client.request(new ApiRequest('createWithdrawal', {}, '', body));
-      const key: string = first.idempotencyKey as string;
-      expect(rig.pending.state(key).stateRaw).assertEqual('unknown');
-      // 结果未知期间不能用新键提交。
-      const another: ApiResult = await rig.client.request(new ApiRequest('createWithdrawal', {}, '', body));
-      expect(another.localRejectReason).assertEqual(LocalRejectReason.PENDING_KEY_UNRESOLVED);
-      const confirm: ApiResult = await rig.client.confirmPending(key);
-      expect((confirm.effect as ErrorEffect).effectKindRaw).assertEqual(EffectKind.STEP_UP);
-      expect(rig.pending.state(key).stateRaw).assertEqual('unknown');
-      const again: ApiResult = await rig.client.confirmPending(key, 'step-up-token');
-      expect(again.ok).assertTrue();
-      expect(rig.pending.state(key).stateRaw).assertEqual('done');
-      const last: TransportRequest = rig.server.received[2];
-      expect(header(last, NetworkHeaders.STEP_UP_TOKEN)).assertEqual('step-up-token');
-      expect(header(last, NetworkHeaders.IDEMPOTENCY_KEY)).assertEqual(key);
-      expect(last.body).assertEqual(body);
+    it('unknown_then_10003_confirm_same_key_and_body_step_up_token_only_for_payout', 0, async () => {
+      // D38：提现确认得到 10003 不再进二次验证（令牌头也不发），改收款照旧；两者都沿用原键原体。
+      for (const op of ['savePayoutAccount', 'createWithdrawal']) {
+        const payout: boolean = op === 'savePayoutAccount';
+        const rig: Rig = new Rig();
+        let calls: number = 0;
+        rig.server.handler = (_r: TransportRequest): Promise<TransportResponse> => {
+          calls++;
+          if (calls === 1) {
+            return Promise.resolve(TransportResponse.failed(TransportFailure.TIMEOUT));
+          }
+          return Promise.resolve(calls === 2 ? envelope(10003, '{}') : envelope(0, '{}'));
+        };
+        const body: string = payout ? '{"payout_method":"alipay"}' : '{"amount_cent":1000}';
+        const first: ApiResult = await rig.client.request(new ApiRequest(op, {}, '', body));
+        const key: string = first.idempotencyKey as string;
+        expect(rig.pending.state(key).stateRaw).assertEqual('unknown');
+        // 结果未知期间不能用新键提交。
+        const another: ApiResult = await rig.client.request(new ApiRequest(op, {}, '', body));
+        expect(another.localRejectReason).assertEqual(LocalRejectReason.PENDING_KEY_UNRESOLVED);
+        const confirm: ApiResult = await rig.client.confirmPending(key);
+        expect((confirm.effect as ErrorEffect).effectKindRaw)
+          .assertEqual(payout ? EffectKind.STEP_UP : EffectKind.GENERIC_ERROR);
+        expect(rig.pending.state(key).stateRaw).assertEqual('unknown');
+        expect(rig.server.received.length).assertEqual(2);
+        const again: ApiResult = await rig.client.confirmPending(key, 'step-up-token');
+        expect(again.ok).assertTrue();
+        expect(rig.pending.state(key).stateRaw).assertEqual('done');
+        expect(rig.server.received.length).assertEqual(3);
+        const last: TransportRequest = rig.server.received[2];
+        expect(String(header(last, NetworkHeaders.STEP_UP_TOKEN))).assertEqual(payout ? 'step-up-token' : 'undefined');
+        expect(header(last, NetworkHeaders.IDEMPOTENCY_KEY)).assertEqual(key);
+        expect(last.body).assertEqual(body);
+      }
     });
 
     it('confirm_rejected_locally_returns_to_unknown', 0, async () => {

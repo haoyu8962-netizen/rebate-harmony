@@ -945,7 +945,8 @@ CTA_KEY_VECTORS = os.path.join("specs", "cta-key-vectors.json")
 # FU-X-CTA-KEY-DRIFT-harmony（D10-861）：specs/cta-key-vectors.json 整份照 rebate-ios FU-X-CTA-KEY-DRIFT-ios 逐字节拷贝（95 行，
 # sha256 下列；安卓副本同值）。鸿蒙差异（下架判「稍后再试」+ error.30141，D10-907 ①）在测试里映射，不改本文件。
 # LOCK-harmony（D10-2108，锁 d47f660e5）：只换第 4 行 contractCommit 后的值，与 rebate-ios 94abbe0、rebate-android 9f015b2 逐字节相同。
-CTA_VECTORS_IOS_SHA256 = "84b2897e7ed523e835395e0cc073dc206620bab8e9b43f6a9c4596f6c3de3ffa"
+# 2026-12-22 升锁 3be055c2：只换第 4 行 contractCommit 后的值，其余与 rebate-ios / rebate-android 主干逐字节相同。
+CTA_VECTORS_IOS_SHA256 = "4adf45c14eff15830ee8f99fd1c75489a674ee031fbc196150d84fd86c3410b6"
 CTA_VECTORS_IOS_LINES = 95
 
 
@@ -974,7 +975,8 @@ REALNAME_VECTORS = os.path.join("specs", "realname-submit-vectors.json")
 # FU-HM-REALNAME-API-harmony（D10-887 ⑥）：specs/realname-submit-vectors.json 整份照 rebate-ios 75eb599 逐字节拷贝（41 行，sha256 下列；安卓副本同值）。
 # 鸿蒙差异在测试映射，不改本文件（任务书 §4）。常量名不带 KEY / TOKEN（gitleaks generic-api-key，见 CTA 交回 §5-2）。
 # LOCK-harmony（D10-2108，锁 d47f660e5）：只换第 4 行 contractCommit 后的值，与 rebate-ios 94abbe0、rebate-android 9f015b2 逐字节相同。
-REALNAME_VECTORS_IOS_SHA256 = "762989b80ab8bd1a1bbefe01236d2675cb6246408272152c7e5e5f796bb4d048"
+# 2026-12-22 升锁 3be055c2：只换第 4 行 contractCommit 后的值，其余与 rebate-ios / rebate-android 主干逐字节相同。
+REALNAME_VECTORS_IOS_SHA256 = "e3d1dbee647db1023b2ed1f297b8738be8042c3a46b9f438cacd870de3302073"
 REALNAME_VECTORS_IOS_LINES = 41
 
 

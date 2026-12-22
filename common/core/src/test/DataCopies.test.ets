@@ -104,6 +104,14 @@ export default function dataCopiesTest(): void {
       s.flow.leave();
     });
 
+    it('dc_slow_phone_clock_within_five_minutes_still_lists_and_downloads', 0, () => {
+      const slow = Date.parse('2026-08-15T00:56:00Z');
+      const items = DataCopies.read(json(LIST), slow);
+      expect(items.length).assertEqual(1);
+      expect(DataCopies.read(json(LIST), slow - 120000).length).assertEqual(0);
+      expect(DataCopies.link(json(LINK), items[0], NOW - 240000) !== null).assertTrue();
+    });
+
     it('dc_expired_copy_or_url_no_write', 0, async () => {
       const s = new ListScene();
       await s.load();
@@ -124,7 +132,7 @@ export default function dataCopiesTest(): void {
       const item = DataCopies.read(json(LIST), NOW)[0];
       for (const bad of [LINK.replace('https:', 'http:'), LINK.replace('files.couli.cn', '127.0.0.1'),
         LINK.replace('files.couli.cn', 'user@files.couli.cn'), LINK.replace('fresh', 'x#fragment'),
-        LINK.replace('02:05:00', '02:05:01'), LINK.replace('fresh', 'x'.repeat(2050))]) {
+        LINK.replace('02:05:00', '02:10:01'), LINK.replace('fresh', 'x'.repeat(2050))]) {
         expect(DataCopies.link(json(bad), item, NOW) === null).assertTrue();
       }
       expect(DataCopies.link(json(LINK), new DataCopyItem('b', NOW - 10, NOW + 2000), NOW) === null).assertTrue();
