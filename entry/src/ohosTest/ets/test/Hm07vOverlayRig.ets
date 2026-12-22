@@ -8,6 +8,7 @@ import { expect } from '@ohos/hypium';
 import { ON, Component, Point, Rect } from '@kit.TestKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { EXPECTED_COLORS, ExpectedColor } from './Ds02Expected';
+import { isNoCandidates } from './FlakeKit';
 import {
   appTree, appUi, attr, capture, density, findById, hm07vDriver, idle, launch, Launch, maybe, node, Pixels, regionRect, reveal, scrollTop,
   vp, boundsFresh, nodeById
@@ -429,9 +430,24 @@ async function clipWritten(before: number, what: string): Promise<void> {
   check(false, 'HM07VB_CLIP_NOT_WRITTEN ' + what + ' 10 秒内没写进系统剪贴板', 'changeCount=' + before);
 }
 
-async function pasteEnabled(): Promise<boolean> {
-  const b: Component | null = await maybe(ON.id(PASTE_ID), 0);
-  return b !== null && await b.isEnabled();
+/**
+ * 首页 PasteButton 在屏上且可点。结果出现后首页会滚动，按钮可能在「找到」与「读状态」之间滚出屏：句柄失效与找不到同义，都算不可点；
+ * 其它异常照抛。
+ */
+async function pasteEnabled(b: Component | null): Promise<boolean> {
+  try {
+    return b !== null && await b.isEnabled();
+  } catch (e) {
+    if (!isNoCandidates(e as Object)) {
+      throw e as Error;
+    }
+    console.info('FLKRIG RIG_PASTE_BUTTON_GONE');
+    return false;
+  }
+}
+
+async function pasteReady(): Promise<boolean> {
+  return pasteEnabled(await maybe(ON.id(PASTE_ID), 0));
 }
 
 /** 等首页 PasteButton 可点（不在 busy / 禁用期），返回它。 */
@@ -439,7 +455,7 @@ async function enabledPasteButton(): Promise<Component> {
   const end: number = Date.now() + 15000;
   while (Date.now() < end) {
     const b: Component | null = await maybe(ON.id(PASTE_ID), 1000);
-    if (b !== null && await b.isEnabled()) {
+    if (b !== null && await pasteEnabled(b)) {
       return b;
     }
     await hm07vDriver.delayMs(200);
@@ -469,7 +485,7 @@ async function clickPasteAndSettle(): Promise<void> {
   await btn.click();
   let end: number = Date.now() + 3000;
   while (Date.now() < end) {
-    if (!(await pasteEnabled()) || (await pasteScene()) !== before) {
+    if (!(await pasteReady()) || (await pasteScene()) !== before) {
       break;
     }
     await hm07vDriver.delayMs(100);
@@ -477,7 +493,7 @@ async function clickPasteAndSettle(): Promise<void> {
   end = Date.now() + 10000;
   while (Date.now() < end) {
     const scene: string = await pasteScene();
-    if (scene.charAt(0) === '1' || scene.charAt(3) === '0' || await pasteEnabled()) {
+    if (scene.charAt(0) === '1' || scene.charAt(3) === '0' || await pasteReady()) {
       break;
     }
     await hm07vDriver.delayMs(150);

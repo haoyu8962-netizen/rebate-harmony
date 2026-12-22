@@ -186,9 +186,12 @@ def line_key(line):
     return sha(line.encode('utf-8'))[:16]
 
 
+# 一遍扫完：谁先开始算谁的，行注释里的 /*、字符串里的 // 都不会被误认。
+COMMENT_OR_STRING = re.compile(r'''/\*.*?\*/|//[^\n]*|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`''', re.S)
+
+
 def strip_comments(text):
-    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
-    return re.sub(r'(?m)(^|[^:])//.*$', r'\1', text)
+    return COMMENT_OR_STRING.sub(lambda m: '' if m.group(0).startswith('/') else m.group(0), text)
 
 
 def squash(text):
@@ -388,10 +391,11 @@ CS_SHEET_BLOCK = '''.bindSheet(this.cs.shown, this.csSheet(), {
 
 
 def cs_sheet_options(text):
-    """RootPage 里 .bindSheet(this.cs.shown, this.csSheet(), {…}) 的选项对象（含花括号）在全文里的 [起, 止]；找不到为 None。"""
-    m = re.search(r'\.bindSheet\(\s*this\.cs\.shown\s*,\s*this\.csSheet\(\)\s*,\s*\{', text)
-    if not m:
+    """RootPage 里 .bindSheet(this.cs.shown, this.csSheet(), {…}) 的选项对象（含花括号）在全文里的 [起, 止]；不是恰好一处为 None。"""
+    found = list(re.finditer(r'\.bindSheet\(\s*this\.cs\.shown\s*,\s*this\.csSheet\(\)\s*,\s*\{', text))
+    if len(found) != 1:
         return None
+    m = found[0]
     end = match_close(text, m.end() - 1)
     return None if end < 0 else (m.end() - 1, end + 1)
 
@@ -401,7 +405,7 @@ def check_root_page(root, base):
     now = strip_comments(read(root, ROOT_PAGE))
     span = cs_sheet_options(now)
     if span is None:
-        return ['G3 RootPage 找不到客服半屏 .bindSheet(this.cs.shown, this.csSheet(), {…})']
+        return ['G3 RootPage 须恰好一处客服半屏 .bindSheet(this.cs.shown, this.csSheet(), {…})']
     opts = now[span[0]:span[1]]
     lines = opts.split('\n')
     hits = [i for i, l in enumerate(lines) if l.strip() == MASK_LINE]
@@ -1253,6 +1257,10 @@ def self_test():
                 ('[真]客服半屏消失不再走关闭处理', ROOT_PAGE, 'this.cs.disappeared(this.getUIContext());', ''),
                 ('[真]旧半屏留在注释里、实际不再走关闭处理', ROOT_PAGE, CS_SHEET_BLOCK,
                  '/*' + CS_SHEET_BLOCK + '*/' + CS_SHEET_BLOCK.replace('this.cs.disappeared(this.getUIContext());', '')),
+                ('[真]旧半屏留在字符串里、实际不再走关闭处理', ROOT_PAGE, CS_SHEET_BLOCK,
+                 CS_SHEET_BLOCK.replace('this.cs.disappeared(this.getUIContext());', 'const old = `' + CS_SHEET_BLOCK + '`;')),
+                ('[真]行注释夹着提前返回', ROOT_PAGE, 'this.cs.disappeared(this.getUIContext());',
+                 '// /*\n          return;\n          // */\n          this.cs.disappeared(this.getUIContext());'),
                 ('[真]features/me 新增文件', 'features/me/src/main/ets/DeleteAccountView.ets', 'export', 'export'),
                 ('[真]features/me 删除文件', 'features/me/src/main/ets/DeleteAccountView.ets', None, None),
                 ('[真]features/me 删除登记过的新增文件', 'features/me/src/main/ets/DataCopyView.ets', None, None),
