@@ -195,14 +195,20 @@ class ResultCard {
   readonly raw: Record<string, Object>;
   readonly data: ProductCardData;
   readonly limited: ProductCardData;
+  /** 平台购买状态：变了要重新映射。 */
+  readonly status: string;
   readonly key: string;
+  /** 量过的宽度 / 字号，与当时放不放得进两列（翻页不重复量）。 */
+  measuredFor: string = '';
+  fits: boolean = false;
 
-  constructor(raw: Record<string, Object>, data: ProductCardData, limited: ProductCardData, key: string) {
+  constructor(raw: Record<string, Object>, data: ProductCardData, limited: ProductCardData, status: string, key: string) {
     this.raw = raw;
     data.searchResult = true;
     limited.searchResult = true;
     this.data = data;
     this.limited = limited;
+    this.status = status;
     this.key = key;
   }
 }
@@ -256,7 +262,6 @@ export class SearchModel {
   @Trace sheetMin: string = '';
   @Trace sheetMax: string = '';
   @Trace sheetError: string = '';
-  @Trace generation: number = 0;
 }
 
 const ID_BACK: string = 'search_back';
@@ -362,6 +367,7 @@ export struct SearchView {
   };
   /** 各平台购买状态（快照里的 purchase）。 */
   private purchase: Record<string, string> = {};
+  private cardSerial: number = 0;
   /** 平台 not_launched 的卡不显示返利（共性第 31 条）：说明区也不放它的返利句。 */
   private rebateHidden: (item: Record<string, Object>) => boolean = (item: Record<string, Object>): boolean => {
     const platform: Object | undefined = item['platform'];
@@ -582,16 +588,19 @@ export struct SearchView {
     return platform === null ? '' : this.t(ProductCardKeys.platform(platform));
   }
 
-  private toCards(items: Record<string, Object>[], prefix: string, purchase: Record<string, string>): ResultCard[] {
+  /** 原始卡与平台状态都没变的沿用上一次的卡（key 不变，列表不重建它）：翻页只新建新到的卡。 */
+  private toCards(items: Record<string, Object>[], old: ResultCard[], purchase: Record<string, string>): ResultCard[] {
     const now: number = Date.now();
     return items.map((raw: Record<string, Object>, index: number) => {
-      const key: Object | undefined = raw['product_key'];
       const platform: Object | undefined = raw['platform'];
       // 平台购买状态（features.platform_status，共性第 27 条）：点击前就按状态展示。
       const status: string = typeof platform === 'string' ? (purchase[platform as string] ?? PURCHASE_ON) : PURCHASE_ON;
+      if (index < old.length && old[index].raw === raw && old[index].status === status) {
+        return old[index];
+      }
       return new ResultCard(raw, ProductCardMapper.fromCard(raw, this.config.texts, true, now, status),
         ProductCardMapper.fromCard(raw, this.config.texts, false, now, status),
-        prefix + this.model.generation + ':' + index + ':' + (typeof key === 'string' ? key as string : ''));
+        status, 'c' + (++this.cardSerial));
     });
   }
 
@@ -600,11 +609,25 @@ export struct SearchView {
     this.layoutResults(true);
   }
 
+  /** 全部卡都放得进两列才允许切换；量过的卡在同一宽度、字号下不再量。 */
+  private gridFits(cards: ResultCard[]): boolean {
+    const size: string = this.resultWidth + '|' + this.fontScale.scale;
+    for (const card of cards) {
+      if (card.measuredFor !== size) {
+        card.measuredFor = size;
+        card.fits = ProductCardMeasure.searchGridFits(this.getUIContext(), [card.data], this.resultWidth, this.fontScale.scale);
+      }
+      if (!card.fits) {
+        return false;
+      }
+    }
+    return cards.length > 0;
+  }
+
   /** 保留左上商品，横排第偶数张折到右列时，切回横排仍以它为锚点。 */
   private layoutResults(sameRound: boolean): void {
     const cards: ResultCard[] = this.model.phase === SearchPhase.EMPTY ? this.model.fallbackCards : this.model.cards;
-    const items: ProductCardData[] = cards.map((card: ResultCard): ProductCardData => card.data);
-    this.canSwitch = ProductCardMeasure.searchGridFits(this.getUIContext(), items, this.resultWidth, this.fontScale.scale);
+    this.canSwitch = this.gridFits(cards);
     const next: number = this.canSwitch && this.preferGrid ? 2 : 1;
     const start: number = SearchRows.firstCardRow(this.rows);
     const placementRows = this.placement === null ? 0 : 1;
@@ -653,7 +676,6 @@ export struct SearchView {
     const m: SearchModel = this.model;
     this.config.paste.entryVisible = s.phase === SearchPhase.IDLE || s.phase === SearchPhase.UNAVAILABLE
       || s.notice !== null;
-    m.generation++;
     m.phase = s.phase;
     m.tabs = s.tabs.slice();
     m.platform = s.platform ?? '';
@@ -661,8 +683,8 @@ export struct SearchView {
     m.hasCoupon = s.hasCoupon;
     m.priceMinFen = s.priceMinFen;
     m.priceMaxFen = s.priceMaxFen;
-    m.cards = this.toCards(s.items, 'r', s.purchase);
-    m.fallbackCards = this.toCards(s.fallbackItems, 'f', s.purchase);
+    m.cards = this.toCards(s.items, m.cards, s.purchase);
+    m.fallbackCards = this.toCards(s.fallbackItems, m.fallbackCards, s.purchase);
     m.endReached = s.endReached;
     m.loadingMore = s.loadingMore;
     m.loadMoreFailed = s.loadMoreFailed;
@@ -811,7 +833,7 @@ export struct SearchView {
         return;
       }
       this.placement = snapshot;
-      this.placementCards = snapshot === null ? [] : this.toCards(snapshot.content.products, 'placement', this.purchase);
+      this.placementCards = snapshot === null ? [] : this.toCards(snapshot.content.products, [], this.purchase);
       this.layoutResults(true);
     });
   }

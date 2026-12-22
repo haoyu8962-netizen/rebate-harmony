@@ -52,6 +52,9 @@ export struct ShareImageViewer {
   @Param retryText: string = '';
   /** 当前这张选择圈的读屏说明（如「第 1 张分享」）；没选为空串。 */
   @Param orderHint: string = '';
+  /** 底部【保存这张】的字；空串不显示（网页看图不带保存）。 */
+  @Param saveText: string = '';
+  @Param saveEnabled: boolean = true;
   @Event onClose: () => void = () => {
   };
   @Event onIndexChange: (index: number) => void = (_i: number) => {
@@ -59,6 +62,8 @@ export struct ShareImageViewer {
   @Event onToggle: () => void = () => {
   };
   @Event onRetry: (index: number) => void = (_i: number) => {
+  };
+  @Event onSave: (index: number) => void = (_i: number) => {
   };
   private readonly swiper: SwiperController = new SwiperController();
   /** 状态栏避让区下沿（TYPE_SYSTEM topRect 的 top + height），vp；取不到为 0。 */
@@ -148,6 +153,26 @@ export struct ShareImageViewer {
   }
 
   @Builder
+  saveBar() {
+    Column() {
+      Button(this.saveText)
+        .fontColor(CouliColors.textInverse)
+        .backgroundColor(Color.Transparent)
+        .border({ width: CouliComponentMetrics.controlBorderWidth, color: CouliColors.textInverse })
+        .constraintSize({ minHeight: couliTouchTarget(), minWidth: couliTouchTarget() })
+        .enabled(this.saveEnabled && this.current().src.length > 0)
+        .focusBox(CouliFocus.box)
+        .id('share_viewer_save')
+        .onClick(() => {
+          this.onSave(ShareViewerLayout.currentIndex(this.items.length, this.index));
+        })
+    }
+    .width('100%')
+    .padding({ top: CouliSpacing.space2, bottom: CouliSpacing.space8 })
+    .backgroundColor(CouliColors.overlayScrim)
+  }
+
+  @Builder
   topBar() {
     // 第 3 轮 H2：外层铺底色并留出状态栏（至少 MIN_TOP_INSET），内层一行固定 48vp 高：【关闭】、k/N、选择圈。
     Column() {
@@ -200,6 +225,7 @@ export struct ShareImageViewer {
           .focusBox(CouliFocus.box)
           .id('share_viewer_badge')
           .visibility(this.selectable ? Visibility.Visible : Visibility.None)
+          .enabled(this.current().selected || this.current().src.length > 0)
           .onClick(() => {
             this.onToggle();
           })
@@ -249,6 +275,15 @@ export struct ShareImageViewer {
         .height('100%')
       }
       this.topBar()
+      if (this.saveText.length > 0) {
+        Column() {
+          this.saveBar()
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.End)
+        .hitTestBehavior(HitTestMode.Transparent)
+      }
     }
     .width('100%')
     .height('100%')

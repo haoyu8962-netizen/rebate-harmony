@@ -162,8 +162,18 @@ export class ShareSelection {
     return this.order.indexOf(index) + 1;
   }
 
-  allSelected(): boolean {
-    return this.total > 0 && this.order.length === this.total;
+  /** 能选的（已加载好的）图都已选上；一张都不能选时为 false。 */
+  allSelected(ready: (index: number) => boolean = (_i: number): boolean => true): boolean {
+    let any: boolean = false;
+    for (let i: number = 0; i < this.total; i++) {
+      if (ready(i)) {
+        any = true;
+        if (!this.isSelected(i)) {
+          return false;
+        }
+      }
+    }
+    return any;
   }
 
   /** 切换一格，返回切换后是否选中；下标越界不动、返回 false。 */
@@ -187,13 +197,18 @@ export class ShareSelection {
     }
   }
 
-  /** 全选：按网格顺序把没选的接在已选的后面（已选的序号不变）。 */
-  selectAll(): void {
+  /** 全选：按网格顺序把没选的接在已选的后面（已选的序号不变）；还没加载好的图不选。 */
+  selectAll(ready: (index: number) => boolean = (_i: number): boolean => true): void {
     for (let i: number = 0; i < this.total; i++) {
-      if (!this.isSelected(i)) {
+      if (!this.isSelected(i) && ready(i)) {
         this.order.push(i);
       }
     }
+  }
+
+  /** 取消全选。 */
+  clear(): void {
+    this.order = [];
   }
 
   /** 预览时允许与前一张或后一张交换位置。 */

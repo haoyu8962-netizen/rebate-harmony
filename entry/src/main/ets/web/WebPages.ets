@@ -11,6 +11,7 @@ import { WebDraftTexts } from './WebDraftTexts';
 import { ExternalWebConfig, ExternalWebView, TrustedWebConfig, TrustedWebView } from 'web';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppBridge } from './AppBridge';
+import { exitOwnInstance, OwnNavInstance } from '../wallet/WalletPages';
 
 /** RouteDestination 里的 url 参数（Router 已按 routes.json 与目标白名单校验）。 */
 export function destinationUrl(param: Object): string {
@@ -31,11 +32,13 @@ export struct AppWebPage {
   @Param route: string = 'WebPage';
   @Param fromForceUpdate: boolean = false;
   private config: TrustedWebConfig | null = null;
+  /** 网页随时可能要求关闭（nav.close）：只关自己这一页，被盖住时不弹掉上面的页。 */
+  private readonly own: OwnNavInstance = new OwnNavInstance();
   private readonly actions: NativeWebActions = new NativeWebActions();
 
   aboutToAppear(): void {
     this.config = AppBridge.trustedConfig(this.url, this.fromForceUpdate, (): void => {
-      this.queryNavigationInfo()?.pathStack.pop();
+      exitOwnInstance(this.own);
     });
     this.config.host.page = this.route;
     if (H5Route.matches(this.route)) {
@@ -102,6 +105,7 @@ export struct AppWebPage {
     }
     .hideTitleBar(true)
     .backgroundColor(CouliColors.backgroundCanvas)
+    .onReady((ctx: NavDestinationContext): void => this.own.ready(ctx))
     .onBackPressed((): boolean => this.actions.back() || (this.config !== null && this.config.systemBack()))
     // F-X-25：被别的页面压着时，切号清理的新 Web 可能等不到挂上——按延期处理，不判失败（D10-279 b）。
     .onShown((): void => {
@@ -125,10 +129,11 @@ export struct AppWebPage {
 export struct AppExternalPage {
   @Param options: ExternalPageOptions = new ExternalPageOptions('');
   private config: ExternalWebConfig | null = null;
+  private readonly own: OwnNavInstance = new OwnNavInstance();
 
   aboutToAppear(): void {
     this.config = AppBridge.externalConfig(this.options, (): void => {
-      this.queryNavigationInfo()?.pathStack.pop();
+      exitOwnInstance(this.own);
     });
   }
 
@@ -140,6 +145,7 @@ export struct AppExternalPage {
     }
     .hideTitleBar(true)
     .backgroundColor(CouliColors.backgroundCanvas)
+    .onReady((ctx: NavDestinationContext): void => this.own.ready(ctx))
     .onBackPressed((): boolean => this.config !== null && this.config.systemBack())
     // 共性 47：路由一确定出栈就同步撤销调用、停止加载（onWillDisappear 早于退场动画；只被盖住时不触发）。
     .onHidden((): void => this.config?.hooks.cancelProduct())

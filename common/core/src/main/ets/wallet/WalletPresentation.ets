@@ -390,6 +390,10 @@ export class SensitiveOutcome {
     out['nextSubmitNewKey'] = nextNew;
     if (textKey !== null) {
       out['textKey'] = textKey;
+      if (textKey === 'error.50001') {
+        // 通用错误的文案固定带追踪号；各分支回落到它时统一带上，否则显示成空括号。
+        out['showTrace6'] = true;
+      }
     }
     return out;
   }

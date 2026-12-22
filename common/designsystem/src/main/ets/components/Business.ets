@@ -199,6 +199,8 @@ export struct ShareOrderBadge {
    * 不盖住格子中部——点格子除圈附近外都打开大图（同 iOS 第 2 轮「命中区以圈心向格外溢出」）。false 时 48 命中区以圈心居中（预览顶栏）。
    */
   @Param outwardHit: boolean = false;
+  /** 图还没加载好时不能选：置灰，读屏同步为不可用。 */
+  @Param usable: boolean = true;
   @Event onTap: () => void = () => {
   };
 
@@ -228,6 +230,7 @@ export struct ShareOrderBadge {
     .accessibilityDescription(this.accessibilityHint)
     .accessibilitySelected(this.selected)
     .focusBox(CouliFocus.box)
+    .enabled(this.usable)
     .id(this.badgeId)
     .onClick(() => {
       this.onTap();
@@ -327,6 +330,7 @@ export struct ShareMaterialPicker {
                   accessibilityHint: index < this.orderHints.length ? this.orderHints[index] : '',
                   badgeId: 'share_material_badge_' + index,
                   outwardHit: true,
+                  usable: item.selected || item.imageSrc.length > 0,
                   onTap: () => {
                     this.onToggle(index, !item.selected);
                   }

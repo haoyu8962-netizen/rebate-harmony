@@ -26,6 +26,10 @@ export class DataCopies {
   static readonly SAVED: string = 'saved';
   static readonly CANCELLED: string = 'cancelled';
   static readonly FAILED: string = 'failed';
+  /** 本机与服务端时间相差不超过 5 分钟时不校准（ApiClient.serverNow），判断「生成时间」「链接时效」要留出这段误差。 */
+  private static readonly CLOCK_TOLERANCE: number = 300000;
+  /** 下载链接的时效（毫秒）。 */
+  private static readonly LINK_LIFE: number = 300000;
   @Trace phase: string = 'loading';
   @Trace downloading: string = '';
   @Trace items: DataCopyItem[] = [];
@@ -64,7 +68,7 @@ export class DataCopies {
       const generated = DataCopies.timestamp(row, 'generated_at');
       const expires = DataCopies.timestamp(row, 'expires_at');
       if (!id || id.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(id) || /\s/.test(id) || seen.has(id) ||
-        (status !== 'ready' && status !== 'delivered') || !generated || generated > now || expires <= now) {
+        (status !== 'ready' && status !== 'delivered') || !generated || generated > now + DataCopies.CLOCK_TOLERANCE || expires <= now) {
         continue;
       }
       seen.add(id);
@@ -77,7 +81,7 @@ export class DataCopies {
     const url = TradeJson.text(data, 'url');
     const until = DataCopies.timestamp(data, 'url_expires_at');
     if (!url || url.length > 2048 || !PublicPhotoUrl.allowed(url) || url.includes('#') || until <= now ||
-      until > copy.expires || until - now > 300000) {
+      until > copy.expires || until - now > DataCopies.LINK_LIFE + DataCopies.CLOCK_TOLERANCE) {
       return null;
     }
     return url;

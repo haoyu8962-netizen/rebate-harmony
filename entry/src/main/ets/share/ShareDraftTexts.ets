@@ -62,7 +62,13 @@ export class ShareDraftTexts {
     m.set('share.images.title', '商品图');
     m.set('share.images.count', '已选 {n} / {total}');
     m.set('share.images.select_all', '全选');
-    m.set('share.images.note', '图片来自平台商品信息；点图片看大图');
+    m.set('share.images.deselect_all', '取消全选');
+    m.set('share.images.hint', '图片来自平台商品信息；点图片看大图。圈里的数字是发出去的顺序');
+    m.set('share.images.hint_not_ready', '图片来自平台商品信息；点图片看大图。圈里的数字是发出去的顺序。还没加载好的图片暂时不能选');
+    m.set('share.saving', '保存中');
+    m.set('share.save_images.dedup_all', '所选图片已保存到相册，没有重复保存');
+    m.set('share.save_images.dedup_one', '这张图片已保存到相册，没有重复保存');
+    m.set('image_viewer.save_one', '保存这张');
     m.set('share.images.label', '商品图 {index}');
     m.set('share.images.poster', '含二维码');
     m.set('share.images.failed', '图片加载失败');

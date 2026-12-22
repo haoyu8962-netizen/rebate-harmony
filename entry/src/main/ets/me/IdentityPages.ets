@@ -79,7 +79,8 @@ export function ownCopies(identity: string, saver: DataCopySaver | null = null):
   const scope = client.captureScope();
   const current = (): boolean => client === AppNetwork.client && client.scopeValid(scope) &&
     identity === AppMe.scopeKey() && AppMe.level() === MeLevel.MEMBER && AppMe.routeAvailable('DataCopy');
-  return current() ? new DataCopies(new ApiClientSearchPort(client), current, saver) : null;
+  return current() ? new DataCopies(new ApiClientSearchPort(client), current, saver,
+    (): number => client.serverNow()) : null;
 }
 
 @ComponentV2

@@ -93,6 +93,8 @@ export class ProductShareController {
   /** 本页实际交给网络层的每次请求所用的幂等键（按发出先后；诊断与单测用）。 */
   readonly sentKeys: string[] = [];
   selection: ShareSelection = new ShareSelection(0);
+  /** 这张图是否已加载好（页面按取图器给）：没加载好的不能选（BR-TEXT-14 分享编辑·选图区）。 */
+  imageReady: (index: number) => boolean = (_i: number): boolean => true;
   copy: ShareCopyState | null = null;
   /** 大图预览（F4）：打开与否、当前第几张（素材下标）。 */
   previewOpen: boolean = false;
@@ -271,7 +273,7 @@ export class ProductShareController {
   // ---------------------------------------------------------------- 选图（F5）
 
   toggleImage(index: number): boolean {
-    if (!this.content()) {
+    if (!this.content() || (!this.selection.isSelected(index) && !this.imageReady(index))) {
       return false;
     }
     this.recipient = null;
@@ -285,7 +287,16 @@ export class ProductShareController {
       return;
     }
     this.recipient = null;
-    this.selection.selectAll();
+    this.selection.selectAll(this.imageReady);
+    this.emit();
+  }
+
+  deselectAll(): void {
+    if (!this.content()) {
+      return;
+    }
+    this.recipient = null;
+    this.selection.clear();
     this.emit();
   }
 

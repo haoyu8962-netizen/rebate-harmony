@@ -28,7 +28,12 @@ export class ProductShareKeys {
   static readonly IMAGES_TITLE: string = 'share.images.title';
   static readonly IMAGES_COUNT: string = 'share.images.count';
   static readonly SELECT_ALL: string = 'share.images.select_all';
-  static readonly IMAGES_NOTE: string = 'share.images.note';
+  static readonly DESELECT_ALL: string = 'share.images.deselect_all';
+  static readonly IMAGES_HINT: string = 'share.images.hint';
+  static readonly IMAGES_HINT_NOT_READY: string = 'share.images.hint_not_ready';
+  static readonly SAVE: string = 'share.save_images';
+  static readonly SAVING: string = 'share.saving';
+  static readonly SAVE_ONE: string = 'image_viewer.save_one';
   static readonly IMAGE_LABEL: string = 'share.images.label';
   static readonly POSTER_LABEL: string = 'share.images.poster';
   static readonly IMAGE_FAILED: string = 'share.images.failed';
@@ -83,9 +88,10 @@ export class ProductShareConfig {
   /** 复制（文字由页面给）：只复制口令 / 链接、复制文案、口令卡【复制】。 */
   onCopy: (text: string, tokenOnly: boolean) => void = (_t: string, _token: boolean) => {
   };
-  /** 【分享】：交给系统分享（载荷只读，取消面板后页面不变）。 */
-  onSave: ((loader: ShareImageLoader, selection: number[]) => Promise<void>) | null = null;
+  /** 【保存图片】【保存这张】（single）：已存过的不重复存，由 entry 判断并提示。 */
+  onSave: ((loader: ShareImageLoader, selection: number[], single: boolean) => Promise<void>) | null = null;
   cancelSave: () => void = (): void => {};
+  /** 【分享】：交给系统分享（载荷只读，取消面板后页面不变）。 */
   onShare: (payload: ShareHandoffPayload, loader: ShareImageLoader | null) => void =
     (_p: ShareHandoffPayload, _l: ShareImageLoader | null) => {
     };
@@ -113,6 +119,8 @@ export class ProductShareModel {
   @Trace countText: string = '';
   @Trace selectionCount: number = 0;
   @Trace allSelected: boolean = false;
+  @Trace imagesReady: boolean = true;
+  @Trace anyReady: boolean = false;
   @Trace fullText: string = '';
   @Trace tailText: string = '';
   @Trace edited: boolean = false;
@@ -156,6 +164,7 @@ export struct ProductShareView {
     this.config.controller.onChange = (): void => {
       this.sync();
     };
+    this.config.controller.imageReady = (index: number): boolean => this.imageReady(index);
     this.sync();
     this.config.controller.start();
   }
@@ -225,6 +234,10 @@ export struct ProductShareView {
     return this.config.uriOf(loader.path(index));
   }
 
+  private imageReady(index: number): boolean {
+    return this.loader?.status(index) === ShareImageStatus.READY;
+  }
+
   private imageFailed(index: number): boolean {
     const loader: ShareImageLoader | null = this.loader;
     return loader === null || loader.status(index) === ShareImageStatus.FAILED;
@@ -263,11 +276,13 @@ export struct ProductShareView {
     const items: ShareMaterial[] = [];
     const hints: string[] = [];
     const viewer: ShareViewerItem[] = [];
+    let ready: number = 0;
     for (let i: number = 0; i < total; i++) {
       const label: string = this.imageLabel(materials, i);
       const order: number = c.selection.orderOf(i);
       const src: string = this.imageSrc(i);
       const failed: boolean = this.imageFailed(i);
+      ready += this.imageReady(i) ? 1 : 0;
       items.push(new ShareMaterial(label, materials.isPoster(i), order > 0, src, order, failed));
       hints.push(this.orderHint(order));
       viewer.push(new ShareViewerItem(src, failed, order > 0, order, label));
@@ -282,7 +297,9 @@ export struct ProductShareView {
     countVars.set('n', String(c.selection.count));
     countVars.set('total', String(total));
     m.countText = this.config.texts.format(ProductShareKeys.IMAGES_COUNT, countVars);
-    m.allSelected = c.selection.allSelected() || total === 0;
+    m.imagesReady = ready === total;
+    m.anyReady = ready > 0;
+    m.allSelected = c.selection.allSelected((i: number): boolean => this.imageReady(i));
     m.selectionCount = c.selection.count;
     m.editing = c.editing;
     m.actionsEnabled = c.actionsEnabled();
@@ -515,21 +532,17 @@ export struct ProductShareView {
     .id('share_summary')
   }
 
-  private async saveImages(): Promise<void> {
-    if (this.saving) {
-      this.config.cancelSave();
-      return;
-    }
+  /** 选择在点下的一刻固定；single 为大图里的【保存这张】。 */
+  private async saveImages(selection: number[], single: boolean): Promise<void> {
     const action = this.config.onSave;
     const loader = this.loader;
-    const selection = this.config.controller.selection.ordered();
-    if (action === null || loader === null || selection.length === 0 || !this.config.controller.actionsEnabled()) {
+    if (this.saving || action === null || loader === null || selection.length === 0 || !this.config.controller.actionsEnabled()) {
       return;
     }
     const revision = ++this.saveRevision;
     this.saving = true;
     try {
-      await action(loader, selection);
+      await action(loader, selection, single);
     } finally {
       if (this.saveRevision === revision) {
         this.saving = false;
@@ -548,10 +561,17 @@ export struct ProductShareView {
           .id('share_images_count')
         Blank()
         CouliButton({
-          text: this.t(ProductShareKeys.SELECT_ALL), variant: CouliButtonVariant.TEXT, buttonSize: CouliButtonSize.COMPACT,
-          disabled: this.model.allSelected || this.saving,
+          text: this.t(this.model.allSelected ? ProductShareKeys.DESELECT_ALL : ProductShareKeys.SELECT_ALL),
+          variant: CouliButtonVariant.TEXT, buttonSize: CouliButtonSize.COMPACT,
+          disabled: !this.model.anyReady || this.saving,
           buttonId: 'share_select_all',
-          onTap: () => this.config.controller.selectAll()
+          onTap: () => {
+            if (this.model.allSelected) {
+              this.config.controller.deselectAll();
+            } else {
+              this.config.controller.selectAll();
+            }
+          }
         })
       }
       .width('100%')
@@ -577,14 +597,17 @@ export struct ProductShareView {
         .enabled(!this.saving)
         if (this.config.onSave !== null) {
           CouliButton({
-            text: this.t(this.saving ? 'share.cancel' : 'share.save_images'),
+            text: this.t(this.saving ? ProductShareKeys.SAVING : ProductShareKeys.SAVE),
             variant: CouliButtonVariant.SECONDARY, fullWidth: true,
-            disabled: !this.saving && (!this.model.actionsEnabled || this.model.selectionCount === 0),
-            buttonId: 'share_save_images', onTap: () => { this.saveImages(); }
+            disabled: this.saving || !this.model.actionsEnabled || this.model.selectionCount === 0,
+            buttonId: 'share_save_images',
+            onTap: () => {
+              this.saveImages(this.config.controller.selection.ordered(), false);
+            }
           })
         }
       }
-      Text(this.t(ProductShareKeys.IMAGES_NOTE))
+      Text(this.t(this.model.imagesReady ? ProductShareKeys.IMAGES_HINT : ProductShareKeys.IMAGES_HINT_NOT_READY))
         .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
     }
     .alignItems(HorizontalAlign.Start)
@@ -864,6 +887,12 @@ export struct ProductShareView {
       failedText: this.t(ProductShareKeys.IMAGE_FAILED),
       retryText: this.t(ProductShareKeys.RETRY),
       orderHint: this.model.viewerOrderHint,
+      saveText: this.config.onSave === null ? '' :
+        this.t(this.saving ? ProductShareKeys.SAVING : ProductShareKeys.SAVE_ONE),
+      saveEnabled: !this.saving && this.model.actionsEnabled,
+      onSave: (index: number) => {
+        this.saveImages([index], true);
+      },
       onClose: () => this.config.controller.closePreview(),
       onIndexChange: (index: number) => this.config.controller.previewMoved(index),
       onToggle: () => {

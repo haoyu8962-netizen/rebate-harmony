@@ -15,7 +15,7 @@ export class H5Screen {
     'for(var n=el.firstChild;n;n=n.nextSibling){if(++count>4096)throw 0;' +
     'if(n.nodeType===3&&visible&&(n.nodeValue||"").trim().length>0)return true;' +
     'if(n.nodeType===1&&shown(n,depth+1))return true;}return false;}' +
-    'for(var e=root.firstElementChild;e;e=e.nextElementSibling){if(shown(e,0))return 1;}return 0;' +
+    'return shown(root,0)?1:0;' +
     '}catch(err){return 2;}})()';
 
   private job: number = -1;

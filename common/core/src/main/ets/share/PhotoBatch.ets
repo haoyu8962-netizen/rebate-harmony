@@ -62,6 +62,30 @@ export class PhotoSummary {
   }
 }
 
+/** 这一次进页已存进相册的图（BR-TEXT-14 分享面板·保存图片）：只记存成功的，离开分享页随页面一起丢弃。 */
+export class SavedPhotos {
+  private readonly urls: Set<string> = new Set<string>();
+
+  /** 所选里还没存过的下标，顺序不变；同一张图在素材里出现两次时只留第一次。 */
+  pending(all: string[], selection: number[]): number[] {
+    const seen: Set<string> = new Set<string>(this.urls);
+    return selection.filter((index: number): boolean => {
+      const fresh: boolean = !seen.has(all[index]);
+      seen.add(all[index]);
+      return fresh;
+    });
+  }
+
+  /** chosen 与 summary.items 的 index 一一对应。 */
+  record(chosen: string[], summary: PhotoSummary): void {
+    for (const item of summary.items) {
+      if (item.status === 'saved' && item.index < chosen.length) {
+        this.urls.add(chosen[item.index]);
+      }
+    }
+  }
+}
+
 export interface PhotoBatchPort {
   prepare(index: number, valid: () => boolean): Promise<PhotoAsset>;
   confirm(assets: PhotoAsset[]): Promise<string[]>;

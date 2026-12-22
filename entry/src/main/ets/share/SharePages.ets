@@ -1,6 +1,6 @@
 import { AlbumSaver } from './PhotoLibrary';
 import { common } from '@kit.AbilityKit';
-import { RouteDestination, ShareHandoffPayload, ShareImageLoader } from 'core';
+import { RouteDestination, SavedPhotos, ShareHandoffPayload, ShareImageLoader } from 'core';
 import { CouliColors, CouliToast } from 'designsystem';
 import { ProductShareKeys, ProductShareView } from 'product';
 import { AppMe } from '../me/AppMe';
@@ -19,6 +19,7 @@ import { ShareDraftTexts } from './ShareDraftTexts';
 export struct AppProductSharePage {
   @Param param: Object = new RouteDestination(PRODUCT_SHARE_ROUTE);
   private readonly album = new AlbumSaver();
+  private readonly savedPhotos = new SavedPhotos();
   private binding: SharePageBinding | null = null;
   private off: (() => void) | null = null;
 
@@ -46,18 +47,27 @@ export struct AppProductSharePage {
       }
     };
     binding.config.cancelSave = (): void => this.album.cancel();
-    binding.config.onSave = async (loader: ShareImageLoader, selection: number[]): Promise<void> => {
+    binding.config.onSave = async (loader: ShareImageLoader, selected: number[], single: boolean): Promise<void> => {
       const ability = this.abilityContext();
       const source = binding.controller.snapshot.materials;
       if (ability === null || source === null || !canHandOff()) {
         return;
       }
       const urls = source.materialUrls();
+      const selection = this.savedPhotos.pending(urls, selected);
+      if (selection.length === 0) {
+        CouliToast.show(this.getUIContext(),
+          ShareDraftTexts.text(single ? 'share.save_images.dedup_one' : 'share.save_images.dedup_all'));
+        return;
+      }
       const chosen = selection.map((i: number): string => urls[i]);
       const valid = (): boolean => this.binding === binding && binding.controller.snapshot.materials === source
         && canHandOff();
       try {
         const summary = await this.album.save(ability, chosen, valid, loader, selection);
+        if (summary !== null) {
+          this.savedPhotos.record(chosen, summary);
+        }
         if (valid() && summary !== null) {
           binding.controller.activity?.saved(summary);
         }
