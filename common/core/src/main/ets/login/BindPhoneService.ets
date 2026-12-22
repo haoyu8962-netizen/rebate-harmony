@@ -1064,7 +1064,8 @@ export class BindPhoneService {
       return new SendCodeOutcome(countdown.stateRaw, countdown.countdownSec, mapped.textKey ?? effect.textKey,
         effect.fields.length > 0 ? effect.fields[0] : null, normalized, result.trace6);
     }
-    if (issued !== this.serial || result.outcome === ApiOutcome.LOCAL_REJECT) {
+    if (issued !== this.serial || (result.outcome === ApiOutcome.LOCAL_REJECT
+      && result.localRejectReason !== LocalRejectReason.DEVICE_NOT_READY)) {
       return new SendCodeOutcome(BindOutcome.STALE, 0, null, null, null);
     }
     return new SendCodeOutcome('network_error', 0, 'error.50001', null, normalized, result.trace6);

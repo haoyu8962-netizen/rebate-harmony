@@ -224,6 +224,28 @@ export default function app05bReviewR1Test() {
       expect(feedback.descKey).assertNull();
     });
 
+    // 设备还没注册成功（首次打开时断网，退避重试中）：请求没发出，三个入口都要有提示，不能点了没反应。
+    it('device_not_ready_is_told_to_the_user_on_every_login_entry', 0, async () => {
+      const guest: OAuthFixture = new OAuthFixture();
+      guest.rig.credentials.device = null;
+      guest.rig.credentials.secret = null;
+      const sent: SendCodeOutcome = await guest.service.sendCode('13800138000');
+      expect(sent.stateRaw).assertEqual('service_error');
+      expect(sent.textKey).assertEqual('error.50001');
+      expect(guest.rig.server.count('/v1/auth/sms-codes')).assertEqual(0);
+      const wechat: OAuthLoginOutcome = await loginWechat(guest, 'code-device');
+      expect(AuthFeedback.ofOAuth(wechat).kind).assertEqual(AuthFeedback.TOAST);
+      expect(wechat.textKey).assertEqual('error.50001');
+      expect(guest.rig.server.count('/v1/auth/login/wechat')).assertEqual(0);
+      const member: OAuthFixture = new OAuthFixture(OAuthFixture.session('user-1'));
+      member.rig.credentials.device = null;
+      member.rig.credentials.secret = null;
+      const bind: SendCodeOutcome = await member.bind.sendCode('13800138000');
+      expect(AuthFeedback.ofBindSend(bind).kind).assertEqual(AuthFeedback.TOAST);
+      expect(bind.textKey).assertEqual('error.50001');
+      expect(member.rig.server.count('/v1/auth/sms-codes')).assertEqual(0);
+    });
+
     // ---------------------------------------------------------------- R1-06 字段错误落到字段（播报 + 焦点）
     it('r1_06_code_and_phone_errors_map_to_field_feedback', 0, async () => {
       const f: OAuthFixture = new OAuthFixture(OAuthFixture.session('user-1'));

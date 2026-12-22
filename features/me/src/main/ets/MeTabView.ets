@@ -5,7 +5,7 @@ import {
 } from 'core';
 import {
   CouliAnnounce, CouliButton, CouliButtonVariant, CouliColors, CouliFocus, CouliFontScale, CouliFontWeight, CouliFormat, CouliInteraction,
-  CouliLayout, CouliRadius, CouliShadow, CouliSpacing, CouliTextModifier, CouliToast, CouliTypography, ErrorState, PriceTerms
+  CouliLayout, CouliRadius, CouliShadow, CouliSpacing, CouliTextModifier, CouliToast, CouliTypography, ErrorState, PriceTerms, couliCardArt
 } from 'designsystem';
 import { BrandMark } from 'designsystem/Brand';
 import { Bound, DraftMeTexts, MeMaskUi, MeNoticeBar, MeTexts } from './MeKit';
@@ -846,8 +846,7 @@ export struct MeTabView {
       bottom: CouliSpacing.space4 })
     .borderRadius(CouliRadius.panel)
     .backgroundColor(CouliColors.brandPrimary)
-    .backgroundImage($r('app.media.' + 'me_balance_arcs'), ImageRepeat.NoRepeat)
-    .backgroundImageSize({ width: '100%', height: '100%' })
+    .background(couliCardArt($r('app.media.' + 'me_balance_arcs'), CouliRadius.panel))
     .shadow(CouliShadow.card)
     .alignItems(HorizontalAlign.Start)
   }

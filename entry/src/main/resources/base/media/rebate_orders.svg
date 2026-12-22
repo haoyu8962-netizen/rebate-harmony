@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 112">
   <defs>
-    <linearGradient id="paper" x1="0" y1="0" x2=".64" y2="1"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#c1e7ff"/></linearGradient>
-    <linearGradient id="time" x1="0" y1="0" x2=".55" y2="1"><stop stop-color="#ffe399"/><stop offset="1" stop-color="#ed9126"/></linearGradient>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="64%" y2="100%"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#c1e7ff"/></linearGradient>
+    <linearGradient id="time" x1="0%" y1="0%" x2="55%" y2="100%"><stop offset="0%" stop-color="#ffe399"/><stop offset="100%" stop-color="#ed9126"/></linearGradient>
   </defs>
   <path d="m12 21 2 6 6 2-6 2-2 6-2-6-6-2 6-2z M114 14l3 8 8 3-8 3-3 8-3-8-8-3 8-3z" fill="#ffdf91"/>
   <g transform="rotate(-9 64 57)">

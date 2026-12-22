@@ -19,6 +19,7 @@ export class BindPhoneKeys {
   static readonly TITLE: string = 'invite.bind_phone_guide.title';
   static readonly NOTE: string = 'invite.bind_phone_guide.body';
   static readonly BACK: string = 'login.back';
+  static readonly SKIP: string = 'invite.post_login.skip';
   static readonly PHONE_LABEL: string = 'login.phone.label';
   static readonly PHONE_PREFIX: string = 'login.phone.prefix';
   static readonly PHONE_PLACEHOLDER: string = 'login.phone.placeholder';
@@ -48,6 +49,8 @@ export class BindPhonePageConfig {
   /** 当前第三方登录方式的显示名（error.30411.mergeable 的 {provider_name}）；不知道时用草稿「当前登录方式」由 fallback 处理。 */
   providerName: string = '';
   clock: () => number = () => Date.now();
+  /** 第三方新号登录后自动进入（BR-INV-03 细则 ①）：右上给【跳过】，去向同返回。 */
+  skippable: boolean = false;
   /** 返回 / 关闭本页。 */
   onClose: () => void = () => {
   };
@@ -928,7 +931,16 @@ export struct BindPhoneView {
         .focusable(true)
         .id(ID_TITLE)
         .onAppear(() => CouliFocusReturn.accessibilityFocus(this.getUIContext(), ID_TITLE))
-      Row().width(CouliInteraction.minTouchTarget).height(CouliInteraction.minTouchTarget)
+      if (this.config.skippable) {
+        CouliButton({
+          text: this.t(BindPhoneKeys.SKIP),
+          variant: CouliButtonVariant.TEXT,
+          buttonId: 'bind_phone_skip',
+          onTap: () => this.config.onClose()
+        })
+      } else {
+        Row().width(CouliInteraction.minTouchTarget).height(CouliInteraction.minTouchTarget)
+      }
     }
     .width('100%')
     .padding({ left: CouliSpacing.space1, right: CouliSpacing.space1 })

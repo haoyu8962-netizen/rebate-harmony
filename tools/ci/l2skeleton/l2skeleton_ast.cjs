@@ -43,7 +43,9 @@ const INDEX_NEW = ['SkeletonOrderCard', 'SkeletonWalletCard', 'SkeletonHost', 'S
 const INDEX_D10_1668 = ['couliSymbol', 'CouliGlyphTap'];
 // FU-LOGIN-KEYBOARD-AVOID（编排 D10-2460 批，#24 只增）：登录页键盘避让，designsystem 多导出这两个名字。
 const INDEX_D10_2378 = ['keyboardRevealOffset', 'KeyboardRevealInput'];
-const INDEX_OPTIONAL = ['SkeletonPhase', 'SkeletonClock', 'shimmerEnabled'].concat(INDEX_D10_1668).concat(INDEX_D10_2378);
+// 卡面底图（只增）：backgroundImage 不画 SVG，首页与「我的」的卡片改用这个构件铺底。
+const INDEX_CARD_ART = ['couliCardArt'];
+const INDEX_OPTIONAL = ['SkeletonPhase', 'SkeletonClock', 'shimmerEnabled'].concat(INDEX_D10_1668).concat(INDEX_D10_2378).concat(INDEX_CARD_ART);
 const LOGIC_NEW = ['SkeletonGate', 'SkeletonPhase', 'SkeletonClock', 'shimmerEnabled'];
 const V1 = ['Component', 'State', 'Prop', 'Link', 'Provide', 'Consume', 'ObjectLink', 'Observed', 'Watch', 'StorageLink', 'StorageProp',
   'LocalStorageLink', 'LocalStorageProp', 'Track'];

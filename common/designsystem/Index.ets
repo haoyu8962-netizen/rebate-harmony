@@ -107,4 +107,5 @@ export { CouliCard, CouliCardKind } from './src/main/ets/components/CouliCard';
 
 // FU-HM-ROOTSHOWN-CHAIN ②（D10-1668）：可点图标的不带子组件写法（SymbolGlyph 叶子，设备上可获焦）。
 export { couliSymbol } from './src/main/ets/components/CouliIcon';
+export { couliCardArt } from './src/main/ets/components/CardArt';
 export { CouliGlyphTap } from './src/main/ets/components/CouliGlyphTap';

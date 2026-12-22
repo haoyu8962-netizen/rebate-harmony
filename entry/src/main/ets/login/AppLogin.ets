@@ -551,6 +551,7 @@ export class AppLogin {
     }
     const config: BindPhonePageConfig = new BindPhonePageConfig(service, this.texts);
     config.providerName = LoginDraftTexts.text('login.provider.' + this.lastProvider);
+    config.skippable = this.guideHolding;
     // F-HM-31：onClose（只退出本实例 + 恢复暂缓）、onRecheckBound 与 R3-03 的 onBound（出栈本实例 + 恢复待办）都由 AppBindPhonePage
     // 按本页导航实例接上，不按路由名移除。
     config.recheck = (form: BindPhoneForm): void => this.recheckPhoneBinding(form, config);

@@ -1027,6 +1027,10 @@ export class LoginService {
         // 登录响应缺令牌或令牌没能保存：不算登录成功（lessons 40、APP-03b 19）。
         return new LoginOutcome('service_error', LoginService.GENERIC_KEY);
       }
+      if (reason === LocalRejectReason.DEVICE_NOT_READY) {
+        // 首次打开时断网等原因设备还没注册成功（退避重试中）：请求没发出，按通用错误提示（与安卓一致），不能点了没反应。
+        return new LoginOutcome('service_error', LoginService.GENERIC_KEY);
+      }
       // 隐私、环境、会话世代在等待中变了（call_cancelled / session_changed 等）：本次作废，页面不提示。
       return new LoginOutcome(LoginOutcome.STALE);
     }

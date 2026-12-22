@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 172" fill="none">
 <defs>
- <linearGradient id="paper" x1="13%" y1="1%" x2="55%" y2="97%"><stop stop-color="#fff"/><stop offset="1" stop-color="#c3eee1"/></linearGradient>
- <linearGradient id="coin" x1="14%" y1="18%" x2="84%" y2="86%"><stop stop-color="#fff2a7"/><stop offset=".42" stop-color="#ffcb54"/><stop offset="1" stop-color="#ff9628"/></linearGradient>
- <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffa631"/><stop offset=".5" stop-color="#ffe395"/><stop offset="1" stop-color="#df6911"/></linearGradient>
- <linearGradient id="fold" x1=".25" y1="0" x2=".73" y2="1"><stop stop-color="#80d9bd"/><stop offset="1" stop-color="#20876c"/></linearGradient>
+ <linearGradient id="paper" x1="13%" y1="1%" x2="55%" y2="97%"><stop offset="0%" stop-color="#fff"/><stop offset="100%" stop-color="#c3eee1"/></linearGradient>
+ <linearGradient id="coin" x1="14%" y1="18%" x2="84%" y2="86%"><stop offset="0%" stop-color="#fff2a7"/><stop offset="42%" stop-color="#ffcb54"/><stop offset="100%" stop-color="#ff9628"/></linearGradient>
+ <linearGradient id="edge" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#ffa631"/><stop offset="50%" stop-color="#ffe395"/><stop offset="100%" stop-color="#df6911"/></linearGradient>
+ <linearGradient id="fold" x1="25%" y1="0%" x2="73%" y2="100%"><stop offset="0%" stop-color="#80d9bd"/><stop offset="100%" stop-color="#20876c"/></linearGradient>
 </defs>
 <g transform="rotate(13 109 87)">
  <path d="M56 31q-5-15 13-15h67q13 0 13 14v106l-9-6-9 6-9-6-9 6-9-6-9 6-9-6-9 6-9-6-9 6V31Z" fill="#064d45" opacity=".31" transform="translate(0 8)"/>

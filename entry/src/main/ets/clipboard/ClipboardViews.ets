@@ -3,6 +3,7 @@ import {
   ClipboardNotice, ClipboardPromptBar, CouliColors, CouliLayout, CouliSheetPanel, CouliSpacing, CouliTextModifier,
   CouliTypography, PasteEntry, PasteEntryStyle, ProductCard, ProductCardData, ProductCardVariant
 } from 'designsystem';
+import { HomeActions } from 'home';
 import { SearchPasteUi } from 'search';
 import { AppClipboard, ClipboardCardRow, ClipboardUiModel } from './AppClipboard';
 import { PromotionEntries } from '../share/PromotionEntries';
@@ -12,6 +13,7 @@ import { AppRouting } from '../routing/AppRouting';
 import { ClipboardDraftTexts } from './ClipboardDraftTexts';
 
 const HOME_ENTRY: string = 'home';
+const HOME_NOTICE_ID: string = 'home_clipboard_notice';
 const SEARCH_ENTRY: string = 'search_typing';
 /** 系统分享提示条（ClipboardPromptView.KIND_SHARE）。 */
 const SHARE_KIND: string = 'share';
@@ -247,13 +249,27 @@ export struct HomeClipboardPaste {
     ClipboardCardListSheet({ systemHandle: true })
   }
 
+  @Monitor('model.promptId')
+  revealPrompt(): void {
+    if (this.model.promptId > 0 && this.model.promptEntry === HOME_ENTRY) {
+      HomeActions.revealClipboard('');
+    }
+  }
+
+  @Monitor('model.resultSerial')
+  revealNotice(): void {
+    if (this.model.noticeFor(HOME_ENTRY)) {
+      HomeActions.revealClipboard(HOME_NOTICE_ID);
+    }
+  }
+
   build() {
     Column({ space: CouliSpacing.space3 }) {
       RebatePlatforms()
       RebateDeck()
       PromotionEntries()
       if (this.model.noticeFor(HOME_ENTRY)) {
-        resultNotice(this.model, 'home_clipboard_notice')
+        resultNotice(this.model, HOME_NOTICE_ID)
       }
     }
     .width('100%')

@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 356 186" preserveAspectRatio="none">
   <defs>
-    <linearGradient id="front" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#80270f"/><stop offset="1" stop-color="#ad3914"/></linearGradient>
-    <linearGradient id="shine" x1=".46" y1=".9" x2="1" y2="0"><stop stop-color="#80270f" stop-opacity="0"/><stop offset=".5" stop-color="#d84918" stop-opacity=".22"/><stop offset="1" stop-color="#f28b44"/></linearGradient>
-    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#123450"/><stop offset="1" stop-color="#225281"/></linearGradient>
+    <linearGradient id="front" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#80270f"/><stop offset="100%" stop-color="#ad3914"/></linearGradient>
+    <linearGradient id="shine" x1="46%" y1="90%" x2="100%" y2="0%"><stop offset="0%" stop-color="#80270f" stop-opacity="0"/><stop offset="50%" stop-color="#d84918" stop-opacity=".22"/><stop offset="100%" stop-color="#f28b44"/></linearGradient>
+    <linearGradient id="edge" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#123450"/><stop offset="100%" stop-color="#225281"/></linearGradient>
     <clipPath id="face"><rect x="14" width="328" height="168" rx="22"/></clipPath>
   </defs>
   <rect x="4" y="26" width="276" height="144" rx="20" transform="rotate(-5 142 98)" fill="url(#edge)"/>

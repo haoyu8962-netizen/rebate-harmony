@@ -4,6 +4,7 @@ import { CouliFontWeight, CouliTypography } from '../CouliTypography';
 import { PlatformBadge } from './Basics';
 import { CouliIcon, couliSymbol } from './CouliIcon';
 import { CouliTextModifier } from './CouliText';
+import { couliCardArt } from './CardArt';
 import { CouliFixedTap } from '../logic/CouliFixedTap';
 import { LARGE_TEXT_SCALE } from '../logic/TextScale';
 import { CouliFontScale } from './FontScale';
@@ -178,8 +179,7 @@ export struct PasteEntry {
     .constraintSize({ minHeight: PASTE_CARD_MIN_HEIGHT })
     .justifyContent(FlexAlign.SpaceBetween)
     .padding({ left: '9%', right: '9%', top: CouliSpacing.space3, bottom: CouliSpacing.space8 })
-    .backgroundImage($r('app.media.' + 'rebate_deck'), ImageRepeat.NoRepeat)
-    .backgroundImageSize({ width: '100%', height: '100%' })
+    .background(couliCardArt($r('app.media.rebate_deck')))
     .id(this.entryId)
     .onAreaChange((_old: Area, now: Area) => {
       this.cardWidth = now.width as number;

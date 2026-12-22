@@ -1,7 +1,7 @@
 import { ClipboardController, ConfigStore, HomeDraftTexts, MeLevel } from 'core';
 import {
   CouliColors, CouliFocus, CouliFontScale, CouliFontWeight, CouliIcon, CouliInteraction, CouliRadius,
-  CouliSpacing, CouliTextModifier, CouliTypography, PasteEntry, PasteEntryStyle
+  CouliSpacing, CouliTextModifier, CouliTypography, PasteEntry, PasteEntryStyle, couliCardArt
 } from 'designsystem';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppClipboard, ClipboardUiModel } from '../clipboard/AppClipboard';
@@ -198,8 +198,7 @@ export struct RebateDeck {
     .constraintSize({ minHeight: 186 })
     .justifyContent(FlexAlign.SpaceBetween)
     .padding({ left: '9%', right: '9%', top: CouliSpacing.space3, bottom: CouliSpacing.space8 })
-    .backgroundImage(route === 'Help' ? $r('app.media.deck_guide') : $r('app.media.deck_orders'), ImageRepeat.NoRepeat)
-    .backgroundImageSize({ width: '100%', height: '100%' })
+    .background(couliCardArt(route === 'Help' ? $r('app.media.deck_guide') : $r('app.media.deck_orders')))
     .id('home_deck_' + route)
     .accessibilityGroup(true)
     .accessibilityRole(AccessibilityRoleType.BUTTON)

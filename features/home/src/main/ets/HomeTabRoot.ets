@@ -14,6 +14,8 @@ import {
 } from './HomeCards';
 import { HomeScreenModel, HomeScreenPort } from './HomeScreenModel';
 
+/** 结果卡插入后等一次布局再量位置。 */
+const REVEAL_DELAY_MS: number = 100;
 /** 胶囊左侧图标与占位提示的间隔，操作标签与搜索入口共用一次点击与读屏。 */
 const SEARCH_ICON_GAP: number = 6;
 /** 搜索占位最多显示的行数（评审 r1 R1-03；三端口径见交回「评审 r1 修复」）。 */
@@ -141,6 +143,9 @@ export class HomeActions {
   };
   static clipboardPrompt: WrappedBuilder<[]> | null = null;
   static clipboardPaste: WrappedBuilder<[]> | null = null;
+  /** 点「粘贴」后把结果滚进可视区：传结果卡 id；提示条在列表最前，传空串滚到顶。 */
+  static revealClipboard: (noticeId: string) => void = (_noticeId: string) => {
+  };
   static model: HomeScreenModel = new HomeScreenModel();
   static basicNotice: WrappedBuilder<[]> | null = null;
   static footer: WrappedBuilder<[]> | null = null;
@@ -486,10 +491,36 @@ export struct HomeTabRoot {
 
   aboutToAppear(): void {
     this.syncPopupDialog();
+    HomeActions.revealClipboard = (noticeId: string): void => this.revealClipboard(noticeId);
     this.unsubscribeAskAi = AgentEntryVisibility.shared.subscribe((visible: boolean): void => {
       this.askAiVisible = visible;
     });
     this.askAiVisible = AgentEntryVisibility.shared.refresh();
+  }
+
+  /** 新首页的查返利卡在首屏中下部，大字号或会员入口多时结果会落在屏外。等这一帧布局完再量，已完整可见时不动。 */
+  private revealClipboard(noticeId: string): void {
+    if (noticeId.length === 0) {
+      this.scroller.scrollEdge(Edge.Top);
+      return;
+    }
+    setTimeout(() => {
+      try {
+        const ui: UIContext = this.getUIContext();
+        const notice = ui.getComponentUtils().getRectangleById(noticeId);
+        const list = ui.getComponentUtils().getRectangleById('home_list');
+        const below: number = notice.windowOffset.y + notice.size.height - list.windowOffset.y - list.size.height;
+        // 比可视区还高时只滚到它的顶边。
+        const delta: number = Math.min(below, notice.windowOffset.y - list.windowOffset.y);
+        if (notice.size.height > 0 && delta > 0) {
+          this.scroller.scrollTo({
+            xOffset: 0, yOffset: this.scroller.currentOffset().yOffset + ui.px2vp(delta) + CouliSpacing.space3, animation: true
+          });
+        }
+      } catch (_) {
+        // 结果已被清掉或首页已离开：不滚。
+      }
+    }, REVEAL_DELAY_MS);
   }
 
   aboutToDisappear(): void {
