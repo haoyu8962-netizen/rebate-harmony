@@ -14,13 +14,14 @@
   M2 EntryAbility 的 uri scheme 集合与预期一致（多了、少了都报；鸿蒙不声明 http / https，CAP-X-03 前）
   M3 querySchemes 与预期一致、没有重复，不超过 50 项
   M4 dependencies：--sdk 时恰好一项 alibc；不带 --sdk 时没有 alibc
+  M6 自有 scheme（couli、couli-debug）的声明逐字为一条 {scheme, host: 'r'}，动作只有 viewData；不限主机、多一项、写两遍都报
   M5 不带 --sdk 时不得出现百川的入站 / 查询声明（taobaooauth…、tbopen、tbaccount…），即使调用方把它们当成预期传进来
 
 用法：
   check_module_surface.py --hap <hap> --product default|staging [--sdk] [--skill-scheme S]... [--query-scheme Q]...
 退出码：0 一致；1 不一致（逐条打印 Mx 与差异）；2 用法错误或读不出 module.json。
 
-比较口径（c2-handback 第 8 条）：只比 uri scheme 集合、querySchemes 集合、dependencies 里的 alibc，不比整条 skill；
+比较口径（c2-handback 第 8 条）：只比 uri scheme 集合、querySchemes 集合、dependencies 里的 alibc；除自有 scheme（M6）外不比整条 skill；
 scheme 按小写比。--sdk 只用于 staging（§4.8：default 永远是桩），--product default --sdk 按用法错误退出 2。
 HM-17 提交 5 起为真实判定（提交 2 是只打印不判的先红骨架）。
 """
@@ -32,6 +33,8 @@ import zipfile
 ENTRY_ABILITY = 'EntryAbility'
 BASE_SCHEMES = ['file']
 STAGING_SCHEMES = ['couli-debug']
+OWN_SCHEMES = ('couli', 'couli-debug')
+VIEW_ACTION = 'ohos.want.action.viewData'
 SDK_MODULE = 'alibc'
 SDK_SKILL_PREFIX = 'taobaooauth'
 SDK_QUERY_PREFIXES = ('tbopen', 'tbaccount')
@@ -68,6 +71,18 @@ def surface(module_json):
                     if isinstance(scheme, str):
                         schemes.append(scheme)
     return schemes, _list(module.get('querySchemes')), _list(module.get('dependencies'))
+
+
+def own_declarations(module_json):
+    """EntryAbility 里自有 scheme 的每条声明：(动作列表, uri)。"""
+    found = []
+    for ability in _objects((module_json.get('module') or {}).get('abilities')):
+        if ability.get('name') == ENTRY_ABILITY:
+            for skill in _objects(ability.get('skills')):
+                for uri in _objects(skill.get('uris')):
+                    if str(uri.get('scheme', '')).lower() in OWN_SCHEMES:
+                        found.append((_list(skill.get('actions')), uri))
+    return found
 
 
 def _list(value):
@@ -117,6 +132,17 @@ def check(module_json, product, sdk, skill_schemes, query_schemes):
         bad = actual & set(FORBIDDEN_SCHEMES)
         if bad:
             violations.append('M2 %s 声明了 %s：鸿蒙在 CAP-X-03 前不声明 http / https' % (ENTRY_ABILITY, _fmt(bad)))
+
+    # M6 自有 scheme 的声明范围
+    seen = []
+    for actions, uri in own_declarations(module_json):
+        scheme = uri.get('scheme')
+        if actions != [VIEW_ACTION] or uri != {'scheme': str(scheme).lower(), 'host': 'r'}:
+            violations.append("M6 自有 scheme 的声明应只有 viewData + {scheme, host: 'r'}，实际 %s %s"
+                              % (json.dumps(actions, ensure_ascii=False), json.dumps(uri, ensure_ascii=False)))
+        if str(scheme).lower() in seen:
+            violations.append('M6 自有 scheme 声明了两遍：%s' % scheme)
+        seen.append(str(scheme).lower())
 
     # M3 querySchemes
     if not all(isinstance(q, str) for q in queries):

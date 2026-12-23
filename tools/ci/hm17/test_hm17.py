@@ -1677,6 +1677,7 @@ SEND_DATA_SKILL = {'actions': ['ohos.want.action.sendData'],
                    'uris': [{'scheme': 'file', 'utd': 'general.plain-text', 'maxFileSupported': 1},
                             {'scheme': 'file', 'utd': 'general.hyperlink', 'maxFileSupported': 1}]}
 DEBUG_SKILL = {'actions': ['ohos.want.action.viewData'], 'uris': [{'scheme': 'couli-debug', 'host': 'r'}]}
+OWN_SKILL = {'actions': ['ohos.want.action.viewData'], 'uris': [{'scheme': 'couli', 'host': 'r'}]}
 ALIBC_DEP = {'moduleName': 'alibc', 'versionCode': 1000000}
 
 
@@ -1752,6 +1753,20 @@ class ModuleSurface(unittest.TestCase):
     def test_n04_unexpected_scheme(self):
         self.assertViolation('M2', module_json([scheme_skill('https')]), 'default')
         self.assertViolation('M2', module_json([DEBUG_SKILL, scheme_skill('couli')]), 'staging')
+
+    def test_p05_release_with_own_scheme(self):
+        self.assertPass(module_json([OWN_SKILL]), 'default', '--skill-scheme', 'couli')
+
+    def test_n12_own_scheme_scope_is_exact(self):
+        def own(uri, actions=('ohos.want.action.viewData',)):
+            return {'actions': list(actions), 'uris': [uri]}
+        for bad in ([scheme_skill('couli')], [OWN_SKILL, OWN_SKILL], [OWN_SKILL, scheme_skill('couli')],
+                    [OWN_SKILL, own({'scheme': 'COULI', 'host': 'r'})],
+                    [own({'scheme': 'couli', 'host': '*'})], [own({'scheme': 'couli', 'host': 'r', 'pathStartWith': 'x'})],
+                    [own({'scheme': 'couli', 'host': 'r'}, ('ohos.want.action.viewData', 'ohos.want.action.sendData'))]):
+            self.assertViolation('M6', module_json(bad), 'default', '--skill-scheme', 'couli')
+        self.assertViolation('M6', module_json([scheme_skill('couli-debug')]), 'staging')
+        self.assertViolation('M2', module_json(), 'default', '--skill-scheme', 'couli')
 
     def test_n05_expected_scheme_missing(self):
         self.assertViolation('M2', module_json([DEBUG_SKILL], None, [ALIBC_DEP]), 'staging', '--sdk',

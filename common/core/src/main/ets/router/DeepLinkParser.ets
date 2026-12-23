@@ -95,6 +95,13 @@ export class DeepLinkParser {
     if (spec !== undefined && !DeepLinkParser.valid(params, spec)) {
       return null;
     }
+    // 邀请码不合格式的链接直接丢弃（BR-INV-04「邀请链接拉起 App」），不打开错误页；契约只限长度，格式在这里核。
+    if (name === InviteRoutes.LINK) {
+      const code: Object | undefined = params['code'];
+      if (typeof code !== 'string' || !InviteField.isValidCode(InviteField.normalize(code))) {
+        return null;
+      }
+    }
     return new RouteRequest(name, params, RouteSource.DEEPLINK);
   }
 

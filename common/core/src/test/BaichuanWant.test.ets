@@ -43,8 +43,9 @@ export default function baichuanWantTest() {
     });
 
     it('w04_existing_router_ignores_auth_back_in_every_build', 0, () => {
-      // 冷启动的回跳交现有路由：Release（无自定义 scheme）与 Debug / Staging（couli-debug）都解析不出路由，只打「deep link ignored」
+      // 冷启动的回跳交现有路由：Release（couli）与 Debug / Staging（couli-debug）都解析不出路由，只打「deep link ignored」
       expect(DeepLinkParser.parse(AUTH_BACK, DeepLinkConfig.EMPTY) === null).assertTrue();
+      expect(DeepLinkParser.parse(AUTH_BACK, new DeepLinkConfig(['couli'], [])) === null).assertTrue();
       expect(DeepLinkParser.parse(AUTH_BACK, new DeepLinkConfig(['couli-debug'], ['l.example.test'])) === null).assertTrue();
     });
 

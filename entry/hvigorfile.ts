@@ -5,41 +5,66 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /**
- * 测试深链 scheme（APP-02a；正式 scheme 与 l. 子域未定，needs N-05）。
- * 只在 product=staging（Debug / Staging）时给 EntryAbility 加一条 skills；product=default（Release）不声明，
- * 免得占位 scheme 进正式包（tools/ci/release-scan.sh 把它列为 Release 禁止项、Debug / Staging 必须命中）。
+ * 深链 scheme 的系统声明：给 EntryAbility 加一条 skills，只收 <scheme>://r/…。
+ * - product=staging（Debug / Staging）：测试 scheme couli-debug（APP-02a），不进正式包（tools/ci/release-scan.sh 把它列为
+ *   Release 禁止项、Debug / Staging 必须命中），也不占正式 scheme。
+ * - product=default（Release）：契约 apps.json 入站回调里登记给鸿蒙的自有 scheme（03 §4.5「声明只由它生成」），这里不写取值；
+ *   一条都没有就让构建失败。https 链接等域名校验与真机核对（CAP-X-03）之后再声明。
  * module.json5 本身不按 target 区分，所以在这里构建期改写本模块的 module.json 选项，不改源文件。
- * App 侧只认的 scheme 在 src/staging/ets/variant/BuildVariant.ets（DeepLinkConfig），两处取值要一致。
+ * App 侧只认的 scheme 在各自的 variant/BuildVariant.ets（DeepLinkConfig），取值要一致（tools/ci/stghosts/check_staging_hosts.py）。
  */
 const DEBUG_DEEP_LINK_SCHEME: string = 'couli-debug';
 const DEBUG_PRODUCT: string = 'staging';
 const ENTRY_ABILITY: string = 'EntryAbility';
+const APPS_CONTRACT: string = 'contracts/snapshot/contracts/apps.json';
 
-function debugDeepLinkPlugin(): HvigorPlugin {
+interface InboundEntry {
+  kind: string;
+  source_sdk?: string | null;
+  platforms?: string[];
+  scheme?: string;
+}
+
+/** 契约登记给鸿蒙的自有 scheme（来源 SDK 为空的 custom_scheme）。 */
+function ownSchemes(projectRoot: string): string[] {
+  const file = path.join(projectRoot, APPS_CONTRACT);
+  const inbound: InboundEntry[] = JSON.parse(fs.readFileSync(file, 'utf-8')).inbound ?? [];
+  const schemes = inbound
+    .filter((e) => e.kind === 'custom_scheme' && e.source_sdk === null && (e.platforms ?? []).includes('harmony'))
+    .map((e) => e.scheme ?? '');
+  if (schemes.length === 0 || schemes.some((s) => !/^[a-z][a-z0-9+.-]*$/.test(s) || s === 'http' || s === 'https')) {
+    throw new Error(APPS_CONTRACT + ' 的 inbound 里没有登记给鸿蒙的自有 scheme，或取值不合法：' + JSON.stringify(schemes));
+  }
+  return schemes;
+}
+
+function deepLinkPlugin(): HvigorPlugin {
   return {
-    pluginId: 'couliDebugDeepLinkPlugin',
+    pluginId: 'couliDeepLinkPlugin',
     apply(node: HvigorNode): void {
       hvigor.nodesEvaluated(() => {
         const appContext = hvigor.getRootNode().getContext(OhosPluginId.OHOS_APP_PLUGIN) as OhosAppContext;
-        if (appContext.getCurrentProduct().getProductName() !== DEBUG_PRODUCT) {
-          return;
-        }
+        const wanted = appContext.getCurrentProduct().getProductName() === DEBUG_PRODUCT ?
+          [DEBUG_DEEP_LINK_SCHEME] : ownSchemes(hvigor.getRootNode().getNodePath());
         const hapContext = node.getContext(OhosPluginId.OHOS_HAP_PLUGIN) as OhosHapContext;
         const moduleJson = hapContext.getModuleJsonOpt();
         const ability = (moduleJson.module.abilities ?? []).find((a) => a.name === ENTRY_ABILITY);
         if (ability === undefined) {
-          throw new Error('module.json5 里找不到 ' + ENTRY_ABILITY + '，无法声明测试深链 scheme');
+          throw new Error('module.json5 里找不到 ' + ENTRY_ABILITY + '，无法声明深链 scheme');
         }
         const skills = ability.skills ?? [];
-        const declared = skills.some((s) => (s.uris ?? []).some((u) => u.scheme === DEBUG_DEEP_LINK_SCHEME));
-        if (!declared) {
-          skills.push({
-            actions: ['ohos.want.action.viewData'],
-            uris: [{ scheme: DEBUG_DEEP_LINK_SCHEME, host: 'r' }]
-          });
-          ability.skills = skills;
-          hapContext.setModuleJsonOpt(moduleJson);
+        // 源文件里手写了自有 scheme（范围、环境都可能不对）就让构建失败，声明只从这里来。
+        const written = skills.reduce((all: string[], s) => all.concat((s.uris ?? []).map((u) => String(u.scheme ?? ''))), [])
+          .filter((s) => /^couli/i.test(s) || wanted.includes(s));
+        if (written.length > 0) {
+          throw new Error('entry/src/main/module.json5 里不得手写自有深链 scheme：' + written.join(', '));
         }
+        skills.push({
+          actions: ['ohos.want.action.viewData'],
+          uris: wanted.map((scheme) => ({ scheme: scheme, host: 'r' }))
+        });
+        ability.skills = skills;
+        hapContext.setModuleJsonOpt(moduleJson);
       });
     }
   };
@@ -216,5 +241,5 @@ function baichuanSdkPlugin(): HvigorPlugin {
 
 export default {
   system: hapTasks, /* Built-in plugin of Hvigor. It cannot be modified. */
-  plugins: [debugDeepLinkPlugin(), baichuanSdkPlugin()] /* Custom plugin to extend the functionality of Hvigor. */
+  plugins: [deepLinkPlugin(), baichuanSdkPlugin()] /* Custom plugin to extend the functionality of Hvigor. */
 }

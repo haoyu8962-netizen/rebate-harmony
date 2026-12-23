@@ -11,7 +11,8 @@
   H4 正式不变：AppEnvironment.ets 的 PROD_ENDPOINTS 仍恰为两参数 ('https://api.prod.couli.invalid', 'https://h5.prod.couli.invalid')
      （不设 stream，D10-598「正式环境不设」）；Release 端点表仍只给 PROD_ENDPOINTS
   H5 深链：entry/src/staging BuildVariant.deepLinkConfig() 恰为 new DeepLinkConfig(['couli-debug'], ['l-stg.couliapp.cn'])；
-     Release 的同名函数仍 return DeepLinkConfig.EMPTY；hvigorfile 不声明 https 深链（系统级 App Links 另立 FU-X-APPLINKS-STAGING）
+     Release 的同名函数恰为 new DeepLinkConfig([契约 apps.json inbound 登记给鸿蒙的自有 scheme], [])，不认任何链接域名；
+     hvigorfile 不声明 https 深链（系统级 App Links 另立 FU-X-APPLINKS-STAGING），正式 scheme 从契约读、不写取值，只收主机 r
   H6 分享域与桥白名单不手写：产品源码不得出现 s-stg.couliapp.cn（share_domains / bridge_origins 由 ops 经 /v1/config 下发）
   H7 注释：staging 端点表删去「真实域名待定」并写明 FU-X-STAGING-HOSTS；staging deepLinkConfig 注释删去「不在这里放任何域名」
 检查项（release-scan 规则，合成制品，真跑 tools/ci/release-scan.sh）：
@@ -57,6 +58,7 @@ HVIGOR_ENTRY = 'entry/hvigorfile.ts'
 SCAN = 'tools/ci/release-scan.sh'
 SCAN_SELFTEST = 'tools/ci/release-scan-selftest.sh'
 ROUTES = 'contracts/snapshot/contracts/routes.json'
+APPS = 'contracts/snapshot/contracts/apps.json'
 SKIP_DIRS = {'.git', 'build', 'oh_modules', 'node_modules', '.hvigor', '.preview', '.idea', '__pycache__'}
 NON_PRODUCT_TOP = {'tools', 'docs', 'specs', 'contracts'}
 TEST_PARTS = ('/src/test/', '/src/ohosTest/', '/src/mock/')
@@ -71,6 +73,12 @@ def read(root, rel):
 def strip_comments(text):
     text = re.sub(r'/\*[\s\S]*?\*/', '', text)
     return re.sub(r'(?m)(^|[^:\'"])//.*$', r'\1', text)
+
+
+def own_schemes(root):
+    """契约 apps.json 的 inbound 登记给鸿蒙的自有 scheme（来源 SDK 为空的 custom_scheme）。"""
+    return [e['scheme'] for e in json.loads(read(root, APPS)).get('inbound', [])
+            if e.get('kind') == 'custom_scheme' and e.get('source_sdk', '') is None and 'harmony' in e.get('platforms', [])]
 
 
 def method_body(text, name):
@@ -154,11 +162,17 @@ def check_static(root):
     if '不在这里放任何域名' in doc_before(bv, 'deepLinkConfig'):
         v.append('H7 staging deepLinkConfig 注释仍写「不在这里放任何域名」')
     rbody = method_body(strip_comments(read(root, BV_RELEASE)), 'deepLinkConfig')
-    if rbody is None or not re.fullmatch(r'\s*return\s+DeepLinkConfig\.EMPTY\s*;\s*', rbody):
-        v.append('H5 Release BuildVariant.deepLinkConfig() 必须仍 return DeepLinkConfig.EMPTY，实际 %r' % rbody)
+    own = own_schemes(root)
+    want = "return new DeepLinkConfig([%s], []);" % ', '.join("'%s'" % s for s in own)
+    if not own or rbody is None or re.sub(r'\s+', ' ', rbody).strip() != want:
+        v.append('H5 Release BuildVariant.deepLinkConfig() 应恰为 %s（与契约 inbound 一致、不认链接域名），实际 %r' % (want, rbody))
     hv = strip_comments(read(root, HVIGOR_ENTRY))
     if re.search(r"scheme\s*:\s*'https?'", hv) or 'couliapp' in hv:
         v.append('H5 entry/hvigorfile.ts 声明了 http(s) 深链或 couliapp 主机（系统级 App Links 另立 FU-X-APPLINKS-STAGING）')
+    if any(re.search(r"'%s'" % re.escape(s), hv) for s in own):
+        v.append('H5 entry/hvigorfile.ts 手写了正式 scheme（应从契约 apps.json 读）')
+    if re.findall(r'scheme\s*:[^}]*}', hv) != ["scheme: scheme, host: 'r' }"]:
+        v.append("H5 entry/hvigorfile.ts 的深链声明应只有一处，且限定 host: 'r'")
     return v
 
 
@@ -288,8 +302,14 @@ MUTANTS = [
                r"\s*'https://h5\.prod\.couli\.invalid')\)", r"\1, 'https://stream.prod.couli.invalid')")),
     ('正式 api 被改', 'H4', (APP_ENV, r"'https://api\.prod\.couli\.invalid'", "'https://api.couliapp.cn'")),
     ('深链主机没加', 'H5', (BV_STAGING, r"'l-stg\.couliapp\.cn'", "'l.example.invalid'")),
-    ('Release 也认 l-stg', 'H5', (BV_RELEASE, r'return\s+DeepLinkConfig\.EMPTY\s*;',
-                                  "return new DeepLinkConfig([], ['l-stg.couliapp.cn']);")),
+    ('Release 也认 l-stg', 'H5', (BV_RELEASE, r"DeepLinkConfig\(\['couli'\], \[\]\)",
+                                  "DeepLinkConfig(['couli'], ['l-stg.couliapp.cn'])")),
+    ('Release 认正式链接域名', 'H5', (BV_RELEASE, r"DeepLinkConfig\(\['couli'\], \[\]\)",
+                                      "DeepLinkConfig(['couli'], ['l.example.invalid'])")),
+    ('Release 退回不认深链', 'H5', (BV_RELEASE, r"new DeepLinkConfig\(\['couli'\], \[\]\)", 'DeepLinkConfig.EMPTY')),
+    ('Release 与契约的 scheme 不一致', 'H5', (APPS, r'"scheme": "couli"', '"scheme": "couli-next"')),
+    ('hvigorfile 手写正式 scheme', 'H5', (HVIGOR_ENTRY, r'ownSchemes\(hvigor\.getRootNode\(\)\.getNodePath\(\)\)', "['couli']")),
+    ('hvigorfile 不限主机', 'H5', (HVIGOR_ENTRY, r", host: 'r' \}", ' }')),
     ('手写分享域', 'H6', _append(BV_STAGING, "const SHARE_HOST: string = '%s';\n" % STG_SHARE)),
     ('注释仍写真实域名待定', 'H7', _append(CATALOG, '// 真实域名待定\n')),
     ('release-scan 漏规则', 'R1', (SCAN, r'couliapp', 'couliapp-gone')),

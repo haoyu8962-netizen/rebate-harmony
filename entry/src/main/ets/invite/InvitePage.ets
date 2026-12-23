@@ -1,4 +1,6 @@
-import { InviteBackfill, InviteCodeExtractor, InviteField, InviteOptions, InviteRoutes, MeLevel, RouteDestination } from 'core';
+import {
+  InviteBackfill, InviteCodeExtractor, InviteField, InviteLinkDecision, InviteOptions, InviteRoutes, MeLevel, RouteDestination
+} from 'core';
 import {
   CouliAnnounce, CouliButton, CouliButtonVariant, CouliColors, CouliDialog, CouliDialogOptions,
   CouliLayout, CouliPasteButton, CouliSpacing, CouliTextField, CouliTextModifier, CouliToast,
@@ -29,6 +31,8 @@ export struct InvitePage {
   private pass: InvitePass | null = null;
   private visible: boolean = false;
   private guestCode: string | null = null;
+  /** 链接带来、还没判定去向的邀请码；判定一次后清空，之后按普通补填页处理。 */
+  private linkCode: string | null = null;
   private serial: number = 0;
   private closeConfirm: (() => void) | null = null;
 
@@ -50,6 +54,7 @@ export struct InvitePage {
     const control = new InviteBackfill(AppMe.shared.deps(), (): number => AppNetwork.client?.serverNow() ?? NaN);
     this.controller = control;
     if (code) {
+      this.linkCode = code;
       control.edit(code);
     } else {
       this.pass = AppPendingInvite.take(AppNetwork.client?.sessionGenerationId() ?? -1);
@@ -78,7 +83,7 @@ export struct InvitePage {
   }
 
   private renderState(control: InviteBackfill): void {
-    if (this.controller !== control) {
+    if (this.controller !== control || this.leaveLink(control)) {
       return;
     }
     this.value = control.value;
@@ -94,6 +99,24 @@ export struct InvitePage {
     if (!control.active) {
       this.dismiss();
     }
+  }
+
+  /** 已登录用户点开邀请链接：不可补填回首页，是自己的码就关掉本页，都不提示（BR-INV-04）。返回 true 表示已离开。 */
+  private leaveLink(control: InviteBackfill): boolean {
+    const decision = this.visible && this.linkCode !== null ? control.linkDecision(this.linkCode) : null;
+    if (decision === null) {
+      return false;
+    }
+    this.linkCode = null;
+    if (decision === InviteLinkDecision.HOME) {
+      AppRouting.shared.openInApp('Home');
+      return true;
+    }
+    if (decision === InviteLinkDecision.DROP) {
+      this.pop();
+      return true;
+    }
+    return false;
   }
 
   private async refresh(): Promise<void> {
@@ -164,6 +187,7 @@ export struct InvitePage {
     this.value = '';
     this.pass?.finish();
     this.guestCode = null;
+    this.linkCode = null;
     this.pass = null;
   }
 

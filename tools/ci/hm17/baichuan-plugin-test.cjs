@@ -77,6 +77,7 @@ function runPlugin(c) {
   const logs = [];
   const fsCalls = [];
   let saved = null;
+  let savedModule = null;
   const callbacks = [];
   const fakeFs = new Proxy(fs, {
     get(target, key) {
@@ -92,8 +93,8 @@ function runPlugin(c) {
     getDependenciesOpt: () => (c.deps === undefined ? { core: 'file:../common/core', '@ohos/alibc': 'file:../vendor/' + TGZ } : c.deps),
     getBuildProfileOpt: () => JSON.parse(JSON.stringify(c.profile || PROFILE)),
     setBuildProfileOpt: (p) => { saved = p; },
-    getModuleJsonOpt: () => ({ module: { abilities: [{ name: 'EntryAbility', skills: [] }] } }),
-    setModuleJsonOpt: () => {}
+    getModuleJsonOpt: () => ({ module: { abilities: [{ name: 'EntryAbility', skills: c.skills || [] }] } }),
+    setModuleJsonOpt: (m) => { savedModule = m; }
   };
   const hvigor = {
     nodesEvaluated: (fn) => callbacks.push(fn),
@@ -117,9 +118,9 @@ function runPlugin(c) {
   if (c.env !== undefined) env.COULI_BAICHUAN_HM_DIR = c.env;
   wrapped(mod.exports, req, mod, { env: env }, { log: (m) => logs.push(String(m)), error: (m) => logs.push(String(m)) });
   const plugins = mod.exports.default.plugins;
-  const plugin = plugins.find((p) => p.pluginId === 'couliBaichuanSdkPlugin');
+  const plugin = plugins.find((p) => p.pluginId === (c.pluginId || 'couliBaichuanSdkPlugin'));
   assert.ok(plugin, '找不到 couliBaichuanSdkPlugin');
-  assert.ok(plugins.some((p) => p.pluginId === 'couliDebugDeepLinkPlugin'), '原有的 couliDebugDeepLinkPlugin 不见了');
+  assert.ok(plugins.some((p) => p.pluginId === 'couliDeepLinkPlugin'), '原有的 couliDeepLinkPlugin 不见了');
   const node = { getContext: (id) => { assert.equal(id, 'com.ohos.hap'); return hapContext; } };
   fsCalls.length = 0;
   plugin.apply(node);
@@ -129,7 +130,7 @@ function runPlugin(c) {
   } catch (e) {
     error = e;
   }
-  return { logs: logs, saved: saved, error: error, fsCalls: fsCalls.slice() };
+  return { logs: logs, saved: saved, savedModule: savedModule, error: error, fsCalls: fsCalls.slice() };
 }
 
 function targetOf(profile, name) {
@@ -166,6 +167,48 @@ const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 
 // ---------------------------------------------------------------- 真实配置
+// ---- 深链声明（couliDeepLinkPlugin）
+const LINK = 'couliDeepLinkPlugin';
+const APPS_REL = 'contracts/snapshot/contracts/apps.json';
+const OWN = { kind: 'custom_scheme', scheme: 'couli', source_sdk: null, platforms: ['harmony'] };
+function runLink(product, inbound, skills) {
+  const root = project(null);
+  write(path.join(root, APPS_REL), inbound === null ? fs.readFileSync(path.join(ROOT, APPS_REL)) : JSON.stringify({ inbound: inbound }));
+  return runPlugin({ pluginId: LINK, product: product, projectRoot: root, skills: skills });
+}
+const declared = (scheme) => [{ actions: ['ohos.want.action.viewData'], uris: [{ scheme: scheme, host: 'r' }] }];
+
+test('深链：正式包按真实契约只声明 couli，测试包只声明 couli-debug', () => {
+  for (const [product, scheme] of [['default', 'couli'], ['staging', 'couli-debug']]) {
+    const r = runLink(product, null);
+    assert.equal(r.error, null, r.error && r.error.message);
+    assert.deepEqual(r.savedModule.module.abilities[0].skills, declared(scheme));
+  }
+});
+test('深链：正式 scheme 跟着契约走，别的端和 SDK 回调不算', () => {
+  const r = runLink('default', [Object.assign({}, OWN, { scheme: 'couli-next' }), Object.assign({}, OWN, { scheme: 'other', platforms: ['ios'] }),
+    Object.assign({}, OWN, { scheme: 'wx1', source_sdk: 'wechat' }), { kind: 'verified_link', source_sdk: null, platforms: ['harmony'] }]);
+  assert.equal(r.error, null, r.error && r.error.message);
+  assert.deepEqual(r.savedModule.module.abilities[0].skills, declared('couli-next'));
+});
+test('深链：契约没登记给鸿蒙或取值不合法，正式包构建失败', () => {
+  for (const inbound of [[], [Object.assign({}, OWN, { platforms: ['ios'] })], [Object.assign({}, OWN, { scheme: 'https' })],
+    [Object.assign({}, OWN, { scheme: undefined })]]) {
+    const r = runLink('default', inbound);
+    assert.ok(r.error, '应当失败：' + JSON.stringify(inbound));
+    assert.equal(r.savedModule, null);
+  }
+});
+test('深链：源文件手写了自有 scheme，两种包都构建失败', () => {
+  for (const product of ['default', 'staging']) {
+    for (const scheme of ['couli', 'COULI', 'couli-debug']) {
+      const r = runLink(product, null, [{ actions: ['ohos.want.action.viewData'], uris: [{ scheme: scheme }] }]);
+      assert.ok(r.error && r.error.message.includes('不得手写'), product + ' ' + scheme);
+      assert.equal(r.savedModule, null);
+    }
+  }
+});
+
 test('真实 build-profile：三个 target 都静态挂桩，不挂 baichuan_sdk', () => {
   for (const name of ['default', 'staging', 'ohosTest']) {
     const roots = targetOf(PROFILE, name).source.sourceRoots;

@@ -780,7 +780,7 @@ export default function homePageApiTest() {
     });
 
     it('v02_deep_links_to_invite_link_and_invite_backfill_show_the_upgrade_prompt', 0, () => {
-      for (const url of ['couli-debug://r/InviteLink?code=AB12CD', 'https://l-stg.couliapp.cn/r/InviteLink?code=AB12CD',
+      for (const url of ['couli-debug://r/InviteLink?code=AB23CD', 'https://l-stg.couliapp.cn/r/InviteLink?code=AB23CD',
         'couli-debug://r/InviteBackfill', 'https://l-stg.couliapp.cn/r/InviteBackfill?source=me']) {
         const r: RouteRig = new RouteRig(HOSTED);
         expect(url + '=' + r.link(url)).assertEqual(url + '=' + GuardDecisionKind.UPGRADE);

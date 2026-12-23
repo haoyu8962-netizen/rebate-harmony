@@ -3,6 +3,7 @@ import { RoutePolicy } from './RoutePolicy';
 import { RouteRequest, RouteSource } from './RouteRequest';
 import { RouteDestination, RouteNavigator, Router } from './Router';
 import { UpdateState } from './GuardState';
+import { InviteRoutes } from '../invite/InviteRoutes';
 
 /**
  * 导航栈的最小操作集（entry 用 NavPathStack 适配；单测用内存栈）。名字与 NavPathStack 的同名方法一致，语义也一致：
@@ -206,6 +207,11 @@ export class StackNavigator implements RouteNavigator {
       return;
     }
     const name: string = destination.route ?? UPGRADE_PROMPT_PAGE;
+    if (name === InviteRoutes.LINK && this.contains(name)) {
+      // 再点一次邀请链接：换成这次的码，不叠第二页。
+      this.notifyRemoved([name]);
+      this.stack.removeByName(name);
+    }
     this.stack.pushPathByName(name, destination);
     this.pushCounts.set(name, this.pushCount(name) + 1);
     this.stackChanged();

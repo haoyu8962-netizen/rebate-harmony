@@ -25,9 +25,12 @@ export class BuildVariant {
 
   static readonly IS_DEBUG_BUILD: boolean = false;
 
-  /** TODO(N-05): 正式 scheme 与 l. 子域由 apps.json inbound 给出后生成；在此之前 Release 不认任何深链。 */
+  /**
+   * 深链入站配置：只认自有 scheme couli://r/…，与契约 apps.json 的 inbound 一致（tools/ci/stghosts/check_staging_hosts.py 核对）；
+   * module.json 的系统声明由 entry/hvigorfile.ts 从同一份契约生成。https 链接域名等域名校验与真机核对（CAP-X-03）之后再加。
+   */
   static deepLinkConfig(): DeepLinkConfig {
-    return DeepLinkConfig.EMPTY;
+    return new DeepLinkConfig(['couli'], []);
   }
 
   /** 网络传输层：真实 RCP（没有本机假服务）。 */
