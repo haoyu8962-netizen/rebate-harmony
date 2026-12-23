@@ -111,11 +111,11 @@ export class OneTapLoginService {
         && currentConsent !== null && OneTapLoginService.consentNow(currentConsent) === null) {
         return new LoginOutcome(LoginOutcome.AGREEMENT_REQUIRED);
       }
-      // 设备未就绪不算作废（同 LoginService、OAuthLoginService）：落到下面的通用提示，不能点了没反应。
+      // 设备未就绪、撤回清理没做完都不算作废（同 LoginService、OAuthLoginService）：落到下面的通用提示，不能点了没反应。
       if (result.outcome === ApiOutcome.LOCAL_REJECT
         && result.localRejectReason !== LocalRejectReason.SESSION_SAVE_FAILED
         && result.localRejectReason !== LocalRejectReason.INVALID_SESSION_TOKENS
-        && result.localRejectReason !== LocalRejectReason.DEVICE_NOT_READY) {
+        && !this.login.deviceUnavailable(result)) {
         return new LoginOutcome(LoginOutcome.STALE);
       }
       return new LoginOutcome('service_error', LoginService.GENERIC_KEY, null, 0, [], null, null, result.trace6);

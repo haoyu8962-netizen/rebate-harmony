@@ -634,7 +634,7 @@ export class OAuthLoginService {
     if (result.outcome === ApiOutcome.LOCAL_REJECT) {
       const reason: string | null = result.localRejectReason;
       if (reason === LocalRejectReason.SESSION_SAVE_FAILED || reason === LocalRejectReason.INVALID_SESSION_TOKENS
-        || reason === LocalRejectReason.DEVICE_NOT_READY) {
+        || this.login.deviceUnavailable(result)) {
         return new OAuthLoginOutcome(OAuthLoginErrorAction.SERVICE_ERROR, null, LoginService.GENERIC_KEY);
       }
       return new OAuthLoginOutcome(LoginOutcome.STALE);

@@ -177,6 +177,12 @@ export class PrivacyGate {
    */
   withdrawalCleanup: () => void = () => {
   };
+  /**
+   * 撤回痕迹真正清掉后调用一次，不管是清理完成当时清的，还是写入补上后才清的。清痕迹可能发生在 credentialsReadable() 里，
+   * 所以等当前调用栈结束再通知；接的一方按那时的状态重新判断。
+   */
+  onWithdrawalCleared: () => void = () => {
+  };
 
   private readonly store: PrivacyStore;
   private readonly clock: () => number;
@@ -207,6 +213,8 @@ export class PrivacyGate {
   private recordUnsaved: boolean = false;
   /** 写入还没成功时清理器已报告全部成功：写入补上后再清除标记（凭据早已删除，期间不会重建：初始化被挡住）。 */
   private cleanupSucceededUnsaved: boolean = false;
+  /** 发起过几次清理；用来判断补写时是否已经顺带发起了一次。 */
+  private cleanupStarts: number = 0;
 
   /**
    * @param store 本机隐私决定
@@ -396,7 +404,7 @@ export class PrivacyGate {
     this.store.withdrawalCleanupPending = true;
     this.recordUnsaved = !this.persist();
     this.stage = PrivacyPromptStage.NONE;
-    this.withdrawalCleanup();
+    this.startCleanup();
     return !this.withdrawalUnsaved;
   }
 
@@ -432,15 +440,18 @@ export class PrivacyGate {
    * 任何一步写失败就恢复内存里的标记、下次冷启动重试清理（幂等）。撤回写入还没落盘时只记下清理已成功，补写成功后再清。
    */
   withdrawalCleanupDone(): void {
-    if (!this.retryWithdrawalPersist()) {
-      this.cleanupSucceededUnsaved = true;
-      return;
+    // 先记下清理已成功：写入恰好在这里补上时直接清痕迹，不再另起一次清理（那次还没跑完，凭据就已经可读了）。
+    this.cleanupSucceededUnsaved = true;
+    if (this.retryWithdrawalPersist()) {
+      this.clearWithdrawalMarks();
     }
-    this.clearWithdrawalMarks();
   }
 
   private clearWithdrawalMarks(): void {
     this.cleanupSucceededUnsaved = false;
+    if (!this.withdrawalMarked()) {
+      return;
+    }
     if (this.store.withdrawalCleanupPending) {
       this.store.withdrawalCleanupPending = false;
       if (!this.persist()) {
@@ -452,18 +463,46 @@ export class PrivacyGate {
       this.store.withdrawalIntent = false;
       if (!this.persistIntent()) {
         this.store.withdrawalIntent = true;
+        return;
       }
+    }
+    Promise.resolve().then((): void => this.onWithdrawalCleared());
+  }
+
+  /**
+   * 撤回痕迹清掉（onWithdrawalCleared）、而用户已经重新同意时调用（调用方先确认环境就绪）：清理期间设备注册一直被本机拦下，立即重新注册，
+   * 不等退避（最长 60 秒），用户再点登录就能用。没同意或痕迹还没清掉时什么都不做。
+   */
+  resumeAfterCleanup(): void {
+    if (!this.credentialsReadable()) {
+      return;
+    }
+    if (this.initializedCycle === this.cycle) {
+      this.restartDeviceRegistration(true);
+    } else {
+      this.onConsented();
     }
   }
 
   /** 冷启动时调用：上次撤回的清理没确认完成就再跑一次（不改变决定）；先重试没落盘的撤回写入。返回是否发起了重试。 */
   retryPendingWithdrawalCleanup(): boolean {
+    const starts: number = this.cleanupStarts;
     this.retryWithdrawalPersist();
     if (!this.withdrawalCleanupPending) {
       return false;
     }
-    this.withdrawalCleanup();
+    // 补写成功时可能已经发起了一次，不再重复。
+    if (this.cleanupStarts === starts) {
+      this.startCleanup();
+    }
     return true;
+  }
+
+  /** 发起一次清理。之前那次的成功记录作废：否则这次还没跑完，写入一补上就会拿旧记录清掉痕迹、提前放行凭据。 */
+  private startCleanup(): void {
+    this.cleanupStarts++;
+    this.cleanupSucceededUnsaved = false;
+    this.withdrawalCleanup();
   }
 
   /**
@@ -486,7 +525,7 @@ export class PrivacyGate {
     if (this.cleanupSucceededUnsaved) {
       this.clearWithdrawalMarks();
     } else if (this.withdrawalMarked()) {
-      this.withdrawalCleanup();
+      this.startCleanup();
     }
     return true;
   }

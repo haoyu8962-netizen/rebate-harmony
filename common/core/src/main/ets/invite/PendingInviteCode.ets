@@ -37,6 +37,18 @@ export class PendingInviteCode {
   clear(): void {
     this.code = null;
   }
+
+  /**
+   * 补做上次撤回同意的清理时用：清理会同步清空容器，但撤回前的码在撤回当时已经清掉，此刻的码是用户之后才确认的，原样留下。
+   */
+  keepDuring(action: () => void): void {
+    const code: string | null = this.code;
+    try {
+      action();
+    } finally {
+      this.code = code;
+    }
+  }
 }
 
 /** 一键首屏与手机号页共用的小字行数据；只读快照，排版留给登录视觉闸后。 */

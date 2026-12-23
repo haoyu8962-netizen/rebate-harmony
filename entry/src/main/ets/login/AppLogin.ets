@@ -149,6 +149,7 @@ export class AppLogin {
     service.inviteStepAllowed = (): boolean => AppLogin.backfillFactory !== null
       && AppRouting.shared.router.pendingAction(PURCHASE_PENDING_ACTION) === null;
     service.lastLoginMethod = this.lastMethod;
+    service.onCredentialsUnreadable = (): void => AppPrivacy.shared.recoverWithdrawalCleanup();
     // R2-01：登录页确定出栈（关闭、清栈、强更替换导航栈）的同步出口立即作废本次尝试；系统返回由页面 onWillDisappear 兜住。
     this.host.watchLoginPage(service);
     // R2-01：短信登录的账号一定有手机号；其余（第三方登录、冷启动未知）要等 getMe 查清。

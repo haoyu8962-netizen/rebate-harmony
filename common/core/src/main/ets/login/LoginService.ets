@@ -322,6 +322,30 @@ export class LoginService {
     }
   }
 
+  /**
+   * 登录请求因「撤回同意的本机清理没做完」被拦下时调用：App 接到再清一次，清完后用户再点就能登录。没接时什么都不做。
+   */
+  onCredentialsUnreadable: () => void = (): void => {};
+
+  /**
+   * 请求没发出、又不是用户自己取消的（设备没注册好、撤回同意的清理没做完）：四个登录入口都要提示，不能点了没反应。
+   * 清理没做完的，顺便再清一次。
+   */
+  deviceUnavailable(result: ApiResult): boolean {
+    if (result.outcome !== ApiOutcome.LOCAL_REJECT) {
+      return false;
+    }
+    if (result.localRejectReason === LocalRejectReason.CREDENTIALS_UNREADABLE) {
+      try {
+        this.onCredentialsUnreadable();
+      } catch (e) {
+        // 再清一次出错不影响提示；回前台、冷启动还会重试。
+      }
+      return true;
+    }
+    return result.localRejectReason === LocalRejectReason.DEVICE_NOT_READY;
+  }
+
   /** 宿主配置后才有登录来源的补填页。购买场景直接继续既有待办。 */
   inviteStepAllowed: () => boolean = (): boolean => false;
   /** 与第三方登录共用；只在会话保存且登录计划成功后写。 */
@@ -722,7 +746,7 @@ export class LoginService {
     if (issued !== this.serial) {
       return new SendCodeOutcome(LoginOutcome.STALE, 0, null, null, null);
     }
-    const failed: LoginOutcome = LoginService.transportFailure(result);
+    const failed: LoginOutcome = this.transportFailure(result);
     return new SendCodeOutcome(failed.stateRaw, 0, failed.textKey, null, normalized, result.trace6);
   }
 
@@ -806,7 +830,7 @@ export class LoginService {
       return new LoginOutcome(mapped.stateRaw, mapped.textKey, mapped.field, mapped.disableMillis, [], null, null,
         result.trace6);
     }
-    return LoginService.transportFailure(result);
+    return this.transportFailure(result);
   }
 
   /** 发码成功响应的 expires_in_sec（契约 SendSmsCodeData，BR-ID-05：300）；缺失或不合法按 300。 */
@@ -1020,15 +1044,15 @@ export class LoginService {
 
   static readonly GENERIC_KEY: string = 'error.50001';
 
-  private static transportFailure(result: ApiResult): LoginOutcome {
+  private transportFailure(result: ApiResult): LoginOutcome {
     if (result.outcome === ApiOutcome.LOCAL_REJECT) {
       const reason: string | null = result.localRejectReason;
       if (reason === LocalRejectReason.SESSION_SAVE_FAILED || reason === LocalRejectReason.INVALID_SESSION_TOKENS) {
         // 登录响应缺令牌或令牌没能保存：不算登录成功（lessons 40、APP-03b 19）。
         return new LoginOutcome('service_error', LoginService.GENERIC_KEY);
       }
-      if (reason === LocalRejectReason.DEVICE_NOT_READY) {
-        // 首次打开时断网等原因设备还没注册成功（退避重试中）：请求没发出，按通用错误提示（与安卓一致），不能点了没反应。
+      if (this.deviceUnavailable(result)) {
+        // 首次打开时断网等原因设备还没注册成功（退避重试中），或撤回同意的清理没做完：请求没发出，按通用错误提示，不能点了没反应。
         return new LoginOutcome('service_error', LoginService.GENERIC_KEY);
       }
       // 隐私、环境、会话世代在等待中变了（call_cancelled / session_changed 等）：本次作废，页面不提示。
