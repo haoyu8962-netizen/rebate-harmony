@@ -442,8 +442,8 @@ export default function pendingInviteHM13cTest() {
       expect(pending.peek()).assertNull();
     });
 
-    it('sms_login_submitted_but_rejected_20002_still_clears', 0, async () => {
-      // scope §4：「提交后不论结果都清除」——请求已带码发出，登录本身失败（验证码错误）也清（待编排确认项 Q1，见 handback）
+    it('sms_login_rejected_20002_keeps_the_code_for_the_next_try', 0, async () => {
+      // BR-INV-04 细则（负责人 2026-12-23）：验证码错误时服务端还没建号，码放回，下次登录照常带上
       const pending: PendingInviteCode = new PendingInviteCode();
       pending.set(CODE_K);
       const f: OAuthFixture = loginFixture(pending);
@@ -451,7 +451,7 @@ export default function pendingInviteHM13cTest() {
       const outcome: LoginOutcome = await f.service.login('13800138000', '123456', CONSENT_AT, '', false);
       expect(outcome.stateRaw).assertEqual('code_error');
       expect(onlySmsBody(f)['invite_code'] as string).assertEqual(CODE_K);
-      expect(pending.peek()).assertNull();
+      expect(pending.peek()).assertEqual(CODE_K);
     });
 
     it('r1_2_code_arriving_while_request_in_flight_survives_settlement_and_is_sent_next', 0, async () => {

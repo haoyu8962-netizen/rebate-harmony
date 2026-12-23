@@ -2,7 +2,8 @@ import { ApiClient, ApiOutcome, ApiRequest, ApiResult, ClientScope } from '../ne
 import { LocalRejectReason } from '../network/NetworkPolicy';
 import { LegalVersions } from './LoginFlow';
 import { LastLoginMethodStore } from './LastLoginMethod';
-import { AttemptTicket, LoginOutcome, LoginService, loginResponseAccount } from './LoginService';
+import { PendingInviteCode, TakenInvite } from '../invite/PendingInviteCode';
+import { AttemptTicket, LoginOutcome, LoginService, loginResponseAccount, WriteObserver } from './LoginService';
 import { OAuthProvider } from './OAuthLoginFlow';
 import { OAuthLoginService } from './OAuthLoginService';
 import { OneTapLoginPort } from './OneTapLoginPort';
@@ -60,7 +61,7 @@ export class OneTapLoginService {
   /**
    * currentConsent（FU-HM-0729 评审 r1，R1-01）：页面此刻的同意时刻（未同意为 null）。请求在途期间网络层可能 10401 校时重签、
    * 10402 重新注册后重放原请求体：每一次实际发送前都现读，必须仍等于请求体里的 consent_at，否则不发、旧尝试作废（现读为未同意 →
-   * AGREEMENT_REQUIRED；仍同意但时刻变了 → STALE，需重新授权）。已在首发合法消费的待绑定码不回滚，在途新收到的码也不动。
+   * AGREEMENT_REQUIRED；仍同意但时刻变了 → STALE，需重新授权）。已发出过的待绑定码不放回，在途新收到的码也不动。
    * null = 沿用 consentAt（旧调用语义不变）。
    */
   async loginHuawei(attempt: OneTapAttempt, code: string, consentAt: number | null,
@@ -79,12 +80,14 @@ export class OneTapLoginService {
     const methodStore: LastLoginMethodStore | null = this.login.lastLoginMethod;
     const revision: number = methodStore?.revision ?? -1;
     // 所有本地关口通过后才消费；不在结算时清容器，避免删掉请求在途时新收到的码（G18）。
-    const invite: string | null = restricted ? null : (this.login.pendingInvite?.consumeForRequest() ?? null);
+    const pending: PendingInviteCode | null = this.login.pendingInvite;
+    const invite: TakenInvite | null = restricted || pending === null ? null : pending.takeForRequest();
     const request: ApiRequest = new ApiRequest(OneTapLoginPort.OPERATION_ID, {}, '',
-      OneTapLoginPort.body(attempt.id, code, this.legal, consentAt, invite));
+      OneTapLoginPort.body(attempt.id, code, this.legal, consentAt, invite === null ? null : invite.code));
     request.owner = ticket.owner;
     const consentHeld: () => boolean = (): boolean => currentConsent === null || currentConsent() === consentAt;
     request.sendAllowed = consentHeld;
+    const written: WriteObserver = WriteObserver.attach(request);
     attempt.submitted = true;
     this.running = true;
     try {
@@ -103,6 +106,10 @@ export class OneTapLoginService {
           methodStore.record(LastLoginMethodStore.HUAWEI_ONE_TAP, revision);
         }
         return outcome;
+      }
+      // 只放回没发出的；服务端报错不放回：契约还没写明哪些错误一定没建号。
+      if (pending !== null && invite !== null && LoginService.neverSent(result, written)) {
+        pending.putBack(invite);
       }
       if (!this.login.ticketValid(ticket)) {
         return new LoginOutcome(LoginOutcome.STALE);

@@ -254,6 +254,27 @@ export default function loginCleanupRecoveryTest() {
       expect(r.fx.rig.server.count(SMS_CODES)).assertEqual(1);
     });
 
+    it('sms_login_blocked_by_the_cleanup_keeps_the_invite_for_the_next_try', 0, async () => {
+      const r: Recovery = new Recovery();
+      await flush();
+      r.cleaner.broken = true;
+      r.withdraw();
+      await flush();
+      r.agree();
+      await flush();
+      expect(r.pending.set('K7M2QX')).assertTrue();
+      r.cleaner.broken = false;
+      // 这次被没做完的清理拦下：补做清理会同步清空容器，请求取走的码仍要放回。
+      expect((await r.fx.service.login(PHONE, '123456', CONSENT_AT, '', false)).textKey).assertEqual('error.50001');
+      await flush();
+      expect(r.fx.rig.server.count('/v1/auth/login/sms')).assertEqual(0);
+      expect(r.pending.peek()).assertEqual('K7M2QX');
+      await r.fx.service.login(PHONE, '123456', CONSENT_AT, '', false);
+      const body: Record<string, Object> =
+        JSON.parse(r.fx.rig.server.last('/v1/auth/login/sms').body ?? '{}') as Record<string, Object>;
+      expect(body['invite_code'] as string).assertEqual('K7M2QX');
+    });
+
     it('overlapping_cleanups_finish_only_after_the_last_one', 0, async () => {
       const r: Recovery = new Recovery();
       await flush();
