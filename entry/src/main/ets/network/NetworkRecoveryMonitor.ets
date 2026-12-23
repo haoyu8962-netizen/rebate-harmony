@@ -38,6 +38,11 @@ export class NetworkRecoveryMonitor {
           this.failed(net, error);
           return;
         }
+        if (this.net !== net) {
+          // 注册完成之前已停止（那时还注销不掉）：现在补上。
+          NetworkRecoveryMonitor.unregister(net);
+          return;
+        }
         this.recheck(recovery);
       });
     } catch (e) {
@@ -49,9 +54,12 @@ export class NetworkRecoveryMonitor {
   stop(): void {
     const net: connection.NetConnection | null = this.net;
     this.net = null;
-    if (net === null) {
-      return;
+    if (net !== null) {
+      NetworkRecoveryMonitor.unregister(net);
     }
+  }
+
+  private static unregister(net: connection.NetConnection): void {
     try {
       net.unregister((error: BusinessError): void => {
         if (error) {

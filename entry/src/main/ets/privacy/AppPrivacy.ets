@@ -151,7 +151,10 @@ export class AppPrivacy {
     gate.deviceRetryHeld = (): boolean => AppNetwork.deviceRateLimited();
     gate.onDeviceRetryWait = (): void => network.start();
     gate.withdrawalCleanup = (): void => {
-      network.stop();
+      // 重新同意之后补跑旧清理时不停：监听属于新的同意周期。
+      if (gate.state().decision !== PrivacyDecision.CONSENTED) {
+        network.stop();
+      }
       cleanup.run();
     };
     gate.registerSdkInitSteps();
