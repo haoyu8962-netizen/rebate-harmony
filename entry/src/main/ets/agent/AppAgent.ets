@@ -1,11 +1,11 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AgentBuyTap, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
+  AgentCardView, AgentMaterial, AgentClaimDay, AgentClaimView, AgentBuyTap, AgentConsentVersion, AgentEntryVisibility, AgentChipTap, AgentConsentTicket, AgentContextHandoff, AgentContextSource, AgentContextTicket, AgentDraftTexts,
   RouteDestination, AgentController, AgentDeps, AgentHttpResult, AgentIdentity, AgentJson, AgentJsonObject, AgentPageTicket,
   AgentProductRef, AgentRetryTap, AgentRunTicket, AgentSnapshot, AgentTap, AgentWithdrawFlow, AgentWithdrawOutcome,
   AmountMaskStore, ApiClient, ApiOutcome, ApiRequest, ApiResult,
-  AppConfig, ClipboardController, ConfigStore, EnvironmentSource, PrivacyState, RetryAfterGate, RouteRequest, RouteSource,
+  AppConfig, ClipboardController, ConfigStore, EnvironmentSource, EventDiagnostics, PrivacyState, RetryAfterGate, RouteRequest, RouteSource,
   shanghaiIso, AgentAvailability, AgentCancelLedger, AgentGates, AgentOwnershipDecision, AgentOwnershipEvent,
   AgentOwnershipHandlers, AgentOwnershipStop, AgentReplyTicket, ApiAgentContractPort, SessionState, AgentIdentityChange,
   AgentSyncAction, AgentSyncPolicy, AgentConsentLapse, RootShownRegistry
@@ -18,8 +18,10 @@ import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppClipboard } from '../clipboard/AppClipboard';
 import { AppHome } from '../home/AppHome';
 import { AppLogin } from '../login/AppLogin';
+import { AgentEntryConfirmation } from './AgentEntryConfirmation';
 import { AppMe } from '../me/AppMe';
 import { AppNetwork } from '../network/AppNetwork';
+import { AppPrivacy } from '../privacy/AppPrivacy';
 import { AppRouting } from '../routing/AppRouting';
 import { SearchDraftTexts } from '../search/SearchDraftTexts';
 import { ShellState } from '../shell/ShellState';
@@ -30,8 +32,6 @@ import { AppUpdate } from '../update/AppUpdate';
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CouliAgent';
 const AGENT_ROUTE: string = 'AgentChat';
-/** AI 同意版本（G16：契约没有 AgentConsent 版本键，Debug / Staging 用代拟常量 1）。TODO(N-36)：契约补版本键后改读配置，提审前必须替换。 */
-const AI_CONSENT_VERSION: number = 1;
 
 class CardTexts implements ProductCardTexts {
   text(key: string): string {
@@ -106,6 +106,22 @@ class AgentControllerPort implements AgentScreenPort {
 
   chip(t: AgentChipTap): void {
     this.agent.controller?.chip(t);
+  }
+
+  cardArea(view: AgentCardView, ratio: number): void {
+    this.agent.controller?.cardArea(view, ratio);
+  }
+
+  chooseClaimDate(view: AgentClaimView, date: string): void {
+    this.agent.controller?.chooseClaimDate(view, date);
+  }
+
+  submitClaim(view: AgentClaimView): void {
+    this.agent.controller?.submitClaim(view);
+  }
+
+  openClaimRecord(view: AgentClaimView): void {
+    this.agent.controller?.openClaimRecord(view);
   }
 
   tap(t: AgentTap): void {
@@ -207,6 +223,7 @@ class AgentControllerPort implements AgentScreenPort {
  */
 export class AppAgent {
   private static instance: AppAgent | null = null;
+  private static readonly entryConfirmation: AgentEntryConfirmation = new AgentEntryConfirmation();
   /** 身份档：会员但账号未知（不是 basic / guest / member；控制器按 BLOCKED 处理）。 */
   static readonly MEMBER_UNKNOWN: string = 'member_unknown';
 
@@ -251,6 +268,8 @@ export class AppAgent {
   private ownership: AgentOwnershipStop | null = null;
   private unsubscribeConfig: (() => void) | null = null;
   /** 撤回 AI 同意 / 撤回隐私 / 退出登录流程在途（harmony-review-r1 R1-03）：在途期间不重建控制器、不准入任何页面归属的 agent 请求。 */
+  private claimDay: AgentClaimDay = new AgentClaimDay();
+  private claimOwner: string = '';
   private readonly identityChange: AgentIdentityChange = new AgentIdentityChange();
   /** 当前控制器构建时的配置可用性（Config 变化时与此刻比较，R1-07）。 */
   private builtAvailable: boolean = false;
@@ -322,8 +341,7 @@ export class AppAgent {
       this.identityChangeDone(event);
     };
     this.model.port = new AgentControllerPort(this);
-    this.model.unavailableBuild = !this.available();
-    ShellState.shared.agentEntryVisible = AppAgent.entryVisible();
+    this.syncEntry();
     // G56（FU-HM-0715）：首页【问 AI】、商品 / 订单详情【问问 AI】随入口开关一起隐藏（页面订阅它，它订阅 Config 变化）。
     AgentEntryVisibility.shared.bind(AppClientCore.shared.config, (): boolean => AppAgent.entryVisible());
     AppRouting.shared.syncAgent = (): void => this.sync();
@@ -354,22 +372,28 @@ export class AppAgent {
     }
     AgentEntryVisibility.shared.bind(store, (): boolean => AppAgent.entryVisible());
     this.unsubscribeConfig = (store as ConfigStore).subscribe((): void => {
-      ShellState.shared.agentEntryVisible = AppAgent.entryVisible();
-      this.model.unavailableBuild = !this.available();
       this.sync();
+      this.current?.refreshCardConfig();
     });
   }
 
   // ---------------------------------------------------------------- 可用性（G32–G34）
 
-  /** features.flags['agent.entry.visible']（缺省可见；只认 false 为关）。 */
+  private static entryOwner(): string {
+    const client: ApiClient | null = AppNetwork.client;
+    const login: AppLogin = AppLogin.shared;
+    return AgentEntryConfirmation.owner(AppAgent.envName(), String(AppRouting.shared.privacyState),
+      client === null ? null : client.captureScope(), login.sessionState(), login.phoneBinding.generation());
+  }
+
+  /** 正式入口只接受当前会话确认的配置。 */
   static entryVisible(): boolean {
     const forced: boolean | null = AgentVariant.entryVisibleOverride();
     if (forced !== null) {
       return forced as boolean;
     }
     const store: ConfigStore | null = AppClientCore.shared.config;
-    return AgentEntryVisibility.fromFeatures(store === null ? null : store.value('features'));
+    return AppAgent.entryConfirmation.visible(store, AppAgent.entryOwner());
   }
 
   /** config.agent.enabled（缺省可用；只认 false 为关）。 */
@@ -453,8 +477,16 @@ export class AppAgent {
    * 每次状态同步（AppRouting.stateChanged、Config 变化、回到 Agent Tab）：按 AgentSyncPolicy 判定——身份变了或配置可用性变了就在同步出口作废旧控制器
    * （关连接、取消所属请求），并按此刻身份与配置重建（关闭时重建成「未开放」，R1-07）；身份变更流程在途时只作废、不重建（R1-03）。
    */
+  private syncEntry(): void {
+    AppAgent.entryConfirmation.sync(AppClientCore.shared.config, AppAgent.entryOwner());
+    ShellState.shared.agentEntryVisible = AppAgent.entryVisible();
+    AgentEntryVisibility.shared.refresh();
+    this.model.unavailableBuild = !this.available();
+  }
+
   sync(): void {
     const now: AgentIdentity = this.identityNow();
+    this.syncEntry();
     const old: AgentController | null = this.current;
     const action: string = AgentSyncPolicy.decide(old === null ? null : old.boundIdentity.key, this.builtAvailable, now.key,
       this.available(), this.identityChange.active, this.livePage !== 0, AppConfig.environment() !== undefined);
@@ -470,6 +502,23 @@ export class AppAgent {
   private build(identity: AgentIdentity): void {
     const gate: RetryAfterGate = this.gate as RetryAfterGate;
     const deps: AgentDeps = new AgentDeps(identity, (): string => this.identityKey(), gate);
+    if (this.claimOwner !== identity.ownerKey) {
+      this.claimDay = new AgentClaimDay();
+      this.claimOwner = identity.ownerKey;
+    }
+    deps.claimDay = this.claimDay;
+    deps.materialEnabled = (): boolean => AgentMaterial.enabled(AppClientCore.shared.config?.value('features') ?? null);
+    deps.claimPlatform = (platform: string): boolean => {
+      const status: string = AppTrade.shared.platformStatus(platform);
+      return status !== 'not_launched' && status !== 'maintenance';
+    };
+    deps.claimRequest = (request: ApiRequest): Promise<ApiResult> => {
+      const client: ApiClient | null = AppNetwork.client;
+      if (client === null || this.identityKey() !== identity.key || !this.requestsAllowed()) {
+        return Promise.resolve(ApiResult.rejected('not_allowed'));
+      }
+      return client.request(request);
+    };
     // APP-10b：真实端口（Debug / Staging 的假服务在传输入口接管）；入口开关、agent.enabled 关闭时没有端口（「未开放」、不发请求）。
     this.builtAvailable = this.available();
     deps.contract = this.builtAvailable ? this.port : null;
@@ -494,14 +543,22 @@ export class AppAgent {
     deps.masked = (): boolean => AmountMaskStore.shared.hidden;
     deps.subscribeMask = (listener: (hidden: boolean) => void): () => void => AmountMaskStore.shared.subscribe(listener);
     deps.money = (fen: number): string => CouliFormat.money(fen);
+    deps.clock = (): number => AppNetwork.client?.serverNow() ?? Date.now();
+    deps.listTime = (millis: number, now: number): string => millis > now ?
+      CouliFormat.timeListFuture(millis, now) : CouliFormat.timeListPast(millis, now);
     deps.open = (route: string, params: Record<string, Object>, source: RouteSource): void => {
       // 只在用户点击时调用；page_guide 与收益卡按钮的来源是 agent_card（EntryGuard 再按包内 agent_guide 校验、参数必须为空）。
       AppRouting.shared.router.open(RouteRequest.of(route, source, params));
     };
     deps.buy = (product: AgentJsonObject, ref: AgentProductRef): void => this.buy(product, ref);
     deps.customerService = (): void => AppLogin.openCustomerService();
-    deps.recordConsent = (accepted: boolean): Promise<AgentHttpResult> => this.recordConsent(accepted, 'agent_sheet',
-      identity.key);
+    deps.consentVersion = (): number | null => AgentConsentVersion.current(AppClientCore.shared.config);
+    deps.recordConsent = (accepted: boolean, shown?: number | null): Promise<AgentHttpResult> =>
+      this.recordConsent(accepted, 'agent_sheet', identity.key, shown ?? null);
+    deps.streamDiagnosticVersion = (): string | null =>
+      AppRouting.shared.privacyState === PrivacyState.CONSENTED && AppPrivacy.shared.credentialsReadable()
+        ? EventDiagnostics.configVersionOf(AppClientCore.shared.config) : null;
+    deps.interaction = (slot: string, click: boolean): boolean => AppClientCore.shared.usage.agent(slot, click);
     deps.track = (e: ClientEvent): void => {
       AppClientCore.shared.track(e);
     };
@@ -528,6 +585,7 @@ export class AppAgent {
     this.current = c;
     this.model.snapshot = c.snapshot();
     // 可见性在构造后立即同步写入（R1-02）；可见才取当前会话。
+    c.setCardOverlay(this.model.blocked);
     c.setVisible(this.visibleNow());
     c.start();
     hilog.info(DOMAIN, TAG, 'agent controller level=%{public}s phase=%{public}s', identity.level, c.currentPhase);
@@ -636,6 +694,7 @@ export class AppAgent {
   /** 阻挡层变化（R1-10）。 */
   private overlaysChanged(): void {
     this.model.blocked = AppHome.overlays().length > 0;
+    this.current?.setCardOverlay(this.model.blocked);
   }
 
   onAppForeground(): void {
@@ -690,21 +749,39 @@ export class AppAgent {
   // ---------------------------------------------------------------- 同意
 
   /** recordConsent{type: ai_third_party, version, accepted, channel, client_at}（经真实 ApiClient；绑定发起时的身份）。 */
-  private recordConsent(accepted: boolean, channel: string, identityKey: string): Promise<AgentHttpResult> {
+  private async recordConsent(accepted: boolean, channel: string, identityKey: string,
+    presented: number | null = null): Promise<AgentHttpResult> {
     const client: ApiClient | null = AppNetwork.client;
     if (client === null) {
-      return Promise.resolve(AgentHttpResult.notSentResult());
+      return AgentHttpResult.notSentResult();
+    }
+    const store = AppClientCore.shared.config;
+    const current = (): boolean => this.identityKey() === identityKey && client === AppNetwork.client
+      && store === AppClientCore.shared.config && AppRouting.shared.privacyState === PrivacyState.CONSENTED;
+    const approval = await AgentConsentVersion.resolve(store, accepted, presented, current);
+    const version = approval.version;
+    if (version === null || !current() || AgentConsentVersion.current(store) !== version) {
+      if (current() && (accepted || channel === 'privacy_center')) {
+        this.toast(AgentDraftTexts.text(approval.hint || AgentConsentVersion.CHANGED));
+      }
+      return AgentHttpResult.notSentResult();
     }
     const body: Record<string, Object> = {};
     body['type'] = 'ai_third_party';
-    body['version'] = AI_CONSENT_VERSION;
+    body['version'] = version;
     body['accepted'] = accepted;
     body['channel'] = channel;
     body['client_at'] = shanghaiIso(Date.now());
     const request: ApiRequest = new ApiRequest('recordConsent', {}, '', JSON.stringify(body));
-    request.owner = (): boolean => this.identityKey() === identityKey;
+    request.owner = (): boolean => current() && AgentConsentVersion.current(store) === version;
     const ownerKey: string = this.identityNow().ownerKey;
     return client.request(request).then((r: ApiResult): AgentHttpResult => {
+      if (!current() || (accepted && AgentConsentVersion.current(store) !== version)) {
+        if (current() && accepted) {
+          this.toast(AgentDraftTexts.text(AgentConsentVersion.CHANGED));
+        }
+        return AgentHttpResult.notSentResult();
+      }
       if (r.ok) {
         AgentVariant.consentRecorded(accepted);
         if (accepted && this.identityKey() === identityKey) {

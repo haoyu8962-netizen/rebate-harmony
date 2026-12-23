@@ -5,7 +5,7 @@ import { BusinessError, systemDateTime } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import {
   BridgeCall, BridgeCaller, BridgeCode, BridgeFrames, BridgeGesture, BridgeHandlers, BridgeHost, BridgeJson, BridgePageSession,
-  BridgeReplyChannel, BridgeResult, BridgeTouchKind, NavBarHandler, NavBarPort, NavBarState, OriginRules, StatusBarStyle,
+  BridgeReplyChannel, BridgeResult, BridgeTouchKind, H5Screen, NavBarHandler, NavBarPort, NavBarState, OriginRules, StatusBarStyle,
   TrustedAuthPage, TrustedAuthStore, TrustedAuthSync, TrustedNavAction,
   TrustedNavDecision, TrustedNavPolicy, WebBackPolicy
 } from 'core';
@@ -42,6 +42,8 @@ export class BridgeEnvInfo {
  * - onExternal：主框架要去白名单外的 https 地址时交给 App 在新的 ExternalWebView 打开（原容器不动，03 §5.1）。
  */
 export class TrustedWebConfig {
+  /** 仅登记过的自有 H5 页面设置此回调。普通 WebPage、第三方网页不检测。 */
+  onBlank: (() => void) | null = null;
   readonly url: string;
   readonly host: BridgeHost;
   readonly trustedOrigins: () => string[];
@@ -296,6 +298,7 @@ export class BridgeTransport implements TrustedAuthPage {
     this.diagnostic = diagnostic;
     this.nativeObject = this.proxyObject();
     this.host.pageGeneration = (): number => this.session.generation;
+    this.session.onChanged = (): void => this.host.onPageChanged();
     this.replies = BridgeTransport.replyChannel(controller);
   }
 
@@ -618,6 +621,18 @@ export class BridgeTransport implements TrustedAuthPage {
   }
 
   /** 当前主框架是可信源（每次现读控制器地址与白名单，不沿用旧结论）。 */
+  canInspect(generation: number, origin: string): boolean {
+    if (this.disposed || !this.shown || this.authIsolated || !this.documentLive ||
+      this.session.generation !== generation || this.session.currentToken().length === 0 || !this.mainFrameTrusted()) {
+      return false;
+    }
+    try {
+      return OriginRules.ofUrl(this.controller.getUrl()) === origin;
+    } catch (_) {
+      return false;
+    }
+  }
+
   private mainFrameTrusted(): boolean {
     let main: string = '';
     try {
@@ -1034,6 +1049,9 @@ export struct TrustedWebView {
    */
   private webSrc: string = '';
   private appListener: ApplicationStateListener | null = null;
+  private readonly screen = new H5Screen();
+  private loadedDocument: number = -1;
+  private foreground: boolean = true;
   /** 进入容器时的系统栏样式（ui.setNavBar 改过 status_bar_style 时，离开容器恢复）。 */
   private savedStatusBar: window.SystemBarProperties | null = null;
   private statusBarWindow: window.Window | null = null;
@@ -1068,10 +1086,14 @@ export struct TrustedWebView {
       const make: (() => webview.WebviewController) | null = this.config.controllerFactory;
       return make !== null ? make() : new webview.WebviewController();
     };
-    this.config.hostVisible = (visible: boolean): void => transport.setShown(visible);
+    this.config.hostVisible = (visible: boolean): void => {
+      transport.setShown(visible);
+      this.screenVisible(visible);
+    };
     this.config.isAuthIsolated = (): boolean => transport.isolated();
     this.unwatchAuth = this.config.watchAuth(transport);
     this.config.teardown = (): void => {
+      this.screen.pause();
       this.transport?.dispose();
       try {
         this.controller.stop();
@@ -1088,6 +1110,7 @@ export struct TrustedWebView {
   }
 
   aboutToDisappear(): void {
+    this.screen.pause();
     // 路由真正出栈时 teardown（APP-04 共性 28，F-HM-07）：先作废全部调用，再停止加载。只被盖住时不会走到这里。
     this.unwatchMethods();
     this.unwatchMethods = (): void => {
@@ -1137,11 +1160,44 @@ export struct TrustedWebView {
     }
   }
 
+  private screenVisible(visible: boolean): void {
+    if (!visible) {
+      this.screen.pause();
+      return;
+    }
+    const transport = this.transport;
+    const generation: number = this.loadedDocument;
+    const blank = this.config.onBlank;
+    if (transport === null || generation < 0 || blank === null) {
+      return;
+    }
+    const origin = OriginRules.ofUrl(this.config.url);
+    if (origin === null) {
+      return;
+    }
+    const valid = (): boolean => this.foreground && !this.state.failed && !this.state.refused
+      && !this.state.authHold && this.transport === transport && transport.canInspect(generation, origin);
+    this.screen.watch(generation, valid, (): Promise<string> => transport.controller.runJavaScript(H5Screen.PROBE),
+      (): void => {
+        this.state.loading = false;
+        this.state.failed = true;
+        blank();
+      });
+  }
+
   private watchApplicationState(): void {
     try {
       const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const listener: ApplicationStateListener = new ApplicationStateListener(
-        (): void => this.transport?.emit('app.resume', {}), (): void => this.transport?.emit('app.pause', {}));
+        (): void => {
+          this.foreground = true;
+          this.screenVisible(true);
+          this.transport?.emit('app.resume', {});
+        }, (): void => {
+          this.foreground = false;
+          this.screenVisible(false);
+          this.transport?.emit('app.pause', {});
+        });
       context.getApplicationContext().on('applicationStateChange', listener);
       this.appListener = listener;
     } catch (e) {
@@ -1513,7 +1569,7 @@ export struct TrustedWebView {
                 try {
                   this.controller.refresh();
                 } catch (e) {
-                  // 控制器未就绪。
+                  this.state.failed = true;
                 }
               }
             })
@@ -1553,12 +1609,16 @@ export struct TrustedWebView {
                 }
               })
               .onPageBegin((_event: OnPageBeginEvent) => {
+                this.screen.pause();
+                this.loadedDocument = -1;
                 // 只在主框架触发（ArkWeb 文档）：新页面世代。
                 this.transport?.pageStarted();
               })
               .onPageEnd((_event: OnPageEndEvent) => {
                 // 启动脚本的 hello 早于代理对象就绪时，由这里补送令牌（同一世代，同一令牌）。
                 this.transport?.deliverToken();
+                this.loadedDocument = this.transport?.session.generation ?? -1;
+                this.screenVisible(true);
               })
               .onNavigationEntryCommitted((details: LoadCommittedDetails) => {
                 // 同文档导航不会有 onPageBegin（R1-08）：把当前令牌送进这个文档。
@@ -1597,8 +1657,18 @@ export struct TrustedWebView {
                 event.handler.cancel();
                 return false;
               })
+              .onHttpErrorReceive((event: OnHttpErrorReceiveEvent) => {
+                if (this.config.onBlank !== null && event.request.isMainFrame() && event.response.getResponseCode() >= 400) {
+                  this.screen.pause();
+                  this.state.loading = false;
+                  this.state.failed = true;
+                  this.config.onDiagnostic('main_frame_http_error');
+                }
+              })
               .onErrorReceive((event: OnErrorReceiveEvent) => {
                 if (event.request.isMainFrame()) {
+                  this.screen.pause();
+                  this.state.loading = false;
                   this.state.failed = true;
                   this.config.onDiagnostic('main_frame_error');
                 }

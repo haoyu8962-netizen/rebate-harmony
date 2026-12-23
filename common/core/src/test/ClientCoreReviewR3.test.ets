@@ -111,6 +111,19 @@ class Rig {
 
 export default function clientCoreReviewR3Test() {
   describe('ClientCoreReviewR3', () => {
+    it('offline_backlog_grows_to_batches_of_at_most_one_hundred_after_a_success', 0, async () => {
+      const rig: Rig = new Rig();
+      for (let i: number = 0; i < 250; i++) {
+        expect(rig.queue.track(ClientEvents.appLaunch('Home'))).assertTrue();
+      }
+      expect(rig.sink.submitted).assertEqual(0);
+      expect(rig.coord.syncPrivacy(false)).assertTrue();
+      await rig.checker.respond(UpdateCheckOutcome.success(okResult()));
+      rig.queue.flush();
+      expect(rig.sink.batches.map((batch: string[]): number => batch.length).join(',')).assertEqual('10,100,100,40');
+      expect(rig.queue.queueSize).assertEqual(0);
+    });
+
     it('r3_01_recheck_in_flight_after_ok_enqueues_without_submit', 0, async () => {
       const rig: Rig = new Rig();
       await rig.settledOk();

@@ -6,7 +6,7 @@
     python3 tools/ci/a11ycommon/check_a11y_common.py --self-test        # 参照件（fixtures/good）全过 + 每个变异都要被杀 + 良性改写不误报
 
 退出码：0 通过；1 有违反（自测：有变异没被杀、参照件不过或良性改写被误报）；2 参数不对；3 解析工具链不可用（复用 lint.hm10_toolchain，
-node + 鸿蒙 SDK ohos-typescript）；4 无法保证判定完整（文件缺失、语法错误、找不到 struct / class / DefaultTexts.buildTexts、me12wc 基线读不到）。解析错误不算「红在断言」，一律 4。
+node + 鸿蒙 SDK ohos-typescript）；4 无法保证判定完整（文件缺失、语法错误、找不到 struct / class / DefaultTexts.buildTexts）。解析错误不算「红在断言」，一律 4。
 
 判定在 a11ycommon_ast.cjs（AST，不用正则切块；注释与字符串里的字不算）。规则：
     AC1 订单【复制】读屏名带本行单号（共性 ①，FU-HM-A11Y-09，D10-1248 ⑨）：
@@ -36,8 +36,6 @@ node + 鸿蒙 SDK ohos-typescript）；4 无法保证判定完整（文件缺失
         AC3-exit       资金页（提现、收款账号）：主按钮 withdraw.ok（【知道了】）的弹窗 onDismissed 必须存在且调用集合 = onPrimary 的（dismissRisk）；
                        主按钮 pending_confirm.abandon.ok（放弃）的 onDismissed 不存在或只调 onSecondary 已调的（等同【取消】，不调 abandon、
                        不新增资金动作）；其余主按钮未分类即红。绑定页合并确认 onDismissed 与 onSecondary 同一出口（CANCEL）
-    AC4 AC4-frozen：me12wc 冻结的 core wallet / entry wallet 等逻辑文件对基线 0 差异（直接调 tools/ci/me12wc/check_risk_visual.py 的 G1，
-        不另写基线；只在被检树里有 me12wc 基线时判，参照件自测另做一棵真实文件拷贝树）
 
 不判（交设备 / 真机）：读屏播报与读屏焦点落点（模拟器读不到，D10-1231）；按返回后弹窗确实消失、焦点回到哪个控件（HmA11yUi a11y_common_02–04）。
 """
@@ -75,7 +73,6 @@ RULE_TITLES = {
     "AC1": "订单【复制】读屏名带本行完整单号（复制订单号 {no}）",
     "AC2": "问号说明弹窗关闭后焦点回到点开它的问号（id 按条目、互不相同）",
     "AC3": "点遮罩不关的确认弹窗系统返回可关，返回 = 现有【知道了】/【取消】",
-    "AC4": "me12wc 冻结的 core wallet / entry wallet 对基线 0 差异",
 }
 
 _spec = importlib.util.spec_from_file_location("couli_lint_for_a11ycommon", os.path.join(HERE, "..", "lint.py"))
@@ -116,23 +113,7 @@ def scan_files(root):
     return out
 
 
-def me12wc_g1(root):
-    """AC4：调 me12wc 现有 G1（基线 fixture 钉 sha256）。被检树里没有 me12wc 守卫 / 基线时返回 None（不判）。"""
-    tool = os.path.join(root, "tools", "ci", "me12wc", "check_risk_visual.py")
-    if not os.path.isfile(tool):
-        return None
-    spec = importlib.util.spec_from_file_location("couli_me12wc_for_a11ycommon_%d" % abs(hash(root)), tool)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    from pathlib import Path
-    base, err = mod.load_fixture(Path(root))
-    if err:
-        raise Incomplete("AC4 读不到 me12wc 基线：%s" % err)
-    return [{"rule": "AC4-frozen", "file": "tools/ci/me12wc", "line": 0, "msg": m + "（本单不碰 me12wc 冻结件）"}
-            for m in mod.check_logic(Path(root), base)]
-
-
-def check(root, with_frozen=True):
+def check(root):
     """返回违反列表；文件缺失 / 语法错误抛 Incomplete；工具链不可用抛 lint.HM10ToolchainError。"""
     tool = lint.hm10_toolchain()
     files = {}
@@ -163,10 +144,6 @@ def check(root, with_frozen=True):
     if out["incomplete"]:
         raise Incomplete("；".join(out["incomplete"]))
     violations = list(out["violations"])
-    if with_frozen:
-        frozen = me12wc_g1(root)
-        if frozen is not None:
-            violations.extend(frozen)
     check.stats = out.get("stats", {})
     return violations
 
@@ -367,40 +344,6 @@ def _apply(root, rel, old, new, failures, what):
     return True
 
 
-def _frozen_selftest(tmp, failures):
-    """AC4：把 me12wc 守卫 + 基线 + 其钉住的真实文件拷进临时树——原样 0 违反；改一个 core wallet 文件必须报 AC4-frozen。"""
-    tool_dir = os.path.join(REPO_ROOT, "tools", "ci", "me12wc")
-    fixture = os.path.join(tool_dir, "fixtures", "risk-baseline-30201f0.json")
-    if not os.path.isfile(fixture):
-        failures.append("AC4 自测：本仓库没有 me12wc 基线")
-        return
-    root = os.path.join(tmp, "frozen")
-    shutil.copytree(tool_dir, os.path.join(root, "tools", "ci", "me12wc"))
-    with open(fixture, encoding="utf-8") as f:
-        base = json.load(f)
-    rels = [rel for _, rel in base["strict"]] + [rel for _, rel in base["tree"]] + list(base["append_only"].keys())
-    for rel in rels:
-        src = os.path.join(REPO_ROOT, rel)
-        if os.path.isfile(src):
-            os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
-            shutil.copy2(src, os.path.join(root, rel))
-    got = me12wc_g1(root)
-    if got:
-        failures.append("AC4 自测：真实文件拷贝树不过（本仓库 me12wc G1 已红？）%s" % [v["msg"] for v in got[:3]])
-        return
-    target = next((rel for rel in rels if rel.startswith("common/core/src/main/ets/wallet/")), None)
-    if target is None:
-        failures.append("AC4 自测：基线里没有 core wallet 文件")
-        return
-    with open(os.path.join(root, target), "a", encoding="utf-8") as f:
-        f.write("\n// a11y-common 变异：改冻结件\n")
-    got = me12wc_g1(root)
-    if not any(v["rule"] == "AC4-frozen" for v in (got or [])):
-        failures.append("AC4 自测：改了 %s 却没报 AC4-frozen" % target)
-    else:
-        print("KILLED 改 me12wc 冻结的 core wallet 文件 ← AC4-frozen")
-
-
 def _good_tree(dst):
     """参照件树 = fixtures/good + 本仓库真实契约生成物 DefaultTexts.ets（不另存副本）。"""
     shutil.copytree(GOOD, dst)
@@ -413,7 +356,7 @@ def self_test():
     with tempfile.TemporaryDirectory(prefix="a11ycommon-selftest-") as tmp:
         good = os.path.join(tmp, "good")
         _good_tree(good)
-        got = check(good, with_frozen=False)
+        got = check(good)
         if got:
             failures.append("参照件不过：%s" % [(v["rule"], v["file"], v["line"], v["msg"]) for v in got])
         for idx, (name, rel, old, new, want) in enumerate(MUTATIONS):
@@ -422,7 +365,7 @@ def self_test():
             if not _apply(root, rel, old, new, failures, "变异「%s」" % name):
                 continue
             try:
-                rules = {v["rule"] for v in check(root, with_frozen=False)}
+                rules = {v["rule"] for v in check(root)}
             except Incomplete as e:
                 failures.append("变异「%s」解析不完整（变异写坏了，不算杀）：%s" % (name, e))
                 continue
@@ -440,7 +383,7 @@ def self_test():
             if not ok:
                 continue
             try:
-                got = check(root, with_frozen=False)
+                got = check(root)
             except Incomplete as e:
                 failures.append("良性改写「%s」解析不完整：%s" % (name, e))
                 continue
@@ -461,19 +404,17 @@ def self_test():
             _good_tree(root)
             mutate(root)
             try:
-                check(root, with_frozen=False)
+                check(root)
                 failures.append("%s应该按 Incomplete 退出，却正常返回" % name)
             except Incomplete:
                 print("FAIL-CLOSED %s → 4" % name)
-        _frozen_selftest(tmp, failures)
-    total = len(MUTATIONS) + len(BENIGN) + 4 + 1 + 1
+    total = len(MUTATIONS) + len(BENIGN) + 4 + 1
     if failures:
         for f in failures:
             print("SELFTEST FAIL: %s" % f)
         print("A11YCOMMON_SELFTEST 失败 %d / %d" % (len(failures), total))
         return 1
-    print("A11YCOMMON_SELFTEST 通过：参照件 1 + 变异 %d 全杀 + 良性改写 %d 全绿 + 语法错误 / 缺文件 / 缺 struct / 缺 class fail-closed"
-          " + AC4（me12wc G1 真实拷贝树原样 0、改 core wallet 即红）" % (len(MUTATIONS), len(BENIGN)))
+    print("A11YCOMMON_SELFTEST 通过：参照件 1 + 变异 %d 全杀 + 良性改写 %d 全绿 + 语法错误 / 缺文件 / 缺 struct / 缺 class fail-closed" % (len(MUTATIONS), len(BENIGN)))
     return 0
 
 

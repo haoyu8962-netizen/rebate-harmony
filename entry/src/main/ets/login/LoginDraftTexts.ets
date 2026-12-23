@@ -42,6 +42,11 @@ export class LoginDraftTexts {
     m.set('login.get_code', '获取验证码');
     m.set('login.invite.entry', '有邀请码？填写邀请码（选填）');
     m.set('login.other_methods', '其他登录方式');
+    m.set('login.huawei.terms', '《华为账号用户认证协议》');
+    m.set('login.quick.bound', '华为账号绑定号码');
+    m.set('login.quick.other', '其他手机号登录');
+    m.set('login.quick.action', '华为账号一键登录');
+    m.set('login.quick.loading', '正在获取登录方式');
     m.set('login.huawei', '华为账号登录');
     // ---- LoginAgreeConfirm
     m.set('login.agree_confirm.title', '请阅读并同意以下条款');
@@ -101,6 +106,11 @@ export class LoginDraftTexts {
     m.set('bind_phone.merge.cancel', '取消');
     m.set('bind_phone.merge.ok', '并入');
     // TODO(N-29) MERGE-SUCCESS：锁定契约没有并号接口，确认后给明确的「暂不可用」（不发请求、不并号）。
+    m.set('bind_phone.merge.expired', '本次确认已失效，请重新获取验证码后绑定');
+    m.set('bind_phone.merge.target_verify', '该手机号账号需要身份验证。请先用手机号登录并完成验证，再绑定第三方登录方式。');
+    m.set('bind_phone.merge.login_required', '请用手机号重新登录，查看绑定结果');
+    m.set('bind_phone.merge.uncertain', '暂时没收到并入结果。可以按原请求重试，也可以取消后用手机号登录查看。');
+    m.set('bind_phone.merge.retry', '重试原请求');
     m.set('bind_phone.merge.unavailable', '暂时无法并入原账号，请稍后再试，或退出后用手机号登录');
     // ---- 设置页·退出登录（BR-TEXT-14 表 C settings.logout.*，契约快照未同步）
     m.set('settings.logout', '退出登录');

@@ -228,6 +228,7 @@ export class WalletDraftTexts {
     m.set('labor.signing', '签署中…');
     m.set('labor.unavailable', '协议正文暂未提供');
     m.set('labor.signed', '劳务协议已签署');
+    m.set('labor.signed_version', '已签署版本 {version}，当前无需重新签署');
     m.set('labor.load_failed', '协议没有加载出来');
     // ---- 「我的」占位页的冒烟入口（brief §1：不实现「我的」页）
     m.set('me.wallet_entry', '钱包');

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 112">
+  <defs>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#fffdf7"/><stop offset="100%" stop-color="#ffe3c3"/></linearGradient>
+  </defs>
+  <path d="m32 4 3 8 8 3-8 3-3 8-3-8-8-3 8-3z M113 7l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#ffedaa"/>
+  <g transform="rotate(8 63 58)">
+    <path d="M9 37q28-9 55 5 24-14 55-5v60q-30-10-55 4-24-14-55-4z" fill="#70270d" opacity=".4"/>
+    <path d="M9 33q28-9 55 5 24-14 55-5v60q-30-10-55 4-24-14-55-4z" fill="#ffa24a" stroke="#ffbe62" stroke-width="2"/>
+    <path d="M64 34q-21-14-49-9v59q27-5 49 8z" fill="url(#paper)"/>
+    <path d="M64 34q21-14 49-9v59q-27-5-49 8z" fill="#fff9e8"/>
+    <path d="M64 34v58" stroke="#e7a071" stroke-width="2"/>
+    <path d="M26 41q12-1 25 4M26 52q12-1 25 4M26 63l14 1M76 66q11-4 22-4" stroke="#db946b" stroke-width="4" stroke-linecap="round" fill="none"/>
+    <path d="M79 45l6 5 11-13" stroke="#147462" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M94 24q6-1 12 0v23l-6-5-6 5z" fill="#ffbd44"/>
+  </g>
+</svg>

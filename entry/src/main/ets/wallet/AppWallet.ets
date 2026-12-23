@@ -6,7 +6,7 @@ import {
   FundPageFactory, ApiClient, ApiClientWalletPort, ApiOutcome, ApiRequest, ApiResult, AppConfig, SessionIdentity, WalletSessionReconciler, ClientEvents,
   ClipboardController,
   ConfigStore, CouliPreferences, FileSlot, OrderCacheStore,
-  OrderPendingMark, PendingKeyRecord, RealNameRemote, RouteDestination,
+  LaborRemote, OrderPendingMark, PendingKeyRecord, RealNameRemote, RouteDestination,
   RouteTable, TransportFailure, WalletApiPort, WalletCacheCleaner, WalletConfigPort, WalletController, WalletDeps,
   WalletHelpLink, WalletJson, WalletRecord, WalletSession, WalletStaleCache,
   WithdrawInputBackend, WithdrawInputDraft
@@ -342,10 +342,13 @@ export class AppWallet {
 
   deps(): WalletDeps {
     const d: WalletDeps = new WalletDeps(this.api, this.session);
+    d.reverifyAvailable = (): boolean => AppMe.routeAvailable('Reverify');
     d.scope = (): string => AppWallet.scopeKey();
     d.account = (): string | null => AppWallet.account();
     d.config = this.config;
     d.contract = BuildVariant.walletContract();
+    d.labor = (owner: () => boolean): LaborRemote =>
+      new LaborRemote(this.api, owner, this.session.readGate.sendAllowed, this.session.laborGate.sendAllowed);
     // 实名提交的真实接口（Debug 假服务打开时 contract 优先）。同意 version：legal.privacy.version，取不到回落包内版本（与个性化同意同一对，D10-1033 ②）。
     d.realname = new RealNameRemote(this.api, (): number | null => AppMe.legalPrivacyVersion(), (): number | null => {
       const bundled: number = Number.parseInt(BundledLegal.PRIVACY_POLICY_VERSION, 10);
@@ -364,7 +367,7 @@ export class AppWallet {
     d.forceUpdate = (): void => AppUpdate.shared.onServerForced();
     // 统一客服出口（客服任务接入前打开帮助中心，同 APP-08 G09）。
     d.customerService = (): void => AppLogin.openCustomerService();
-    // TODO(N-32) rule-gaps H05：privacy / agreement 的重新同意没有可供资金页调用的统一入口，只提示 error.10004。
+    // privacy / agreement 在 ApiClient 统一处理，资金操作始终回本页由用户重新提交。
     d.reconsent = (_type: string): void => {
     };
     // 发码槽位（LOCK-harmony 段 3，D10-1658 ①）：只作重发计时的键、不上送；Release 有账号时为不含数字的占位，Debug 假服务用测试号码。

@@ -1,6 +1,6 @@
 import {
   AppConfig, EnvironmentGate, ExternalPageOptions, PrivacyDecision, PrivacyPromptStage, RouteDestination, RoutePolicy,
-  RouteTable, UpdateStatusRaw
+  H5Route, InviteRoutes, RouteTable, UpdateStatusRaw
 } from 'core';
 import {
   CouliColors, CouliFontWeight, CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography
@@ -9,6 +9,9 @@ import { DefaultTexts } from 'generated';
 import { BuildVariant, VariantDestination } from 'entry/ets/variant/BuildVariant';
 import { PermissionPrompt } from '../permission/PermissionPrompt';
 import { PermissionPromptModel } from '../permission/PermissionPromptModel';
+import { AppDataCopyPage, AppReverifyPage } from '../me/IdentityPages';
+import { AppClientCore } from '../clientcore/AppClientCore';
+import { ShellState } from '../shell/ShellState';
 import { AppPrivacy } from '../privacy/AppPrivacy';
 import { PrivacyPrompt } from '../privacy/PrivacyPrompt';
 import { AppRouting, UPGRADE_PROMPT_PAGE } from '../routing/AppRouting';
@@ -18,16 +21,21 @@ import { ShellDraftTexts } from '../shell/ShellDraftTexts';
 import { AppUpdate } from '../update/AppUpdate';
 import { ForceUpdatePage } from '../update/ForceUpdatePage';
 import { UpdatePrompt } from '../update/UpdatePrompt';
-import { RoutePlaceholderPage } from './RoutePlaceholderPage';
+import { AppH5Destination, RouteStatusPage } from '../web/AppH5Destination';
 import { AppLogin } from '../login/AppLogin';
 import { AppBindPhonePage, AppLoginPage, destinationReadonly } from '../login/LoginPages';
 import { AppExternalPage, AppWebPage, destinationUrl } from '../web/WebPages';
 import { AppProductPage, AppSearch, AppSearchPage } from '../search/AppSearch';
+import { DiscoveryPage } from '../discovery/DiscoveryPage';
+import { InvitePage } from '../invite/InvitePage';
+import { AppShareHubPage } from '../share/ShareHubPage';
+import { AppLinkLandingPage } from '../share/LinkLandingPage';
+import { AppProductSharePage } from '../share/SharePages';
 import { AuthManagePage } from '../trade/AuthManagePage';
 import { AppClipboard } from '../clipboard/AppClipboard';
 import { AppOrders } from '../orders/AppOrders';
 import { AppOrderDetailPage, appOrdersTabBuilder } from '../orders/OrderPages';
-import { TabRootSlots } from '../shell/TabRoots';
+import { SHELL_TABS, TabRootSlots } from '../shell/TabRoots';
 import { appAgentTabBuilder } from '../agent/AgentPages';
 import { AppAgent } from '../agent/AppAgent';
 import { AppWallet } from '../wallet/AppWallet';
@@ -58,6 +66,7 @@ const RETRY_KEY: string = 'external_page.retry';
 const SETTINGS_ROUTE: string = 'Settings';
 const SEARCH_ROUTE: string = 'Search';
 const PRODUCT_DETAIL_ROUTE: string = 'ProductDetail';
+const PRODUCT_SHARE_ROUTE: string = 'ProductShare';
 const AUTH_MANAGE_ROUTE: string = 'AuthManage';
 const ORDER_DETAIL_ROUTE: string = 'OrderDetail';
 
@@ -105,6 +114,15 @@ struct RootPage {
   @Local update: AppUpdate = AppUpdate.shared;
   @Local permissionPrompt: PermissionPromptModel = PermissionPromptModel.shared;
   @Local cs: AppCsSheet = AppCsSheet.shared;
+
+  private readonly usagePages: () => string[] = (): string[] => {
+    const shell = ShellState.shared;
+    const stack = this.pathStack.getAllPathName();
+    if (stack.length === 0 && (!this.shellVisible() || !shell.rootsOpened)) {
+      return [];
+    }
+    return [SHELL_TABS[shell.selected]?.route ?? '', ...stack];
+  };
 
   aboutToAppear(): void {
     // APP-08：订单 Tab 根页（entry 组合）在外壳构建前登记（见 TabRootSlots）。
@@ -182,12 +200,25 @@ struct RootPage {
     } else if (name === RoutePolicy.BIND_PHONE) {
       // 绑手机页（APP-05b）。
       AppBindPhonePage()
+    } else if (InviteRoutes.handles(name)) {
+      InvitePage({ param: param })
     } else if (name === SEARCH_ROUTE) {
       // 搜索页（APP-06a）。参数只认 Router 放进来的 RouteDestination（q、platform）。
       AppSearchPage({ param: param })
     } else if (name === PRODUCT_DETAIL_ROUTE) {
       // 商品详情（APP-06a）：platform、product_key、item_ref。
       AppProductPage({ param: param })
+    } else if (name === 'HotRankList') {
+      DiscoveryPage({ ranking: true, param: param })
+    } else if (name === 'Favorites') {
+      DiscoveryPage({ ranking: false, param: param })
+    } else if (name === 'ShareHub') {
+      AppShareHubPage()
+    } else if (name === 'LinkLanding') {
+      AppLinkLandingPage({ param: param })
+    } else if (name === PRODUCT_SHARE_ROUTE) {
+      // 分享商品（APP-13s / HM-10s）：platform、product_key、link_id?。契约 since 仍为 null，只在 Debug 路由可用性覆盖打开时可达。
+      AppProductSharePage({ param: param })
     } else if (name === ORDER_DETAIL_ROUTE) {
       // 订单详情（APP-08）：order_id。
       AppOrderDetailPage({ param: param })
@@ -224,20 +255,24 @@ struct RootPage {
     } else if (name === 'RiskNotice') {
       // 封禁 / 冻结说明（APP-12）：10006 的统一落点。
       AppRiskNoticePage()
+    } else if (name === 'Reverify') {
+      AppReverifyPage()
+    } else if (name === 'DataCopy') {
+      AppDataCopyPage()
     } else if (name === 'Appeal') {
       // 账户申诉（APP-12）：提交、进度、结果同一页。
       AppAppealPage()
     } else if (BuildVariant.ownsRoute(name)) {
       // Debug / Staging 的调试专用页（APP-11 HomePreview 等，debug_only）：Release 的同名函数恒为 false。
       VariantDestination(name, param)
-    } else if (name === UPGRADE_PROMPT_PAGE || RouteTable.has(name)) {
-      // 业务路由与内置升级提示页：占位页（各 Feature 的入口视图接入前）。参数只认 Router 放进来的 RouteDestination。
-      // 强更状态下守卫只放行从强更页进入的次要入口，所以 below_min 时出现的这几页都来自强更页：带强更状态 / 受限登录标记。
-      RoutePlaceholderPage({
-        route: name,
-        readonlyMode: param instanceof RouteDestination ? (param as RouteDestination).readonly : false,
+    } else if (H5Route.matches(name)) {
+      AppH5Destination({
+        name: name,
+        destination: param instanceof RouteDestination ? param as RouteDestination : null,
         fromForceUpdate: AppUpdate.shared.belowMin && RoutePolicy.FORCE_UPDATE_SECONDARY_ROUTES.indexOf(name) >= 0
       })
+    } else if (name === UPGRADE_PROMPT_PAGE || RouteTable.has(name)) {
+      RouteStatusPage({ messageKey: name === UPGRADE_PROMPT_PAGE ? 'error.10405' : 'web_page.maintenance' })
     } else {
       VariantDestination(name, param)
     }
@@ -319,6 +354,7 @@ struct RootPage {
               AppHome.shared.navigationShown(this.pathStack.getAllPathName());
               // APP-10：Agent 页被盖住 / 回到导航根（同意弹窗打开前复核可见性、购买续执行许可）。
               AppAgent.shared.navigationShown(this.pathStack.getAllPathName());
+              AppClientCore.shared.usage.shown();
             }
           });
           AppRouting.shared.attachNavigation(this.pathStack);
@@ -333,6 +369,13 @@ struct RootPage {
           AppMe.shared.attachUi(this.getUIContext());
           AppHome.shared.attachUi(this.getUIContext());
           AppAgent.shared.attachUi(this.getUIContext());
+          ShellState.onRootShown.register('client_usage', (_destination: RouteDestination): void => {
+            AppClientCore.shared.usage.shown();
+          });
+          AppClientCore.shared.usage.attach(this.usagePages);
+        })
+        .onDisAppear(() => {
+          AppClientCore.shared.usage.detach(this.usagePages);
         })
 
         if (this.promptVisible()) {

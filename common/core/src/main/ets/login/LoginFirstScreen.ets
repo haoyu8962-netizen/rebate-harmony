@@ -61,7 +61,7 @@ export class QuickLoginDeps {
   }
 }
 
-/** 只管理视图模型；官方组件和周围布局留待视觉闸与 HM-14b。 */
+/** 统一处理系统组件、协议确认框和短信回退的顺序。离开页面后不再派送。 */
 export class QuickLoginFlow {
   static readonly PREFETCH_TIMEOUT_MILLIS: number = 5000;
   /** 共享确认框的按钮键沿用 HM-13a；一键页正文另外包含华为认证协议。 */
@@ -71,6 +71,7 @@ export class QuickLoginFlow {
   private readonly deps: QuickLoginDeps;
   private readonly page: LoginPageFlow;
   private readonly service: OneTapLoginService;
+  changed: () => void = (): void => {};
   private screenRaw: string = LoginFirstScreen.PENDING;
   private phone: string | null = null;
   private feedback: string | null = null;
@@ -88,8 +89,33 @@ export class QuickLoginFlow {
     this.agreement = this.page.agreement;
     this.service = new OneTapLoginService(deps.client, deps.login, deps.legal);
     deps.port.setAgreement(this.agreement.checked);
-    deps.port.listen((): Promise<void> => this.onClick(),
-      (result: QuickLoginCredential): Promise<void> => this.onCredential(result));
+    deps.port.listen((): Promise<void> => this.observe(this.onClick()),
+      (result: QuickLoginCredential): Promise<void> => this.observe(this.onCredential(result)));
+  }
+
+  private async observe(task: Promise<void>): Promise<void> {
+    this.changed();
+    try {
+      await task;
+    } catch (error) {
+      this.feedback = LoginService.GENERIC_KEY;
+      this.otherPhone();
+    } finally {
+      this.changed();
+    }
+  }
+
+  /** 页面退场立即丢弃匿名号和在途授权，迟到结果不能再提交。 */
+  leave(): void {
+    this.changed = (): void => {};
+    this.revision++;
+    this.endPrefetch();
+    this.attempt = null;
+    this.phone = null;
+    this.screenRaw = LoginFirstScreen.PHONE_PAGE;
+    this.page.cancelAgree();
+    this.uncheck();
+    this.deps.login.invalidateAttempt();
   }
 
   get screen(): string {
@@ -147,6 +173,7 @@ export class QuickLoginFlow {
     if (!this.deps.privacyReady() || !this.deps.capable()) {
       this.screenRaw = LoginFirstScreen.PHONE_PAGE;
       this.settled = Promise.resolve();
+      this.changed();
       return Promise.resolve();
     }
     const ticket: AttemptTicket = this.deps.login.attemptTicket();
@@ -167,6 +194,7 @@ export class QuickLoginFlow {
       this.screenRaw = choice.screen;
       this.phone = choice.screen === LoginFirstScreen.QUICK_LOGIN && value !== null ? value.anonymousPhone : null;
       this.endPrefetch();
+      this.changed();
     };
     const fetched: Promise<void> = this.prefetch().then((value: QuickLoginPrefetch | null): void => handle(value));
     const timeout: Promise<void> = this.deps.delay(QuickLoginFlow.PREFETCH_TIMEOUT_MILLIS)
@@ -220,6 +248,7 @@ export class QuickLoginFlow {
     this.phone = null;
     this.page.backToPhone();
     this.screenRaw = LoginFirstScreen.PHONE_PAGE;
+    this.changed();
   }
 
   private ready(): boolean {
@@ -227,7 +256,7 @@ export class QuickLoginFlow {
   }
 
   private async onClick(): Promise<void> {
-    if (!this.ready() || this.submitting || this.deps.login.busy || this.deps.oauth?.busy === true) {
+    if (!this.ready() || this.submitting || this.attempt !== null || this.deps.login.busy || this.deps.oauth?.busy === true) {
       return;
     }
     this.feedback = null;
@@ -270,6 +299,7 @@ export class QuickLoginFlow {
     const consentAt: number | null = this.agreement.consentAtMillis;
     const code: string | null = result.authorizationCode;
     if (!this.agreement.checked || consentAt === null || code === null || code.length === 0) {
+      this.attempt = null;
       return;
     }
     const attempt: Promise<OneTapAttempt | null> = this.attempt;

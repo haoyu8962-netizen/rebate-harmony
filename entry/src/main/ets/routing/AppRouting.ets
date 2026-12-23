@@ -65,7 +65,7 @@ export class RoutingPlaceholders {
   // 强更检查已接 AppUpdate（APP-02c）：readiness() / guardState() 读 AppUpdate.shared.routerStatus()。
   // 会话（APP-05a）：EntryAbility 接上 AppLogin.sessionState（游客 / 已绑手机 / 受限会话，按 ApiClient 的有效会话现算）。
   session: () => SessionState = () => SessionState.GUEST;
-  // TODO(APP-05): 接实名结论；未知按未实名（auth=realname 进实名前置）。
+  // AppWallet 在会话同步时提供实名结论；未知按未实名。
   realnameVerified: boolean = false;
   /**
    * ExternalPage / WebPage 的目标白名单（APP-04 起由 AppBridge.routeTargets 接 /v1/config：external_hosts 与
@@ -183,14 +183,44 @@ export class AppRouting {
     return this.router.open(RouteRequest.of(route, RouteSource.IN_APP, params));
   }
 
-  /**
-   * 商品回流意图（BR-ATTR-29 ②(a)；APP-04 R1-08）：ExternalWebView 取消了去往商品页的导航，交来去掉 # 之后的地址。
-   * 返回 true 表示已接手（识别并打开原生 ProductDetail，压在容器之上）；false 表示现在处理不了，容器给出
-   * external_page.product_unresolved 的失败提示，原页面不动。
-   * TODO(APP-08)：POST /v1/inputs/parse 识别出 platform 与 product_key 后，经 openInApp('ProductDetail', …) 打开；在此之前
-   * 拿不到 ProductDetail 的必填参数，一律按处理不了返回 false（不打开占位详情、不加载平台页面）。
-   */
-  productIntent(_urlWithoutFragment: string): boolean {
+  /** 仅在内存按路由参数对象标识一次来源。不改路由协议，不把渠道归因交给网页指定。 */
+  private externalParams: Record<string, Object> | null = null;
+  private backgroundEpoch: number = 0;
+  private foreground: boolean = true;
+
+  setForeground(visible: boolean): void {
+    this.foreground = visible;
+    if (!visible) {
+      this.backgroundEpoch++;
+      this.externalParams = null;
+    }
+  }
+
+  externalLifetime(): () => boolean {
+    const generation = this.backgroundEpoch;
+    return (): boolean => this.foreground && generation === this.backgroundEpoch;
+  }
+
+  productIntent(params: Record<string, Object>): boolean {
+    if (!this.foreground || this.privacyState !== PrivacyState.CONSENTED || !this.presentationReady) {
+      return false;
+    }
+    this.externalParams = params;
+    const request = RouteRequest.of('ProductDetail', RouteSource.BRIDGE, params);
+    const decision = this.router.open(request);
+    const shown = decision.route === 'ProductDetail' &&
+      (decision.kind === GuardDecisionKind.OPEN || decision.kind === GuardDecisionKind.OPEN_READONLY);
+    if (!shown) {
+      this.externalParams = null;
+    }
+    return shown;
+  }
+
+  consumeExternalProduct(destination: Object): boolean {
+    if (destination instanceof RouteDestination && destination.params === this.externalParams) {
+      this.externalParams = null;
+      return true;
+    }
     return false;
   }
 
@@ -216,7 +246,7 @@ export class AppRouting {
   /**
    * 外部拉起（EntryAbility.onCreate / onNewWant）：只认 want.uri 的深链；解析失败丢弃。
    * 成功的作为启动意图排队，等环境、隐私闸门、强更检查都有结论且导航就绪后交给 Router（03 §4.4 冷启动顺序）。
-   * TODO(APP-推送): 推送点击的消息编号由推送 SDK 回调交给 router.openPush，不从 want.parameters 读。
+   * 推送点击的消息编号由 AppMe 的 SDK 回调交给 router.openPush，不从 want.parameters 读。
    */
   handleWant(want: Want, hot: boolean = false): void {
     const uri: string | undefined = want.uri;
@@ -240,7 +270,7 @@ export class AppRouting {
    * 推送点击（热启动 / 冷启动的推送 SDK 回调）：Router 记下回查器；强更检查中、或 Navigation / Tab 外壳未就绪（冷启动，
    * R1-03）时不回查，消息编号留在启动队列。随后走一次 stateChanged：确保等待到期定时器已设；检查完成或等满 5 秒、
    * 且外壳就绪（setShellReady(true) 也会调 stateChanged）时 Router 用记下的回查器回查并执行（R2-01）。
-   * TODO(APP-推送): 推送 SDK 回调接到这里；回查器由 APP-03 的网络层提供。
+   * AppMe 在同意后订阅消息编号，通过 PushMessageReader 回查本人消息。
    */
   openPush(messageId: string, landing: PushLanding, hot: boolean = true): Promise<void> | null {
     if (hot && this.privacyPromptShowing()) {

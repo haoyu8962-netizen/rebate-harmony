@@ -47,7 +47,8 @@ export async function drainUiTasks(driver: Driver): Promise<void> {
 
 // 不调用不可取消的原生 scrollSearch。每一页只有一条已 await 的 swipe，
 // 框架收尾后在下一条 SDK 调用前检查停止；没有后台搜索 Promise 可以残留。
-export async function searchUiComponent(driver: Driver, container: On, selector: On): Promise<Component> {
+export async function searchUiComponent(driver: Driver, container: On, selector: On,
+  longList: boolean = false): Promise<Component> {
   const deadline: number = Date.now() + 120000;
   for (const reverse of [false, true]) {
     const phaseDeadline: number = reverse ? deadline : deadline - 60000;
@@ -80,7 +81,9 @@ export async function searchUiComponent(driver: Driver, container: On, selector:
       const x: number = Math.floor(view.left + (view.right - view.left) * 0.02);
       const top: number = Math.floor(view.top + (view.bottom - view.top) * 0.15);
       const bottom: number = Math.floor(view.bottom - (view.bottom - view.top) * 0.15);
-      await driver.swipe(x, reverse ? top : bottom, x, reverse ? bottom : top, 600);
+      // 长列表跨组时，前两次小步查找后加快向下翻页。距离、逐屏判定和预算不变，反向补查仍用原速。
+      const speed: number = longList && !reverse && page >= 2 ? 1200 : 600;
+      await driver.swipe(x, reverse ? top : bottom, x, reverse ? bottom : top, speed);
       uiCheckpoint();
       expect(await driver.waitForIdle(200, 8000)).assertTrue();
       uiCheckpoint();

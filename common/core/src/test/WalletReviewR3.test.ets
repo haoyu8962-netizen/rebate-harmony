@@ -6,9 +6,9 @@ import {
   PayoutAccountController, PayoutAccountForm, PayoutPhase, TransportRequest, TransportResponse, WalletController, WalletDraftTexts,
   WalletMessage, WalletPhase, WithdrawController, WithdrawPhase, WithdrawRecordsController
 } from '../../Index';
-import { envelope } from './NetworkTestRig';
+import { envelope, header } from './NetworkTestRig';
 import {
-  NOW, openWithdraw, passStepUp, queryOfReq, settle, summaryJson, WalletFixture, withdrawal
+  ALIPAY, NOW, openWithdraw, passStepUp, PAYOUT_PUT, payoutForm, payoutToStepUp, queryOfReq, settle, summaryJson, WalletFixture, withdrawal
 } from './WalletIntegration.test';
 
 /** LOCK-harmony 段 3（D10-2141 ①）：预置 payout_account_change 令牌的业务摘要键（StepUpBusinessSummary.key 格式），与随后保存的原体同一账号。 */
@@ -151,9 +151,10 @@ export default function walletReviewR3Test() {
       expect(p.snapshot.form.cardNo).assertEqual('6222 0000 0000 0009');
     });
 
-    it('R3_04_withdraw_covered_page_defers_step_up_and_risk_dialog', 0, async () => {
+    it('R3_04_withdraw_covered_page_10003_no_panel_and_defers_risk_dialog', 0, async () => {
       // 旧逻辑：提交在途时点收款账号行进入 PayoutAccount（onHidden），原请求返回 10003 / 44001 → 隐藏页仍发布 stepUpAction /
       // riskDialog，页面立即开面板或弹窗（第一组断言 stepUpAction 非空）。
+      // D38：提现得到 10003 不再开面板（覆盖中、回来后、可见时都一样）；面板延后与续发由下一条改收款用例验证。
       const f: WalletFixture = new WalletFixture();
       f.reply('POST /v1/withdrawals', (_r: TransportRequest) => null);
       const c: WithdrawController = await openWithdraw(f);
@@ -166,17 +167,26 @@ export default function walletReviewR3Test() {
       expect(f.stack.names[f.stack.names.length - 1]).assertEqual('PayoutAccount');
       f.held[f.held.length - 1].resolve(envelope(10003, '{}'));
       await settle();
-      // 状态已结算到 STEP_UP（原键保留），但不打开面板
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
+      // 状态已结算回可编辑，不打开面板、不自动重发
+      expect(c.snapshot.phase).assertEqual(WithdrawPhase.EDITING);
       expect(c.snapshot.stepUpAction).assertNull();
       expect(c.createStepUp()).assertNull();
-      // 回到本页：面板打开，验证后沿用原键重放
+      expect(f.count('POST /v1/withdrawals')).assertEqual(1);
+      // 回到本页：仍不开面板、不发码、不自动重发；用户再次提交成功
       f.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(0, withdrawal('W1', 'PENDING_REVIEW', 1000,
         CREATED, ',"channel_order_id":null')));
       c.onShown();
-      expect(c.snapshot.stepUpAction as string).assertEqual(WithdrawController.STEP_UP_ACTION);
-      await passStepUp(c);
+      await settle();
+      expect(c.snapshot.stepUpAction).assertNull();
+      expect(c.createStepUp()).assertNull();
+      expect(f.count('POST /v1/withdrawals')).assertEqual(1);
+      expect(c.snapshot.inputText).assertEqual('10');
+      expect(c.submit()).assertTrue();
+      await settle();
+      expect(f.count('POST /v1/withdrawals')).assertEqual(2);
+      expect(header(f.last('POST /v1/withdrawals'), 'X-Step-Up-Token') === undefined).assertTrue();
       expect(c.snapshot.phase).assertEqual(WithdrawPhase.DONE);
+      expect(f.count('/v1/auth/sms-codes') + f.count('/v1/auth/step-up')).assertEqual(0);
 
       // 44001：本页刚发起导航（导航世代已变，onHidden 还没到）就到达 → 不弹窗；回到本页再弹
       const g: WalletFixture = new WalletFixture();
@@ -212,14 +222,19 @@ export default function walletReviewR3Test() {
       expect(h.stack.names.indexOf('RealName')).assertEqual(-1);
       expect(c3.snapshot.banner !== null).assertTrue();
 
-      // 页面一直可见：照常立即打开（不误伤）
+      // 页面一直可见：改收款照常立即打开（不误伤），提现不打开
       const k: WalletFixture = new WalletFixture();
-      const c4: WithdrawController = await openWithdraw(k);
-      c4.fillQuick(1000, c4.snapshot.version);
+      const c4: PayoutAccountController = await payoutToStepUp(k);
+      expect(c4.snapshot.stepUpAction as string).assertEqual(PayoutAccountController.STEP_UP_ACTION);
+      const m: WalletFixture = new WalletFixture();
+      m.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(10003, '{}'));
+      const c5: WithdrawController = await openWithdraw(m);
+      c5.fillQuick(1000, c5.snapshot.version);
       await settle();
-      c4.submit();
+      expect(c5.submit()).assertTrue();
       await settle();
-      expect(c4.snapshot.stepUpAction as string).assertEqual(WithdrawController.STEP_UP_ACTION);
+      expect(c5.snapshot.stepUpAction).assertNull();
+      expect(c5.snapshot.phase).assertEqual(WithdrawPhase.EDITING);
     });
 
     it('R3_04_payout_covered_page_defers_step_up_and_risk_dialog', 0, async () => {
@@ -243,6 +258,25 @@ export default function walletReviewR3Test() {
       expect(p.createStepUp()).assertNull();
       p.onShown();
       expect(p.snapshot.stepUpAction as string).assertEqual(PayoutAccountController.STEP_UP_ACTION);
+      // D38：原在提现用例里的「回来开面板 → 验证 → 原键重放成功」改在这里验证（另起一页，下面的关闭分支照旧）
+      const v: WalletFixture = new WalletFixture();
+      v.reply(PAYOUT_PUT, (_r: TransportRequest) => null);
+      const pv: PayoutAccountController = await payoutForm(v);
+      expect(pv.save()).assertTrue();
+      await settle();
+      pv.onHidden();
+      v.held[v.held.length - 1].resolve(envelope(10003, '{}'));
+      await settle();
+      expect(pv.snapshot.stepUpAction).assertNull();
+      const firstKey: string = header(v.last(PAYOUT_PUT), 'Idempotency-Key') as string;
+      v.reply(PAYOUT_PUT, (_r: TransportRequest) => envelope(0, ALIPAY));
+      pv.onShown();
+      expect(pv.snapshot.stepUpAction as string).assertEqual(PayoutAccountController.STEP_UP_ACTION);
+      await passStepUp(pv);
+      expect(v.count(PAYOUT_PUT)).assertEqual(2);
+      expect(header(v.last(PAYOUT_PUT), 'Idempotency-Key') as string).assertEqual(firstKey);
+      expect(header(v.last(PAYOUT_PUT), 'X-Step-Up-Token') as string).assertEqual('fixture-step-token');
+      expect(pv.snapshot.phase).assertEqual(PayoutPhase.VIEW);
       p.stepUpClosed();
       expect(p.snapshot.phase).assertEqual(PayoutPhase.FORM);
       // 44001：本页发起了导航（打开实名页）后到达 → 不弹窗；回到本页再弹，已填内容保留

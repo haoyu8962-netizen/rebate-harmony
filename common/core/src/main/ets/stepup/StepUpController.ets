@@ -1,6 +1,6 @@
 // 二次验证面板的执行器（StepUpSheet；APP-09 brief §2.6、APP-13a §2 第 7 项；BR-ID-08 短信方式、BR-WDR-01）。
-// APP-13a：从 wallet/ 挪到共用位置，依赖改为通用接口 StepUpDeps（钱包与账号的执行器依赖都实现它），支持 withdraw、
-// payout_account、phone_change、account_deletion 四个 action；受限会话（deletion_only）下只允许 account_deletion，其余本地拒绝、不发请求。
+// APP-13a：从 wallet/ 挪到共用位置，依赖改为通用接口 StepUpDeps（钱包与账号的执行器依赖都实现它），支持
+// payout_account_change、phone_change、account_deletion 三个 action；受限会话（deletion_only）下只允许 account_deletion，其余本地拒绝、不发请求。
 // 拿到的 token 记进共享缓存时绑定打开面板的会话归属（scope），按账号、会话归属与 action 隔离（APP-13a G23）。
 // - 打开即对当前 action 发码：sendSmsCode {purpose: step_up, action}（LOCK-harmony 段 3，D10-1635 ①、D10-1658 ①：不带 phone，服务端按
 //   本人令牌发到账号绑定的手机）；请求置 requiresSession（没有本人会话本地拒、零写出）。本机号码槽位（stepUpPhone：Debug 为测试号，

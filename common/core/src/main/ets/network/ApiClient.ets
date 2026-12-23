@@ -210,6 +210,11 @@ export class ApiClientDeps {
   riskNotice: (generation: number, navigationMark: string, permit: (() => boolean) | null) => void =
     (_g: number, _m: string, _p: (() => boolean) | null) => {
     };
+  /** 10010 只通知发起操作仍在栈顶的页面，不重放。 */
+  renewConsent: ((kind: string, generation: number, valid: () => boolean) => Promise<boolean>) | null = null;
+  reverify: (source: string, generation: number, navigationMark: string, permit: (() => boolean) | null) => void =
+    (_s: string, _g: number, _m: string, _p: (() => boolean) | null) => {
+    };
   /**
    * APP-12 R1-08、R2-03：调用入口时的导航票据（App 给真正的导航世代：导航栈每次改动、切 Tab、进后台都推进，另含栈的页面名）。
    * 每个逻辑调用入口（request、confirmPending、abandonPending、受限会话刷新）在 bind 里同步记下，重放、刷新屏障后的续发沿用原票据；
@@ -290,6 +295,8 @@ export class ApiRequest {
    * 满足五类条件的声明请求不等刷新屏障（D10-2108 Q2、D10-1658 ④）。
    */
   sendsWhenIdentityUnknown: boolean = false;
+  /** 只用于 ingestEvents。undefined 沿用通用规则，null 为游客；只有事件发生账号与当前令牌一致才带本人令牌。 */
+  eventAccount: string | null | undefined = undefined;
   /**
    * 「必须有本人会话」（LOCK-harmony 段 3；03 §4.2 第四条、D10-1703 末句，同安卓 ApiCall.requiresSession、iOS 段 2 S2-1）。缺省 false。
    * 只给二次验证面板的 step_up 发码（x-auth=optional）：组好的请求没有本人令牌（确认游客、没有会话）时本地拒 session_unreadable、零写出，
@@ -468,6 +475,7 @@ class SessionRead {
 }
 
 class CallContext {
+  consentRequested: boolean = false;
   /** 逻辑调用标识（未决键的占用绑定它，lessons 26）。 */
   readonly id: number;
   /** 入口时有会话且这个接口带 Authorization：要核对账号与会话世代。 */
@@ -721,7 +729,7 @@ export class ClientScope {
 export class ApiClient {
   /** 签发会话的操作（响应 data 为 TokenPair）。 */
   static readonly SESSION_ISSUING: string[] = ['loginBySms', 'loginByWechat', 'loginByApple', 'loginByHuawei',
-    'refreshToken', OneTapLoginPort.OPERATION_ID];
+    'refreshToken', 'mergeAccount', OneTapLoginPort.OPERATION_ID];
   static readonly REFRESH_OPERATION: string = 'refreshToken';
   /** 登出（settings.logout）：回 10404 时不发会话级跳登录 Effect。 */
   static readonly LOGOUT_OPERATION: string = 'logout';
@@ -1684,7 +1692,7 @@ export class ApiClient {
     const record: PendingKeyRecord | null = store.state(key).record;
     const operation: ApiOperation | undefined = record === null ? undefined : ApiOperations.byId(record.operationId);
     const abandonOp: ApiOperation | undefined = ApiOperations.byId(ApiClient.ABANDON_OPERATION);
-    if (record === null || operation === undefined || operation.stepUp === null || abandonOp === undefined
+    if (record === null || operation === undefined || operation.sensitiveAction === null || abandonOp === undefined
       || record.stateRaw !== PendingKeyStateRaw.UNKNOWN) {
       return ApiResult.rejected(LocalRejectReason.PENDING_KEY_UNRESOLVED);
     }
@@ -1703,7 +1711,7 @@ export class ApiClient {
     }
     ctx.sendAllowed = sendAllowed;
     ctx.navigationPermit = navigationPermit;
-    const body: string = JSON.stringify(new AbandonBody(operation.stepUp, key));
+    const body: string = JSON.stringify(new AbandonBody(operation.sensitiveAction, key));
     let result: ApiResult = ApiResult.rejected(LocalRejectReason.CANCELLED);
     try {
       result = await this.runCall(new Attempt(new ApiRequest(ApiClient.ABANDON_OPERATION, {}, '', body), abandonOp,
@@ -1828,7 +1836,7 @@ export class ApiClient {
     const record: PendingKeyRecord | null = store.state(key).record;
     const operation: ApiOperation | undefined = record === null ? undefined : ApiOperations.byId(record.operationId);
     if (abandon) {
-      if (record === null || operation === undefined || operation.stepUp === null
+      if (record === null || operation === undefined || operation.sensitiveAction === null
         || ApiOperations.byId(ApiClient.ABANDON_OPERATION) === undefined || record.stateRaw !== PendingKeyStateRaw.UNKNOWN) {
         return LocalRejectReason.PENDING_KEY_UNRESOLVED;
       }
@@ -2119,12 +2127,32 @@ export class ApiClient {
   }
 
   /** 发送前的全部判定与凭据（每次实际发送前都重新取：重试、重签、重放都不复用旧请求，lessons R1-01）。 */
+  /** 首启首条记录的主体是这次安装。退避期间若用户已经登录，仍不能把原点击绑定到新账号。 */
+  private static installationConsent(request: ApiRequest): boolean {
+    if (request.operationId !== 'recordConsent' || request.body === null || request.requiresSession) {
+      return false;
+    }
+    try {
+      const body = JSON.parse(request.body) as Record<string, Object>;
+      return body['type'] === 'privacy' && body['accepted'] === true && body['channel'] === 'first_launch';
+    } catch (_) {
+      return false;
+    }
+  }
+
   private prepare(op: ApiOperation, request: ApiRequest, fixedKey: string | null): Prepared {
     const allowed: boolean = this.credentialsAllowed();
     // 令牌、作用域与读取状态取自同一次读取（D10-1931 ③）。
     const read: SessionRead = this.readSession(allowed);
-    const accessToken: string | null = read.access;
+    // 队列可能跨越登录、退出或切号。后台从令牌而非埋点中的 user_id 认人。每次准备请求时重新核对。
+    const eventGuest: boolean = op.operationId === 'ingestEvents' && request.eventAccount !== undefined &&
+      (request.eventAccount === null || request.eventAccount !== read.account || read.access === this.failedAccessToken);
+    const deviceOnly: boolean = ApiClient.installationConsent(request);
+    const accessToken: string | null = eventGuest || deviceOnly ? null : read.access;
     const deviceId: string | null = allowed ? this.deps.credentials.deviceId() : null;
+    if (deviceOnly && !deviceId) {
+      return Prepared.reject(LocalRejectReason.DEVICE_NOT_READY);
+    }
     const scope: string = read.scope;
     const endpoints: EnvironmentEndpoints | undefined = this.deps.context.endpoints();
     const state: NetworkRequestState = new NetworkRequestState(this.deps.context.privacy(), scope,
@@ -2257,7 +2285,7 @@ export class ApiClient {
     const key: string | null = prepared.key;
     // 四个 step-up 操作：账号必须来自调用入口绑定的可信会话（登录响应的 user_id）；未决记录写成功才发送
     // （lessons R1-11）。
-    if (op.stepUp !== null) {
+    if (op.sensitiveAction !== null) {
       const store: PendingKeyStore | null = this.deps.pendingKeys;
       const account: string | null = ctx.bound ? ctx.account : null;
       if (store === null || account === null || account.length === 0 || key === null) {
@@ -2460,11 +2488,54 @@ export class ApiClient {
    * 执行 mapper 给出的、网络层自己完成的动作（刷新重放、重新注册重放、强更、清会话）。每个异步等待之后、每个会话级
    * 副作用之前都核对调用归属（R2-08，lessons 30、34）。
    */
+  private async renew(attempt: Attempt, effect: ErrorEffect, failed: ApiResult, key: string | null,
+    usedToken: string | null): Promise<ApiResult> {
+    const ctx = attempt.ctx;
+    const op = attempt.operation;
+    const kind = failed.data['consent_type'];
+    const prompt = this.deps.renewConsent;
+    if (failed.code !== 10004 || typeof kind !== 'string' || (kind !== 'privacy' && kind !== 'agreement') || prompt === null ||
+      usedToken === null || !ctx.bound || ctx.consentRequested || op.operationId === 'recordConsent' ||
+      op.operationId === 'getAgreementVersion' || op.operationId === 'getArticle') {
+      return failed;
+    }
+    const valid = (): boolean => {
+      try {
+        return this.ownershipLost(ctx) === null && ctx.navigationMark.length > 0 &&
+          ctx.navigationMark === this.deps.navigationMark() && (ctx.navigationPermit === null || ctx.navigationPermit());
+      } catch (_) {
+        return false;
+      }
+    };
+    if (!valid()) {
+      return failed;
+    }
+    ctx.consentRequested = true;
+    try {
+      const accepted: boolean = await prompt(kind, ctx.generation, valid);
+      const lost: string | null = this.ownershipLost(ctx);
+      if (lost !== null) {
+        return this.lostResult(lost);
+      }
+      // 敏感动作及作废请求只引导。流式调用由流控制器按自身重放规则处理，绝不从普通 HTTP 通道代发。
+      if (!accepted || !valid() || op.sensitiveAction !== null || effect.effectKindRaw !== EffectKind.CONSENT ||
+        effect.replayRaw !== ReplayKind.SAME_KEY || ApiStreamOperations.isStreaming(op.operationId)) {
+        return failed;
+      }
+      return this.execute(new Attempt(ApiClient.sameKey(attempt.request, key), op, true, false, ctx));
+    } catch (_) {
+      return failed;
+    }
+  }
+
   private async applyEffect(attempt: Attempt, effect: ErrorEffect, failed: ApiResult, key: string | null,
     usedToken: string | null, usedDeviceId: string | null): Promise<ApiResult> {
     const op: ApiOperation = attempt.operation;
     const ctx: CallContext = attempt.ctx;
     switch (effect.effectKindRaw) {
+      case EffectKind.CONSENT:
+      case EffectKind.GUIDE_ONLY:
+        return this.renew(attempt, effect, failed, key, usedToken);
       case EffectKind.REFRESH_REPLAY: {
         const outcome: RefreshOutcome = await this.singleFlightRefresh(usedToken, ctx);
         const lost: string | null = this.ownershipLost(ctx);
@@ -2516,6 +2587,14 @@ export class ApiClient {
         this.deps.update.on10405(ErrorActionMapper.minSupportedVersion(failed.data));
         return failed;
       case EffectKind.NAVIGATE: {
+        if (failed.code === 10010 && this.ownershipLost(ctx) === null) {
+          try {
+            this.deps.reverify(ErrorActionMapper.reverifySource(op.operationId), ctx.generation,
+              ctx.navigationMark, ctx.navigationPermit);
+          } catch (e) {
+            // 页面若已经失效，仍按本次真实响应结算，不发起额外操作。
+          }
+        }
         // APP-12 G09：10006 统一落到 RiskNotice（只在调用归属仍有效时；旧世代 / 别的账号的迟到响应不打开）。
         if (failed.code === 10006 && this.ownershipLost(ctx) === null) {
           try {
@@ -2621,6 +2700,7 @@ export class ApiClient {
     // LOCK-harmony 段 3（评审 S3-3）：刷新 / 重新注册后的重放沿用调用点的会话开关。
     copy.requiresSession = request.requiresSession;
     copy.sendsWhenIdentityUnknown = request.sendsWhenIdentityUnknown;
+    copy.eventAccount = request.eventAccount;
     return copy;
   }
 
@@ -2924,6 +3004,11 @@ export class ApiClient {
       }
       pair = tokens as Record<string, Object>;
       account = typeof userId === 'string' ? userId as string : null;
+      if (op.operationId === 'mergeAccount' && (account === null || account.trim().length === 0 ||
+        account === this.sessionAccount() || data['is_new_user'] !== false ||
+        (pair['session_scope'] !== SessionScope.FULL && pair['session_scope'] !== SessionScope.DELETION_ONLY))) {
+        return LocalRejectReason.INVALID_SESSION_TOKENS;
+      }
     }
     const parsed: SessionTokenSet | null = ApiClient.tokenSet(pair, account);
     if (parsed === null) {

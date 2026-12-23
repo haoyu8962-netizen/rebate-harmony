@@ -337,6 +337,9 @@ export class SearchController {
   /** 最近一次 42901 的错误：限流期间配置换了平台时，页面仍显示它并保持入口禁用（共性第 11 条）。 */
   private blockedView: SearchResultView | null = null;
   private unsubscribe: (() => void) | null = null;
+  onSubmit: () => void = () => {
+  };
+
   /** 每次状态变化（页面把快照拷进可观察模型）。 */
   onChange: (snapshot: SearchSnapshot) => void = (_s: SearchSnapshot) => {
   };
@@ -437,6 +440,14 @@ export class SearchController {
     if (!this.userRun()) {
       this.state.keyword = previous;
       return false;
+    }
+    if (!this.left && this.state.platform !== null && normalized.length > 0) {
+      try {
+        // 只记录用户提交动作。分页、切换排序和错误重试不重复计，回调不接收关键词。
+        this.onSubmit();
+      } catch (_) {
+        // 统计失败不打断搜索。
+      }
     }
     this.state.notice = null;
     return true;

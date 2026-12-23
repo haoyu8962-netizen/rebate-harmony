@@ -97,8 +97,8 @@ export class OneTapLoginService {
             verified(account);
           }
         }
-        // R13：新号也已绑手机，不暂缓待办、不走第三方绑手机引导。
-        const outcome: LoginOutcome = await this.login.finishSessionLogin(result, ticket, false, restricted);
+        // 已有手机号，不走第三方绑手机引导。新号非购买场景可进入同一个选填页。
+        const outcome: LoginOutcome = await this.login.finishSessionLogin(result, ticket, false, restricted, true);
         if (outcome.stateRaw === LoginOutcome.LOGGED_IN && methodStore !== null) {
           methodStore.record(LastLoginMethodStore.HUAWEI_ONE_TAP, revision);
         }
@@ -111,9 +111,11 @@ export class OneTapLoginService {
         && currentConsent !== null && OneTapLoginService.consentNow(currentConsent) === null) {
         return new LoginOutcome(LoginOutcome.AGREEMENT_REQUIRED);
       }
+      // 设备未就绪不算作废（同 LoginService、OAuthLoginService）：落到下面的通用提示，不能点了没反应。
       if (result.outcome === ApiOutcome.LOCAL_REJECT
         && result.localRejectReason !== LocalRejectReason.SESSION_SAVE_FAILED
-        && result.localRejectReason !== LocalRejectReason.INVALID_SESSION_TOKENS) {
+        && result.localRejectReason !== LocalRejectReason.INVALID_SESSION_TOKENS
+        && result.localRejectReason !== LocalRejectReason.DEVICE_NOT_READY) {
         return new LoginOutcome(LoginOutcome.STALE);
       }
       return new LoginOutcome('service_error', LoginService.GENERIC_KEY, null, 0, [], null, null, result.trace6);

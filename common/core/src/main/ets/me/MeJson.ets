@@ -95,6 +95,10 @@ export class MeJson {
     for (const key of MeJson.FIELDS) {
       out[key] = r[key] ?? null;
     }
+    // invite_blocked_reason 为可选字段。保留服务端的资格判定，旧版本缺失时不推断封禁理由。
+    if (r['invite_blocked_reason'] === 'self_minor' || r['invite_blocked_reason'] === 'unavailable') {
+      out['invite_blocked_reason'] = r['invite_blocked_reason'] as string;
+    }
     return out;
   }
 

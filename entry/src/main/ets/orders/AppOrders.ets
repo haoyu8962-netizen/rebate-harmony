@@ -7,7 +7,7 @@ import {
   AgentAskEntry, AgentContextSource, AgentContextTicket, AgentDraftTexts, AgentEntryVisibility, AmountMaskStore, ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, AppConfig,
   ClipboardController, ConfigStore,
   CouliPreferences, FileSlot, OrderAnchorKeeper, OrderCacheCleaner, OrderCacheStore, OrderCopy, OrderDetailController,
-  OrderDetailDeps, OrderDetailEntries, OrderDraftTexts, OrderJson, OrderListController,
+  OrderPageLinks, OrderDetailDeps, OrderDetailEntries, OrderDraftTexts, OrderJson, OrderListController,
   OrderListDeps, OrderListEntries, OrderPageRestorer, OrderPageStateKv, OrderPageStateStore, OrderPersistResult,
   FlushedPageStateKv, OrderPendingMark,
   OrderRecord, OrderSessionHub, OrderSessionReconciler, OrderStaleCache, OrderSyncResult, OrderTabCoordinator, SessionIdentity, PendingTrackController,
@@ -331,9 +331,9 @@ export class AppOrders {
     const config: OrderListPageConfig = new OrderListPageConfig(list, this.mask);
     config.initialInput = this.restoreInput;
     config.now = (): number => AppOrders.serverNow();
-    // 页面按钮直接调 Core 的入口方法（整卡 → OrderDetail、「未跟单？去找回」→ FindOrder、【去首页逛逛】→ Home；R2-06）。
+    // 页面按钮直接调 Core 的入口方法（整卡 → OrderDetail、「订单帮助」→ Help、【去首页逛逛】→ Home；R2-06）。
     config.entries = new OrderListEntries((route: string, params: Record<string, Object>): void => {
-      AppRouting.shared.openInApp(route, params);
+      AppRouting.shared.openInApp(OrderPageLinks.target(route), params);
     });
     config.onCopy = (item: OrderRecord): void => this.copy(item);
     config.onPersist = (): void => this.persistPage();
@@ -390,7 +390,7 @@ export class AppOrders {
     config.onBack = back;
     // 页面按钮直接调 Core 的入口方法（R2-06）；CONTACT_CS（G09）走统一客服出口（客服任务接入前打开帮助中心）。
     config.entries = new OrderDetailEntries((route: string, params: Record<string, Object>): void => {
-      AppRouting.shared.openInApp(route, params);
+      AppRouting.shared.openInApp(OrderPageLinks.target(route), params);
     }, (): void => AppLogin.openCustomerService(), (): boolean => controller.alive());
     config.onCopy = (item: OrderRecord): void => this.copy(item);
     // APP-10 G27：订单详情【问问 AI】带 {order_id}（只在 Agent 可用时显示）。
@@ -463,7 +463,7 @@ export class AppOrders {
     // 10405（x-min-version-gate）：服务端已判定强更，进强更闸门本身并落盘；没有最近一次检查结果时由 AppUpdate 立即补查。
     deps.forceUpdate = (): void => AppUpdate.shared.onServerForced();
     deps.open = (route: string, params: Record<string, Object>): void => {
-      AppRouting.shared.openInApp(route, params);
+      AppRouting.shared.openInApp(OrderPageLinks.target(route), params);
     };
     const ui: PendingTrackUi = new PendingTrackUi();
     const controller: PendingTrackController = new PendingTrackController(deps);

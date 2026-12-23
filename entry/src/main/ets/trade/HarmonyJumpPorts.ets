@@ -1,6 +1,7 @@
-import { common, OpenLinkOptions, Want } from '@kit.AbilityKit';
+import { bundleManager, common, OpenLinkOptions, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { InstalledState, JumpPorts, JumpTypes } from 'core';
+import { AppQueries } from 'generated';
 import { AppClipboard } from '../clipboard/AppClipboard';
 
 const DOMAIN: number = 0x0000;
@@ -8,8 +9,9 @@ const TAG: string = 'CouliTrade';
 
 /**
  * 外跳的鸿蒙系统能力（APP-06b；03 §4.5、BR-ATTR-27）。只在用户点击触发的购买 / 授权流程里由 TradeJumpExecutor 调用。
- * - 安装检测：apps.json 三个平台的鸿蒙 query_schemes 都是空的（candidate，未给值），没有可声明的查询项，canOpenLink 无从判断，
- *   一律 unknown（不能当 false，共性第 13 条；TODO(N-28) apps.json 补值后由 CT-05 生成 querySchemes 再接 bundleManager.canOpenLink）；
+ * - 安装检测（FU-HM-PDD-INSTALLED）：只查生成物 AppQueries.HARMONY_SCHEMES（apps.json 里 status 为 verified 的鸿蒙 query_schemes，
+ *   gen.py 同时写进 entry module.json5 的 querySchemes），用 bundleManager.canOpenLink 判断；没有查询项（现锁定快照三家都是
+ *   candidate）或检测抛异常一律 unknown（不能当 false，共性第 13 条），规则见 InstalledState.detect；
  * - scheme：openLink（DeepLinking，不经浏览器）；universal_link：openLink(appLinkingOnly=true)，只拉起已声明该链接的 App，
  *   没装就失败、不落到浏览器（只拉起目标 App）；
  * - h5：交系统浏览器（want action viewData + entity.system.browsable），不进本 App 的两类容器（03 §4.5、AuthJumpStep）。
@@ -28,8 +30,9 @@ export class HarmonyJumpPorts implements JumpPorts {
    * Release 制品里没有任何模拟安装状态 / 模拟外跳结果的开关或分支（APP-06b 共性第 42 条）：本机假服务的安装状态覆盖由 staging 的
    * DebugJumpPorts 包住本类实现（BuildVariant.jumpPorts），Release 的 BuildVariant.jumpPorts 原样返回本类。
    */
-  installed(_platform: string): string {
-    return InstalledState.UNKNOWN;
+  installed(platform: string): string {
+    return InstalledState.detect(AppQueries.HARMONY_SCHEMES, platform,
+      (link: string): boolean => bundleManager.canOpenLink(link));
   }
 
   async launchApp(type: string, value: string): Promise<boolean> {

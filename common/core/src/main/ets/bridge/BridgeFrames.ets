@@ -63,6 +63,18 @@ export class BridgePageSession {
   private readonly random: () => string;
   private generationValue: number = 0;
   private token: string = '';
+  onChanged: () => void = (): void => {};
+
+  private rotateGeneration(): void {
+    this.generationValue++;
+    this.token = '';
+    try {
+      this.onChanged();
+    } catch (error) {
+      // 原生页面清理失败也不能保留旧令牌。
+    }
+  }
+
 
   constructor(random: () => string) {
     this.random = random;
@@ -80,7 +92,7 @@ export class BridgePageSession {
 
   /** 主框架开始加载新页面：进入新世代、换新令牌（上一世代的令牌立刻失效）。随机源给不出足够长的值时不发令牌（全拒）。 */
   rotate(): string {
-    this.generationValue++;
+    this.rotateGeneration();
     let next: string = '';
     try {
       next = this.random();
@@ -93,8 +105,7 @@ export class BridgePageSession {
 
   /** 容器销毁或页面失效：作废令牌并进入新世代（之前排队的调用在执行前作废）。 */
   invalidate(): void {
-    this.generationValue++;
-    this.token = '';
+    this.rotateGeneration();
   }
 
   /** 调用带来的令牌是不是当前世代的令牌。 */

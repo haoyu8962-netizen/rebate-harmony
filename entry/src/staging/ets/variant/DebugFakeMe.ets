@@ -359,6 +359,10 @@ export class DebugFakeMe implements MeContractPort {
       }
       return new FakeAnswer(0, '{}', 300);
     }
+    if (method === 'GET' && path.endsWith('/v1/messages/' + DebugPushTokenSource.TEST_ID)) {
+      return new FakeAnswer(0, '{"message_id":"' + DebugPushTokenSource.TEST_ID + '","code":"test","title":"test",'
+        + '"body":"test","created_at":"2026-12-01T10:00:00Z","read_at":null,"route":{"route":"OrderList","params":{}}}', 150);
+    }
     if (path.endsWith('/v1/devices/push-token')) {
       DebugFakeMe.pushReports++;
       return scene === 'push_10405' ? new FakeAnswer(10405, '{}', 300) : new FakeAnswer(0, '{}', 300);
@@ -472,6 +476,23 @@ export class DebugFakeMe implements MeContractPort {
  * 模拟令牌变化。没打开假服务时与 Release 一样无令牌。令牌值不进日志。
  */
 export class DebugPushTokenSource implements PushTokenSource {
+  static readonly TEST_ID: string = '0199a3b4-5c6d-7e8f-9a0b-1c2d3e4f5a13';
+  static testClick: (() => void) | null = null;
+
+  watchClicks(listener: (id: string, hot: boolean) => void): () => void {
+    const run = (): void => {
+      if (this.started && this.enabled()) {
+        listener(DebugPushTokenSource.TEST_ID, true);
+      }
+    };
+    DebugPushTokenSource.testClick = run;
+    return (): void => {
+      if (DebugPushTokenSource.testClick === run) {
+        DebugPushTokenSource.testClick = null;
+      }
+    };
+  }
+
   static readonly marker: string = DEBUG_PUSH_TOKEN_MARKER;
   private started: boolean = false;
   private serial: number = 1;

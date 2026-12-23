@@ -6,10 +6,11 @@
  * 纯逻辑，无资源引用（designsystem/Logic.ets 也导出，APP-11v 金刚区与本机单测从那里取）。
  */
 
-/** 平台图标两档边长（vp）：徽标 14（PlatformBadge），金刚区 44（APP-11v）。两档是同一张原图，只缩小不放大。 */
+/** 平台图标边长（vp），徽标、导航和首页返利栏共用同一张原图。 */
 export enum PlatformIconSize {
   BADGE = 14,
-  GRID = 44
+  GRID = 44,
+  RAIL = 54
 }
 
 export class PlatformIconSource {

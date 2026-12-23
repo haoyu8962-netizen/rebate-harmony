@@ -237,6 +237,9 @@ export class PushReportPolicy {
  * 令牌值只交给上报管线，不进日志、埋点、诊断信息与界面。
  */
 export interface PushTokenSource {
+  /** SDK 只能交回消息编号与冷/热启动标记。监听在同意隐私协议后订阅，在撤回时断开。 */
+  watchClicks?: (listener: (id: string, hot: boolean) => void) => () => void;
+
   /** PrivacyGate.onConsented 的推送步骤调用（Release 为空操作）。 */
   start(): void;
 

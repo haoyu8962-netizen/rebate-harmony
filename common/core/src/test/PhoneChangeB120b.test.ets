@@ -464,7 +464,7 @@ export default function phoneChangeB120bTest() {
     // 同时开着一个停在第 1 步的换号页：别的页面遇 30414 不许让换号页弹窗、关子页。
     // 先红：无（防改错，HEAD 上绿）。防的错法：在会话 / 共享服务层统一拦 30414；改 StepUpController 让面板遇 30414 自己关；
     // 把首次绑定的 30414 也改成弹窗。
-    it('pcb_8_bind_page_and_withdraw_payout_panels_30414_unchanged_no_phone_change_dialog', 0, async () => {
+    it('pcb_8_bind_page_and_payout_deletion_panels_30414_unchanged_no_phone_change_dialog', 0, async () => {
       // 1 首次绑定页直接提交得 30414：照旧是号码类错误（error.30414）、不带待确认结束的客服入口（customerService 只在 ended 结果上），
       //   页面不关。
       let f: AccountFixture = new AccountFixture();
@@ -490,8 +490,8 @@ export default function phoneChangeB120bTest() {
       expect(done.n).assertEqual(0);
       form.leave();
       p.leave();
-      // 2 提现、改收款的二次验证面板：发码 30414、验证 30414 都只显示错误，面板不关；同时开着的换号页不弹窗。
-      const actions: string[] = ['withdraw', 'payout_account'];
+      // 2 改收款、注销的二次验证面板（D38：提现不再验证，见末段）：发码 30414、验证 30414 都只显示错误，面板不关；同时开着的换号页不弹窗。
+      const actions: string[] = ['payout_account_change', 'account_deletion'];
       for (const action of actions) {
         f = new AccountFixture();
         f.session.sync();
@@ -516,6 +516,22 @@ export default function phoneChangeB120bTest() {
         s.close();
         p.leave();
       }
+      // D38：提现面板拒发，零请求，也不影响换号页。
+      f = new AccountFixture();
+      f.session.sync();
+      p = new PhoneChangeController(f.deps());
+      done = watchFinish(f, p);
+      p.onShown();
+      const w: StepUpController = new StepUpController(f.deps(), 'withdraw', 'user-1');
+      expect(w.send()).assertFalse();
+      w.setCode('123456');
+      expect(w.verify()).assertFalse();
+      await settle();
+      expect(f.count('POST /v1/auth/sms-codes') + f.count('POST /v1/auth/step-up')).assertEqual(0);
+      expect(dialogKey(p)).assertEqual('none');
+      expect(done.n).assertEqual(0);
+      w.close();
+      p.leave();
     });
   });
 }

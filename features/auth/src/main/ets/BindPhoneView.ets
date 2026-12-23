@@ -1,7 +1,7 @@
 import { KeyboardAvoidMode } from '@kit.ArkUI';
 import {
   AccountPendingView, AuthAnnouncement, AuthFeedback, BindOutcome, BindPhoneAction, BindPhoneAnnouncer, BindPhoneFields, BindPhoneForm,
-  BindPendingGuide, BindPhoneFormBinding, BindPhoneIdentity, BindPhonePagePermit, BindPhoneService, CodeInput, LoginSendState, MergeDecision, MergeResult, PhoneNumber, PhoneResult,
+  BindPendingGuide, BindPhoneFormBinding, BindPhoneIdentity, BindPhonePagePermit, BindPhoneService, CodeInput, LoginSendState, MergeDecision, MergeStatus, PhoneNumber, PhoneResult,
   BindPhoneTicker, SendCodeOutcome, SmsCountdown
 } from 'core';
 import {
@@ -19,6 +19,7 @@ export class BindPhoneKeys {
   static readonly TITLE: string = 'invite.bind_phone_guide.title';
   static readonly NOTE: string = 'invite.bind_phone_guide.body';
   static readonly BACK: string = 'login.back';
+  static readonly SKIP: string = 'invite.post_login.skip';
   static readonly PHONE_LABEL: string = 'login.phone.label';
   static readonly PHONE_PREFIX: string = 'login.phone.prefix';
   static readonly PHONE_PLACEHOLDER: string = 'login.phone.placeholder';
@@ -48,6 +49,8 @@ export class BindPhonePageConfig {
   /** 当前第三方登录方式的显示名（error.30411.mergeable 的 {provider_name}）；不知道时用草稿「当前登录方式」由 fallback 处理。 */
   providerName: string = '';
   clock: () => number = () => Date.now();
+  /** 第三方新号登录后自动进入（BR-INV-03 细则 ①）：右上给【跳过】，去向同返回。 */
+  skippable: boolean = false;
   /** 返回 / 关闭本页。 */
   onClose: () => void = () => {
   };
@@ -87,6 +90,7 @@ export class BindPhonePageConfig {
   /**
    * 补查已绑且本页许可仍有效（F-HM-31）：entry 只退出本页这一个导航实例（不按路由名移除）。
    */
+  onMergeFinished: (loginRequired: boolean) => void = (_loginRequired: boolean): void => {};
   onRecheckBound: () => void = () => {
   };
 
@@ -525,36 +529,77 @@ export struct BindPhoneView {
   }
 
   /** BindPhoneMerge：并入原账号的确认（取消 / 并入）。点遮罩、系统返回按取消。 */
-  private confirmMerge(outcome: BindOutcome): void {
+  private confirmMerge(outcome: BindOutcome, retry: boolean = false): void {
+    const form = this.form;
+    if (form === null || !form.presentable() || !this.config.service.mergePending) {
+      return;
+    }
+    const permit = form.permit();
+    const revision = this.config.service.mergeRevision;
+    let handled = false;
+    const decide = (yes: boolean): void => {
+      if (handled || revision !== this.config.service.mergeRevision || !form.permitted(permit)) {
+        return;
+      }
+      handled = true;
+      if (yes) {
+        this.sendMerge(permit, revision, outcome);
+      } else {
+        this.config.service.decideMerge(MergeDecision.CANCEL);
+      }
+    };
     const vars: Map<string, string> = new Map<string, string>();
     vars.set('provider_name', this.config.providerName);
     const accountVars: Map<string, string> = new Map<string, string>();
     accountVars.set('phone', outcome.maskedPhone);
     const options: CouliDialogOptions = new CouliDialogOptions();
     options.title = this.t(BindPhoneKeys.MERGE_TITLE);
-    options.message = this.fmt(outcome.textKey ?? 'error.30411.mergeable', vars);
+    options.message = retry ? this.t(MergeStatus.UNCERTAIN) :
+      this.fmt(outcome.textKey ?? 'error.30411.mergeable', vars);
     options.detailIcon = 'merge';
     options.detailLabel = this.t(BindPhoneKeys.MERGE_INTO);
     options.detailValue = this.fmt(BindPhoneKeys.MERGE_ACCOUNT, accountVars);
-    options.primaryText = this.t(BindPhoneKeys.MERGE_OK);
+    options.primaryText = this.t(retry ? 'bind_phone.merge.retry' : BindPhoneKeys.MERGE_OK);
     options.secondaryText = this.t(BindPhoneKeys.MERGE_CANCEL);
     options.dismissOnMask = false;
     // FU-HM-A11Y-07：系统返回 / 读屏返回手势可关（点遮罩仍不关）；返回走 onDismissed = 【取消】（不并号）。
     options.backDismisses = true;
     options.returnFocusId = ID_SUBMIT;
-    options.onPrimary = () => this.mergeDecided(MergeDecision.CONFIRM);
-    options.onSecondary = () => this.mergeDecided(MergeDecision.CANCEL);
-    options.onDismissed = () => this.mergeDecided(MergeDecision.CANCEL);
+    options.onPrimary = () => decide(true);
+    options.onSecondary = () => decide(false);
+    options.onDismissed = () => decide(false);
     this.openDialog(options);
   }
 
-  private mergeDecided(decision: string): void {
-    const result: MergeResult = this.config.service.decideMerge(decision);
-    if (result.resultRaw === MergeDecision.UNAVAILABLE) {
-      // TODO(N-29) MERGE-SUCCESS：锁定契约没有并号接口——不发请求、不并号、不保存会话，明确告知暂不可用。
-      CouliToast.show(this.getUIContext(), this.t(BindPhoneKeys.MERGE_UNAVAILABLE));
+  private async sendMerge(permit: BindPhonePagePermit, revision: number, outcome: BindOutcome): Promise<void> {
+    const model = this.model;
+    if (model.submitting || !permit.form.permitted(permit)) {
+      return;
     }
-    // cancelled：不并号、不保存会话，留在本页（手机号、验证码保留，用户可换号或返回）。
+    model.submitting = true;
+    let status: string = MergeStatus.STALE;
+    try {
+      status = await this.config.service.confirmMerge(permit.identity, revision,
+        (): boolean => permit.form.permitted(permit));
+    } finally {
+      model.submitting = false;
+    }
+    if (status === MergeStatus.MERGED || status === MergeStatus.LOGIN_REQUIRED) {
+      // 原页面绑定的身份此时已失效。只退出这一个栈实例，绝不按路由名删除新打开的页面。
+      this.config.onMergeFinished(status === MergeStatus.LOGIN_REQUIRED);
+      return;
+    }
+    if (status === MergeStatus.STALE || !permit.form.permitted(permit)) {
+      return;
+    }
+    if (status === MergeStatus.UNCERTAIN) {
+      this.confirmMerge(outcome, true);
+      return;
+    }
+    model.codeText = '';
+    model.endedText = this.t(status);
+    model.endedCs = false;
+    CouliAnnounce.say(this.getUIContext(), model.endedText);
   }
 
   // ---------------------------------------------------------------- 待确认（APP-13a G07）
@@ -886,7 +931,16 @@ export struct BindPhoneView {
         .focusable(true)
         .id(ID_TITLE)
         .onAppear(() => CouliFocusReturn.accessibilityFocus(this.getUIContext(), ID_TITLE))
-      Row().width(CouliInteraction.minTouchTarget).height(CouliInteraction.minTouchTarget)
+      if (this.config.skippable) {
+        CouliButton({
+          text: this.t(BindPhoneKeys.SKIP),
+          variant: CouliButtonVariant.TEXT,
+          buttonId: 'bind_phone_skip',
+          onTap: () => this.config.onClose()
+        })
+      } else {
+        Row().width(CouliInteraction.minTouchTarget).height(CouliInteraction.minTouchTarget)
+      }
     }
     .width('100%')
     .padding({ left: CouliSpacing.space1, right: CouliSpacing.space1 })

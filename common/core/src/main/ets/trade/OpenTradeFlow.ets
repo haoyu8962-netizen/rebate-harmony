@@ -367,7 +367,7 @@ export class JumpPlanRunner {
 export class LinkJumpEvents {
   static readonly PHASE_PURCHASE: string = 'purchase';
   static readonly PHASE_STARTUP: string = 'startup';
-  /** 契约 link_jump.result 的 requested / unknown 原词（步骤执行器不产，toContract 原样认）。 */
+  /** 契约 link_jump.result 的原词，SDK 回调超时记 unknown。 */
   private static readonly RESULT_REQUESTED: string = 'requested';
   private static readonly RESULT_UNKNOWN: string = 'unknown';
   private static readonly PURCHASE_FIELDS: string[] = ['union_platform', 'step', 'result', 'duration_ms', 'installed'];
@@ -415,7 +415,7 @@ export class LinkJumpEvents {
    * 执行器仍用自己的结果词（JumpTypes.LAUNCHED / COPIED / FAILED / SDK_INIT_FAILED，购买流程与 build 的向量靠它们），只在上报前换成契约取值：
    * 拉起与已复制口令都记 requested；已初始化但这一步明确失败记 failed + step_failed；百川初始化失败记 failed + sdk_init_failed。
    * 失败一律带 failure_reason、绝不记成 requested；契约的 requested、unknown 原样认；其余取值（含 null）为 null（不上报）。
-   * TODO(N-20)：接上报 sink 时由交易模块直接产契约新取值（含 unknown），并删掉本映射。
+   * 上报由 TrackerLinkJumpSink 在生成事件前做一次映射，持久化队列与网络重试只使用契约取值。
    */
   static toContract(raw: string | null): LinkJumpContractResult | null {
     switch (raw) {

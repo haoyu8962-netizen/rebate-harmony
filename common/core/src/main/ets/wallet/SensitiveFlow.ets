@@ -1,7 +1,7 @@
 // APP-09 两个敏感写操作（提现 createWithdrawal、收款账号 savePayoutAccount）共用的提交 / 确认 / 放弃流程（brief §0 第 3、4 条，§2.5、§2.7；
 // BR-ID-10 细则「敏感操作的幂等键」）。页面状态机在 WithdrawController / PayoutAccountController，这里只管：
 // - 每次用户点【提交】/【保存】生成新键（ApiClient 发首包前由 PendingKeyStore 写未决记录：键、operation、请求体、脱敏摘要、账号）；
-// - 10003 打开二次验证，拿到 token 后沿用原键重放 1 次；10002 / 10402 由网络层沿用原键自动重发；
+// - 仅改收款 10003 打开二次验证，拿到 token 后沿用原键重放 1 次；10002 / 10402 由网络层沿用原键自动重发；
 // - 结果未知（超时、断连、进程被杀、没有统一外壳）不换键、不自动重发，进入待确认，只有用户点的【确认上一笔】（原键原体）与【放弃上一笔】；
 // - 待确认状态有自己的版本号：一个键结束后，其余在途请求的响应只用于核对，不再改变页面；
 // - 提交、确认、放弃的请求离开页面不取消（flow-map §21 B 类）：响应回来后不改已出栈的页面，结论只落到未决记录。
@@ -249,7 +249,7 @@ export class SensitiveFlow {
 
   /**
    * 取缓存 token（LOCK-harmony 段 3，D10-2141 ⑥）：按摘要键严格相等复用。改收款必须有摘要键——取不到（原体解析不了、未决记录已不是
-   * 这个键）时不取，不让 null 键匹配到任何改收款 token；提现等不带摘要的操作仍以 null 键复用（行为照旧）。
+   * 这个键）时不取，不让 null 键匹配到任何改收款 token；提现不读取或发送 token。
    */
   private cachedToken(account: string, summaryKey: string | null): string | null {
     if (summaryKey === null && this.stepUpAction === StepUpBusinessSummary.PAYOUT_ACTION) {
@@ -276,7 +276,9 @@ export class SensitiveFlow {
     request.summary = summary;
     request.idempotencyKey = replayKey;
     // LOCK-harmony 段 3：改收款的缓存 token 只在摘要与这次请求体相同时复用。
-    request.stepUpToken = token ?? (account === null ? null : this.cachedToken(account, this.summaryKey(body)));
+    if (this.op === SensitiveOutcome.OP_PAYOUT) {
+      request.stepUpToken = token ?? (account === null ? null : this.cachedToken(account, this.summaryKey(body)));
+    }
     // B 类写请求：不设 owner（离开页面不取消）；42901 闸门与点击身份在每次实际发包前核对。
     request.sendAllowed = this.sendGuard(click);
     // 二次验证后原键重放至多一次，预算按一次用户提交计（共性第 16 条）：用户的新提交（replayKey 为 null）重置预算。
@@ -297,11 +299,12 @@ export class SensitiveFlow {
     // 共性第 52 条：凭据按点击身份（表单所属账号）读取，不取执行时的当前会话。
     const account: string | null = click !== null ? click.account : this.fallbackAccount();
     // LOCK-harmony 段 3：改收款的缓存 token 只在摘要与未决记录原体相同时复用（原体取不到时摘要键按 null）。
-    const pendingSummary: StepUpBusinessSummary | null = token === null ? this.pendingStepUpSummary(key) : null;
-    const t: string | null = token ?? (account === null ? null
+    const payout = this.op === SensitiveOutcome.OP_PAYOUT;
+    const pendingSummary: StepUpBusinessSummary | null = payout && token === null ? this.pendingStepUpSummary(key) : null;
+    const t: string | null = !payout ? null : token ?? (account === null ? null
       : this.cachedToken(account, pendingSummary === null ? null : pendingSummary.key));
     // 用户点的确认重置重放预算；二次验证后带 token 的续发占用这次预算（共性第 16 条）。
-    this.replayedKey = token !== null ? key : null;
+    this.replayedKey = t !== null && token !== null ? key : null;
     return this.d.api.confirmPending(key, t, this.sendGuard(click)).then((result: ApiResult) =>
     this.judge(SensitiveOutcome.CONFIRM, true, result, key));
   }

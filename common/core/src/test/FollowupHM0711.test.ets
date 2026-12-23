@@ -4,10 +4,12 @@ import { describe, it, expect } from '@ohos/hypium';
 import {
   PayoutAccountController, PayoutPhase, RealNameController, SessionTokenSet, SmsResendClock, StepUpController,
   TransportFailure, TransportRequest, TransportResponse, WalletController, WalletDeps, WalletMessage, WalletPhase,
-  WithdrawController, WithdrawPhase
+  WithdrawController
 } from '../../Index';
 import { envelope } from './NetworkTestRig';
-import { NOW, settle, TEST_PHONE, WalletFixture, withdrawal, openWithdraw } from './WalletIntegration.test';
+import {
+  NOW, payoutToStepUp, settle, TEST_PHONE, WalletFixture, withdrawal, openWithdraw
+} from './WalletIntegration.test';
 
 const CREATED: string = '2026-10-12T10:30:00+08:00';
 
@@ -116,22 +118,15 @@ export default function followupHM0711Test() {
         phoneReads++;
         return TEST_PHONE;
       };
-      f.session.sync();
-      const c: WithdrawController = new WithdrawController(d);
-      c.onShown();
-      await settle();
-      c.fillQuick(1000, c.snapshot.version);
-      await settle();
-      expect(c.submit()).assertTrue();
-      await settle();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
+      // D38：提现不再二次验证，改由收款账号页打开面板。
+      const c: PayoutAccountController = await payoutToStepUp(f, d);
       const s: StepUpController = c.createStepUp() as StepUpController;
       expect(s.send()).assertTrue();
       await settle();
       expect(f.count('/v1/auth/sms-codes')).assertEqual(1);
       // 倒计时已过：可以重新获取
       f.nowMs += 61000;
-      const key: string = SmsResendClock.key('user-1', TEST_PHONE, WithdrawController.STEP_UP_ACTION);
+      const key: string = SmsResendClock.key('user-1', TEST_PHONE, PayoutAccountController.STEP_UP_ACTION);
       // 同账号重新登录：令牌与登录世代已变，清空通知未到
       relogin(f, 'user-1');
       const reads: number = phoneReads;
@@ -150,14 +145,7 @@ export default function followupHM0711Test() {
       expect(c.createStepUp()).assertNull();
       // 不误伤：同一会话里打开的面板照常重新获取与验证
       const g: WalletFixture = new WalletFixture();
-      g.session.sync();
-      const c2: WithdrawController = new WithdrawController(g.deps());
-      c2.onShown();
-      await settle();
-      c2.fillQuick(1000, c2.snapshot.version);
-      await settle();
-      expect(c2.submit()).assertTrue();
-      await settle();
+      const c2: PayoutAccountController = await payoutToStepUp(g);
       const s2: StepUpController = c2.createStepUp() as StepUpController;
       expect(s2.send()).assertTrue();
       await settle();

@@ -280,6 +280,8 @@ export class WithdrawBlockGuide {
       return out;
     }
     switch (blockCode) {
+      case 10010:
+        return WithdrawBlockGuide.route(out, 'Reverify', 'error.10010', 'reverify.title');
       case 30304:
         return WithdrawBlockGuide.route(out, 'RealName', 'error.30304', 'withdraw.guide.realname');
       case 30305:
@@ -388,6 +390,10 @@ export class SensitiveOutcome {
     out['nextSubmitNewKey'] = nextNew;
     if (textKey !== null) {
       out['textKey'] = textKey;
+      if (textKey === 'error.50001') {
+        // 通用错误的文案固定带追踪号；各分支回落到它时统一带上，否则显示成空括号。
+        out['showTrace6'] = true;
+      }
     }
     return out;
   }
@@ -437,7 +443,17 @@ export class SensitiveOutcome {
     const payout: boolean = op === SensitiveOutcome.OP_PAYOUT;
     const submitNew: boolean = !unknownKey;
     if (code === 10003) {
+      // 提现不再接受短信二次验证。意外响应不启动验证、不自动重发，已未知的键继续保留。
+      if (op === SensitiveOutcome.OP_WITHDRAW) {
+        return SensitiveOutcome.make(unknownKey ? SensitiveOutcome.SHOW_ERROR_KEEP_PENDING
+          : SensitiveOutcome.SHOW_ERROR_KEY_ENDS, !unknownKey, !unknownKey, 'error.50001');
+      }
       return SensitiveOutcome.make(SensitiveOutcome.STEP_UP, false, false, 'error.10003');
+    }
+    if (code === 10010) {
+      // 首次被拦下的键结束。已经未知的结果仍需确认。导航由网络层按发起页统一处理。
+      return SensitiveOutcome.make(unknownKey ? SensitiveOutcome.SHOW_ERROR_KEEP_PENDING :
+        SensitiveOutcome.SHOW_ERROR_KEY_ENDS, submitNew, submitNew, 'error.10010');
     }
     if (code === 10002 || code === 10402) {
       return SensitiveOutcome.make(SensitiveOutcome.AUTO_RESEND, false, false, null);

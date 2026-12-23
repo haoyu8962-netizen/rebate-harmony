@@ -149,6 +149,19 @@ export class PermissionRequester {
    * APP-12：只查系统当前状态（不触发申请、不弹任何框、不改节流）——隐私中心「系统权限」一节、通知设置页、「我的」页引导条用。
    * 读不出按 unavailable。
    */
+  /** 鸿蒙相册仅授予本次选中目标的写能力。与其他权限说明串行，不能以某次确认代替下次系统授权。 */
+  photoTargets(valid: () => boolean, ask: () => Promise<string[]>): Promise<string[]> {
+    const job = this.tail.then(async (): Promise<string[]> => {
+      if (!PermissionRequester.stillValid(valid)) {
+        return [];
+      }
+      await this.showRationale('perm.photos.purpose', this.continueKey());
+      return PermissionRequester.stillValid(valid) ? ask() : [];
+    });
+    this.tail = job.then((): void => {}, (): void => {});
+    return job;
+  }
+
   currentStatus(permission: string): string {
     try {
       return this.status(permission);

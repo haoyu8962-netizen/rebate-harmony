@@ -1,10 +1,11 @@
 // 二次验证（StepUpSheet）的共用依赖（APP-13a §2 第 7 项、§3 鸿蒙：从钱包 Feature 挪到共用位置）。
-// 提现、收款账号（APP-09）与换手机号、申请注销（APP-13a）共用同一套执行器（StepUpController）与会话级共享服务：
+// 收款账号（APP-09）与换手机号、申请注销（APP-13a）共用同一套执行器（StepUpController）与会话级共享服务：
 // - 发码截止时间与在途占用（SmsResendClock，按账号 + 号码 + action 隔离，APP-09 第 6、17、26、27、40 条）；
 // - 发码与验证各自的 42901 闸门（smsGate / verifyGate）；
 // - 内存里的 step_up_token（StepUpTokenCache，APP-09 G17、APP-13a G23：按账号、会话归属与 action 隔离，不落盘）。
 // 钱包（WalletDeps / WalletSession）与账号（AccountDeps / AccountSession）各自实现这里的接口；共享服务在 App 里只有一份
 // （WalletSession 创建，AccountSession 引用同一份），换号成功后「丢弃全部 action 的 token」才能一次清干净（G04）。
+import { parseStepUpAction } from 'generated';
 import { ApiRequest, ApiResult } from '../network/ApiClient';
 import { RetryAfterGate } from '../network/RetryAfterGate';
 import { StepUpTokenCache } from '../wallet/WalletPresentation';
@@ -45,16 +46,14 @@ export interface StepUpDeps {
   phoneBound: () => boolean | null;
 }
 
-/** 二次验证的四个 action（enums/identity step_up_action）。 */
+/** BR-ID-08。二次验证只认契约里的三个操作。提现仍是敏感操作，但不允许申请验证令牌。 */
 export class StepUpActions {
-  static readonly WITHDRAW: string = 'withdraw';
-  static readonly PAYOUT_ACCOUNT: string = 'payout_account';
   static readonly PHONE_CHANGE: string = 'phone_change';
   static readonly ACCOUNT_DELETION: string = 'account_deletion';
 
   /** 受限会话（deletion_only）下只接受 account_deletion（BR-ID-01 细则「受限会话」可调接口表）。 */
   static allowedIn(restricted: boolean, action: string): boolean {
-    return !restricted || action === StepUpActions.ACCOUNT_DELETION;
+    return parseStepUpAction(action) !== undefined && (!restricted || action === StepUpActions.ACCOUNT_DELETION);
   }
 
   /** 契约 step_up_action 里改收款的取值（PayoutAccountController.STEP_UP_ACTION 同值）。 */

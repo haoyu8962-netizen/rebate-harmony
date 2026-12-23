@@ -1,0 +1,7 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "couli_probe",
+  "version": "1.0.0",
+  "description": "内部真机验证，独立于凑狸客户端",
+  "dependencies": {}
+}

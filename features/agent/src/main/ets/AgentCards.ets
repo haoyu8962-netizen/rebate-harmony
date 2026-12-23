@@ -1,13 +1,13 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
-  AgentCardKind, AgentCardType, AgentCardView, AgentDraftTexts, AgentChipTap, AgentErrorView, AgentFeedbackView,
+  AgentClaimView, ClaimCalendar, AgentCardKind, AgentCardType, AgentCardView, AgentDraftTexts, AgentChipTap, AgentErrorView, AgentFeedbackView,
   AgentProductView, AgentReplyTag, AgentReportEntryView, AgentRetryMode, AgentTap, AgentTextBlock, AgentTextBlockKind,
   AgentTextSpan, AgentTool, AgentTurnView, EarningsShape, EarningsView
 } from 'core';
 import {
   AiLabel, BuyButtonState, CouliButton, CouliButtonSize, CouliButtonVariant, CouliChip, CouliChipTone, CouliColors, CouliFocus,
-  CouliFontScale, CouliIcon, couliSymbol, CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography, MatchBadge,
-  PriceTerms, ProductCard, ProductCardData, ProductCardVariant, ProductGridLayout
+  CouliIcon, couliSymbol, CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography,
+  PriceTerms, ProductCard, ProductCardData, ProductCardVariant
 } from 'designsystem';
 import { AgentScreenPort } from './AgentScreenModel';
 
@@ -188,7 +188,6 @@ export struct AgentChipRow {
 export struct AgentProductItem {
   @Param item: AgentProductView | undefined = undefined;
   @Param port: AgentScreenPort | undefined = undefined;
-  @Param grid: boolean = false;
   @Param disabled: boolean = false;
 
   private data(): ProductCardData {
@@ -197,11 +196,26 @@ export struct AgentProductItem {
       return new ProductCardData();
     }
     const d: ProductCardData = p.productCard(this.item.json as Record<string, Object>);
+    d.agentMatch = this.matchText();
+    d.agentSpec = this.specText();
+    d.agentUnconfirmed = this.item.json['match_tag'] === 'spec_unconfirmed';
+    if (d.platformCode === 'taobao' && this.item.json['shop_type'] === 'tmall') {
+      d.platformCode = 'tmall';
+    }
+    const name: string = p.text('platform.tag.' + d.platformCode);
+    if (name.length > 0) {
+      d.platformLabel = name;
+    }
     if (this.item.buy === null && d.buyState === BuyButtonState.NORMAL) {
       // 没有购买票据（【停止】过的这一轮、没有 link_id）：按钮置灰，不给可点的入口（R1-03）。
       d.buyState = BuyButtonState.DISABLED;
     }
     return d;
+  }
+
+  private adText(): string {
+    const label: Object | null | undefined = this.item?.json['ad_label'];
+    return typeof label === 'string' ? label as string : '';
   }
 
   private matchText(): string {
@@ -222,8 +236,7 @@ export struct AgentProductItem {
       Column() {
         ProductCard({
           data: this.data(),
-          variant: this.grid ? ProductCardVariant.GRID : ProductCardVariant.AI,
-          // 网格项同样画购买按钮（R1-13：layout=grid 也要能直接购买，03 §7.4）。
+          variant: ProductCardVariant.AI,
           showBuy: true,
           // FU-HM-A11Y-10：AI 卡整卡可点（信息区是按钮，读屏双击即打开）；外层不再挂裸 .onClick。
           openable: true,
@@ -242,16 +255,15 @@ export struct AgentProductItem {
         })
       }
       .width('100%')
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(CouliSpacing.space2), cross: LengthMetrics.vp(CouliSpacing.space1) } }) {
-        if (this.matchText().length > 0) {
-          MatchBadge({ text: this.matchText() })
-        }
-        if (this.specText().length > 0) {
-          MatchBadge({ text: this.specText() })
-        }
+      if (this.adText().length > 0) {
+        Text(this.adText())
+          .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
+          .padding({ left: CouliSpacing.space1, right: CouliSpacing.space1 })
+          .backgroundColor(CouliColors.backgroundMuted)
+          .borderRadius(CouliRadius.tag)
       }
       if (this.item !== undefined && this.item.couponGone) {
-        Text(this.port?.text('agent.draft.coupon_gone') ?? '')
+        Text(this.port?.text('agent.coupon_gone') ?? '')
           .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.statusWarningText))
       }
       if (this.item !== undefined && this.item.refresh !== null) {
@@ -311,7 +323,7 @@ export struct AgentEarningsCard {
           .width('100%')
           if (this.view.latestWithdrawalShown) {
             Row({ space: CouliSpacing.space2 }) {
-              Text(this.t('agent.draft.earnings.latest') + ' · ' + (this.view.latestTitle ?? ''))
+              Text(this.t('agent.earnings.last_withdrawal') + ' · ' + (this.view.latestTitle ?? ''))
                 .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
                 .layoutWeight(1)
               Text(this.t('agent.earnings.applied_amount') + ' ' + (this.view.appliedAmount ?? ''))
@@ -322,7 +334,7 @@ export struct AgentEarningsCard {
             .width('100%')
           }
           if (this.view.updatedAt !== null) {
-            Text(this.t('agent.draft.earnings.updated_at').split('{time}').join(this.view.updatedAt as string))
+            Text(this.t('agent.earnings.updated_at').split('{time}').join(this.view.updatedAt as string))
               .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
           }
         } else {
@@ -353,24 +365,77 @@ export struct AgentCardItem {
   @Param view: AgentCardView | undefined = undefined;
   @Param port: AgentScreenPort | undefined = undefined;
   @Param disabled: boolean = false;
-  /** 卡片可用宽度（vp，onAreaChange 更新）与字号：layout=grid 按商品数量、宽度、字号定列数（R1-13）。 */
-  @Local areaWidth: number = 0;
-  @Local fontScale: CouliFontScale = CouliFontScale.shared();
-
-  aboutToAppear(): void {
-    CouliFontScale.attach(this.getUIContext());
-  }
-
-  private gridColumns(): number {
-    const v: AgentCardView | undefined = this.view;
-    if (v === undefined || v.layout !== 'grid') {
-      return 1;
-    }
-    return ProductGridLayout.columns(v.products.length, this.areaWidth, this.fontScale.scale);
-  }
-
   private t(key: string): string {
     return this.port?.text(key) ?? '';
+  }
+
+  private chooseDate(view: AgentClaimView): void {
+    if (this.disabled || !view.canPick) {
+      return;
+    }
+    const port = this.port;
+    // 不写默认值，不监听滚轮变化。只有点击系统确定才更新卡片，绝不在日期回调中提交。
+    const options: DatePickerDialogOptions = {
+      lunar: false,
+      end: ClaimCalendar.picker(view.today),
+      onDateAccept: (value: Date): void => {
+        port?.chooseClaimDate(view, ClaimCalendar.selected(value));
+      }
+    };
+    if (view.date.length > 0) {
+      options.selected = ClaimCalendar.picker(view.date);
+    }
+    this.getUIContext().showDatePickerDialog(options);
+  }
+
+  @Builder
+  claimPanel(form: AgentClaimView) {
+    if (form.finished) {
+      Text(this.t('agent.card.claim_draft.paid_date') + ' ' + form.date)
+        .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary))
+        .copyOption(CopyOptions.None)
+    } else {
+      AgentActionButton({
+        label: this.t('agent.card.claim_draft.paid_date') + (form.date ? ' ' + form.date : ''),
+        disabled: this.disabled || !form.canPick,
+        onTap: () => this.chooseDate(form)
+      })
+      Text(this.t('claim.guide.paid_date'))
+        .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+      Text(this.t('claim.guide.caution'))
+        .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+    }
+    if (form.message.length > 0) {
+      Text(form.message)
+        .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary))
+    }
+    if (form.record.length > 0) {
+      Text(form.record)
+        .attributeModifier(new CouliTextModifier(CouliTypography.title, CouliColors.textPrimary))
+      if (form.pending) {
+        Text(this.t('claim.records.desc.pending'))
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+      }
+    }
+    if (form.busy) {
+      LoadingProgress()
+        .width(CouliInteraction.minTouchTarget)
+        .height(CouliInteraction.minTouchTarget)
+        .accessibilityText(this.t('state.loading'))
+    } else if (form.finished) {
+      AgentActionButton({
+        label: this.t('find_order.title'),
+        disabled: this.disabled,
+        onTap: () => this.port?.openClaimRecord(form)
+      })
+    } else {
+      AgentActionButton({
+        label: this.t(form.frozen ? 'state.retry' : 'agent.card.claim_draft.submit'),
+        disabled: this.disabled || !form.canSend,
+        variant: CouliButtonVariant.PRIMARY,
+        onTap: () => this.port?.submitClaim(form)
+      })
+    }
   }
 
   @Builder
@@ -415,23 +480,12 @@ export struct AgentCardItem {
           .width('100%')
       } else if (this.view.card.type === AgentCardType.PRODUCT_LIST || this.view.card.type === AgentCardType.REBATE_QUOTE) {
         Column({ space: CouliSpacing.space3 }) {
-          // layout=grid：两列网格（1 件、窄屏、字号放大时单列）；list / 单商品卡：一列（R1-13）。
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(CouliSpacing.space3),
-            cross: LengthMetrics.vp(CouliSpacing.space3) } }) {
-            ForEach(this.view.products, (p: AgentProductView, i: number) => {
-              Column() {
-                AgentProductItem({ item: p, port: this.port, grid: this.view?.layout === 'grid', disabled: this.disabled })
-              }
-              .width(this.gridColumns() === 1 ? '100%' : 'calc(50% - 6vp)')
-            }, (p: AgentProductView, i: number) => String(i) + ':' + JSON.stringify(p.json['card_id']) + ':'
-              + JSON.stringify(p.json['link_id']) + ':' + JSON.stringify(p.json['availability']) + ':'
-              + String(p.buy !== null))
-          }
-          .width('100%')
-          .onAreaChange((_old: Area, now: Area) => {
-            this.areaWidth = now.width as number;
-            CouliFontScale.refresh();
-          })
+          // 旧消息仍能解码，所有商品一律按原顺序排成一列。
+          ForEach(this.view.products, (p: AgentProductView) => {
+            AgentProductItem({ item: p, port: this.port, disabled: this.disabled })
+          }, (p: AgentProductView, i: number) => String(i) + ':' + JSON.stringify(p.json['card_id']) + ':'
+            + JSON.stringify(p.json['link_id']) + ':' + JSON.stringify(p.json['availability']) + ':'
+            + String(p.buy !== null))
           if (this.view.lines.length > 0) {
             AgentCardFrame() {
               this.lines(this.view as AgentCardView)
@@ -462,6 +516,9 @@ export struct AgentCardItem {
           this.tapButton(this.view?.order ?? null, false)
           this.tapButton(this.view?.auth ?? null, true)
           this.tapButton(this.view?.handoff ?? null, false)
+          if (this.view?.claim) {
+            this.claimPanel(this.view.claim as AgentClaimView)
+          }
         }
       }
     }
@@ -504,7 +561,7 @@ export struct AgentErrorBlock {
           if (this.error.retry !== null) {
             AgentActionButton({
               // 「回复中」/ duplicate 30506 的【刷新】（G40）；其余【重试】。
-              label: this.t(this.error.retry.mode === AgentRetryMode.REFRESH ? 'agent.draft.refresh' : 'agent.draft.retry'),
+              label: this.t(this.error.retry.mode === AgentRetryMode.REFRESH ? 'agent.refresh' : 'state.retry'),
               variant: CouliButtonVariant.PRIMARY, disabled: this.retryDisabled,
               onTap: () => {
                 const r = this.error?.retry;
@@ -538,7 +595,7 @@ export struct AgentErrorBlock {
           }
           if (this.error.newChat !== null) {
             AgentActionButton({
-              label: this.t('agent.draft.new_chat'),
+              label: this.t('agent.new_chat'),
               onTap: () => {
                 const n = this.error?.newChat;
                 if (n !== null && n !== undefined) {
@@ -633,7 +690,7 @@ export struct AgentFeedbackBar {
         // 键盘——绝对定位（不参与行布局，【赞】【踩】位置与稿一致）、透明、不接触摸（点在它下面的【赞】照常生效）；读屏的点击动作与
         // 键盘回车不经触摸命中，仍可打开举报。拿到键盘焦点时才画出来（焦点框可见）。视觉用户的入口是长按回复气泡。
         Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Text(this.t('agent.draft.report.entry'))
+          Text(this.t('agent.report.entry'))
             .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
             // FU-HM-ROOTSHOWN-CHAIN（D10-1943 (b)，同 CouliButton）：带子组件的 Button 只有子树里有可获焦叶子时才可获焦；内部 Text 可获焦后整按钮进焦点链。
             .focusable(true)
@@ -714,6 +771,9 @@ export struct AgentTurnItemView {
           }
           ForEach(this.turn.cards, (c: AgentCardView, i: number) => {
             AgentCardItem({ view: c, port: this.port, disabled: this.busy || this.limited })
+              .onVisibleAreaChange([0.0, 0.5], (visible: boolean, ratio: number) => {
+                this.port?.cardArea(c, visible ? ratio : 0);
+              })
           }, (c: AgentCardView, i: number) => c.card.cardId + ':' + String(i))
           if (this.turn.streaming && this.turn.statusText.length === 0) {
             Row({ space: CouliSpacing.space2 }) {
@@ -721,7 +781,7 @@ export struct AgentTurnItemView {
                 .width(16)
                 .height(16)
                 .color(CouliColors.textSecondary)
-              Text(this.port?.text('agent.draft.streaming_hint') ?? '')
+              Text(this.port?.text('agent.streaming_hint') ?? '')
                 .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
             }
           }
@@ -738,7 +798,7 @@ export struct AgentTurnItemView {
                 .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
             }
           } else if (this.turn.status === 'cancelled' && this.turn.error === null) {
-            Text(this.port?.text('agent.draft.cancelled') ?? '')
+            Text(this.port?.text('agent.cancelled') ?? '')
               .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
           }
           if (this.turn.genericError.length > 0) {

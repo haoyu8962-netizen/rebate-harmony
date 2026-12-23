@@ -1092,7 +1092,13 @@ async function skEvents(): Promise<SkRun> {
 async function skEventsMaybe(): Promise<SkRun | null> {
   const found: Component = await driver.findComponent(ON.id(SK_EVENTS));
   if (found === null || found === undefined) { return null; }
-  return skParse(await found.getText());
+  // 切换骨架时，刚找到的计时行也可能已被替换。只让原轮询在下一拍重新定位，定稿仍由 skEvents 严格读取。
+  try {
+    return skParse(await found.getText());
+  } catch (e) {
+    if (isNoCandidates(e as Object)) { return null; }
+    throw e as Error;
+  }
 }
 
 /**
@@ -1398,7 +1404,7 @@ class L2ButtonRig {
         return near;
       }
     }
-    const found: Component = await searchUiComponent(driver, ON.id('catalog-cases/' + component), ON.id(id));
+    const found: Component = await searchUiComponent(driver, ON.id('catalog-cases/' + component), ON.id(id), component === PRODUCT_CARD);
     const ok: boolean = found !== null && found !== undefined;
     expect('find id=' + id + ' in catalog-cases/' + component + ' found ' + ok)
       .assertEqual('find id=' + id + ' in catalog-cases/' + component + ' found true');

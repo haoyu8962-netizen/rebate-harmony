@@ -4,12 +4,12 @@ import { preferences } from '@kit.ArkData';
 import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ApiClient, ApiClientMePort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AppealController, AppVersion, CacheClear, CacheFs,
+  ApiClient, ApiClientSearchPort, ApiClientMePort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AppealController, AppVersion, CacheClear, CacheFs,
   ClipboardController, ConfigStore, CustomerServiceEntry, CustomerServicePorts, Diagnostics, FileSlot, MeApiPort,
   MeClearMark, MeDeps, MeLevel, MeLocalBackend, MeLocalStore, MeMessage, MePlatform, MeRecord,
-  MeSession, MeTabController, MeTabSync, NicknameController, NotifyGuideBar, NotifySettingsController, PermissionStatusRaw,
+  MeSession, InviteBackfill, MePrivacyReader, MeSettingsRemote, MeTabController, MeTabSync, NicknameController, NotifyGuideBar, NotifySettingsController, PermissionStatusRaw,
   PermissionTypeRaw, PrivacyCenterController, PrivacyCenterPorts, PrivacyState, PrivacyWithdrawOutcomes, PushReportState,
-  PushSessionTracker,
+  PushLanding, PushLookupResult, PushMessageReader, PushSessionTracker,
   PushTokenReporter, PushTokenSource, ResetTipRunner, RiskNoticeController, RootShownRegistry, Route10006, RouteDestination,
   RoutePolicy,
   RouteTable, SessionState, SettingsItems, TransportFailure, UpdateState, HomeVersionInfo
@@ -19,8 +19,10 @@ import { RouteSpec } from 'generated';
 import { BuildVariant } from 'entry/ets/variant/BuildVariant';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppClipboard } from '../clipboard/AppClipboard';
+import { AppPendingInvite } from '../invite/AppPendingInvite';
 import { AppLogin } from '../login/AppLogin';
 import { AppNetwork } from '../network/AppNetwork';
+import { AppConsentRenewal } from '../privacy/AppConsentRenewal';
 import { AppPrivacy, BundledLegal } from '../privacy/AppPrivacy';
 import { AppRouting } from '../routing/AppRouting';
 import { ShellState } from '../shell/ShellState';
@@ -180,11 +182,17 @@ export class AppMe {
   /** 撤回同意结果的应用级接收方（R2-04）：不随隐私中心出栈销毁；落盘失败在当前可见界面提示并可重试。 */
   readonly withdrawOutcomes: PrivacyWithdrawOutcomes = new PrivacyWithdrawOutcomes();
   private readonly api: MeApiPort = new LiveMePort();
+  private readonly preference: MePrivacyReader = new MePrivacyReader(this.api, this.store,
+    (): string => AppMe.level() === MeLevel.MEMBER && AppMe.sessionFull() && !AppUpdate.shared.belowMin
+      && !this.withdrawOutcomes.inFlight ? AppMe.scopeKey() : '');
   private context: common.UIAbilityContext | null = null;
   private tabInstance: MeTabController | null = null;
   private reporterInstance: PushTokenReporter | null = null;
   private pushTracker: PushSessionTracker | null = null;
   private pushSource: PushTokenSource | null = null;
+  private offPushClicks: (() => void) | null = null;
+  private pushClickRevision: number = 0;
+  private messageReader: PushMessageReader | null = null;
   private csEntry: CustomerServiceEntry | null = null;
   private tipRunner: ResetTipRunner | null = null;
   private ui: UIContext | null = null;
@@ -227,6 +235,10 @@ export class AppMe {
     // 撤回同意（cleanOnly）与切换环境（cleanAll）的清理前第一步：会话级数据作废；撤回时另删设备级偏好（确认落盘）。
     AppConfig.cleaners.setBeforeClear('me_local', (): void => {
       const withdrawing: boolean = !AppPrivacy.shared.credentialsReadable();
+      if (withdrawing) {
+        this.stopPushClicks();
+      }
+      this.messageReader?.cancel();
       try {
         this.session.reset();
       } catch (e) {
@@ -272,6 +284,13 @@ export class AppMe {
     // R1-03：真实登录成功只认 LoginService 的完成通知（会话世代）。
     AppLogin.loginCompleted = (generation: number): void => this.pushTracker?.loginCompleted(generation);
     // FU-HM-0720（APP-05b 共性 20）：绑手机成功后的那一轮 getMe——发出前推进读取世代，成功且仍是这个账号时写进「我的」快照。
+    AppPendingInvite.eligibleProfile = (): MeRecord | null => {
+      const me = this.session.snapshotFor(AppMe.account());
+      return AppMe.promotionAllowed() && AppMe.routeAvailable('InviteBackfill')
+        && InviteBackfill.eligibility(me, AppNetwork.client?.serverNow() ?? NaN) === '' ? me : null;
+    };
+    AppLogin.backfillFactory = (): InviteBackfill => new InviteBackfill(this.deps(),
+      (): number => AppNetwork.client?.serverNow() ?? NaN);
     AppLogin.meReadAdvance = (): number => this.session.advanceRead();
     AppLogin.meLoaded = (account: string, me: Record<string, Object>, generation: number): void => {
       if (AppMe.account() !== account) {
@@ -283,7 +302,13 @@ export class AppMe {
     // 统一客服出口：AppLogin.openCustomerService（授权管理、钱包、订单、登录页等已有调用方不改）委托到这里。
     AppLogin.customerServiceHandler = (): void => this.openCustomerService();
     // G03：关闭个性化期间请求带 X-Personalization: off（网络层只读本机偏好）。
+    AppLogin.guestPreference = (): Record<string, Object> | null => this.store.guestPreference();
+    AppLogin.onPersonalization = (off: boolean): void => this.preference.accepted(off);
     AppNetwork.personalizationOff = (): boolean => !this.store.personalizationOn();
+    AppNetwork.renewConsent = (kind: string, generation: number, valid: () => boolean): Promise<boolean> =>
+      AppConsentRenewal.request(this.ui, kind, generation, (): boolean => this.foreground && valid());
+    AppNetwork.reverify = (source: string, generation: number, mark: string, permit: (() => boolean) | null): void =>
+      this.onReverify(source, generation, mark, permit);
     // G09：10006 统一落点。
     AppNetwork.riskNotice = (generation: number, mark: string, permit: (() => boolean) | null): void =>
       this.on10006(generation, mark, permit);
@@ -342,14 +367,65 @@ export class AppMe {
     return this.reporterInstance;
   }
 
-  /** PrivacyGate.onConsented 的推送步骤：只启动令牌来源（Release 为空操作，不初始化任何 SDK，G17）。 */
+  /** SDK 生命周期只跟随 PrivacyGate，监听早于 start，避免丢掉冷启动通知。 */
   startPushSource(): void {
-    this.pushSource?.start();
+    const source = this.pushSource;
+    if (source === null || !AppPrivacy.shared.credentialsReadable()) {
+      return;
+    }
+    if (source.watchClicks !== undefined && this.offPushClicks === null) {
+      const revision = ++this.pushClickRevision;
+      this.offPushClicks = source.watchClicks((id: string, hot: boolean): void => {
+        if (revision === this.pushClickRevision) {
+          this.openMessage(id, hot);
+        }
+      });
+    }
+    source.start();
+  }
+
+  stopPushClicks(): void {
+    this.pushClickRevision++;
+    const off = this.offPushClicks;
+    this.offPushClicks = null;
+    this.messageReader?.cancel();
+    this.messageReader = null;
+    if (off !== null) {
+      try {
+        off();
+      } catch (error) {
+        // 无论 SDK 是否成功退订，现有回查都已经作废。
+      }
+    }
+  }
+
+  private openMessage(id: string, hot: boolean): void {
+    if (!PushMessageReader.validId(id) || AppRouting.shared.privacyState !== PrivacyState.CONSENTED ||
+      !AppPrivacy.shared.credentialsReadable()) {
+      return;
+    }
+    this.messageReader?.cancel();
+    const landing = new PushLanding((messageId: string): Promise<PushLookupResult> => {
+      const client = AppNetwork.client;
+      const owner = AppMe.pushSessionKey();
+      if (client === null || !owner) {
+        return Promise.resolve(PushLookupResult.failed());
+      }
+      const reader = new PushMessageReader(new ApiClientSearchPort(client), (): boolean =>
+        client === AppNetwork.client && owner === AppMe.pushSessionKey() && AppPrivacy.shared.credentialsReadable());
+      this.messageReader = reader;
+      return reader.read(messageId);
+    });
+    AppRouting.shared.openPush(id, landing, hot)?.catch((): void => {});
   }
 
   /** 每次状态同步（AppRouting.stateChanged）：会话归属变了就作废并清空；推送上报按会话换代结算；身份档变了「我的」重画。 */
   sync(): void {
     const changed: boolean = this.session.sync();
+    if (changed) {
+      this.messageReader?.cancel();
+    }
+    this.preference.sync();
     this.syncPush();
     // 已创建的「我的」Tab 按新身份自动读取；受限会话（deletion_only）不读 /v1/me（FU-HM-0721 R1-01），会话清理照常（上面的 session.sync）。
     if (this.tabSync.sync(changed)) {
@@ -374,7 +450,10 @@ export class AppMe {
     d.account = (): string | null => AppMe.account();
     d.level = (): string => AppMe.level();
     d.sessionScope = (): string => AppAccount.sessionScope();
-    d.contract = BuildVariant.meContract();
+    d.messagesAvailable = (): boolean => AppMe.routeAvailable('Messages') && !AppUpdate.shared.belowMin;
+    const owner = AppMe.scopeKey();
+    d.contract = BuildVariant.meContract() ?? new MeSettingsRemote(this.api, (): boolean =>
+      owner !== '' && owner === AppMe.scopeKey() && AppMe.level() === MeLevel.MEMBER && AppMe.sessionFull());
     // 10405：服务端已判定强更（进强更闸门本身并持久化；没有检查结果时立即补查）。
     d.forceUpdate = (): void => AppUpdate.shared.onServerForced();
     d.log = (message: string): void => {
@@ -402,6 +481,9 @@ export class AppMe {
 
   /** 隐私中心（R2-04、R2-05）：撤回结果交应用级接收方；fromForceUpdate = 从强更页进入（受限上下文）。 */
   privacyCenter(fromForceUpdate: boolean): PrivacyCenterController {
+    if (!fromForceUpdate) {
+      this.preference.sync(true);
+    }
     return new PrivacyCenterController(this.deps(), new AppPrivacyPorts(), this.store, this.withdrawOutcomes,
       fromForceUpdate, (): boolean => AppUpdate.shared.belowMin);
   }
@@ -436,14 +518,14 @@ export class AppMe {
     return new AppealController(this.deps());
   }
 
-  /** 设置页条目（SettingsItems.of：本端、phone_bound、待定接口是否可用、注销路由是否可用）。 */
+  /** 设置页条目（SettingsItems.of：本端、phone_bound、个人设置是否可用、注销路由是否可用）。 */
   settingsItems(): MeRecord {
     const level: string = AppMe.level();
     const me: MeRecord | null = this.session.snapshotFor(AppMe.account());
     const phoneBound: boolean | null = me !== null && typeof me['phone_bound'] === 'boolean' ?
       me['phone_bound'] as boolean : (level === MeLevel.MEMBER ? AppLogin.shared.phoneBinding.get(AppMe.account()) :
         null);
-    const contract: boolean = BuildVariant.meContract() !== null;
+    const contract: boolean = AppMe.sessionFull() && level === MeLevel.MEMBER;
     // APP-13a：注销行只在路由可用时（G01）；手机号行在已绑定且本机取得到号码时进换号子页（编排者补充 G02），强更中不可达。
     // FU-HM-PHONECHANGE-B120B（D10-2203 ⑤）：换号入口另按 BuildVariant.phoneChangeAvailable()（Release 先挡住）；不可用时已绑定的手机号行
     // 不可点（与「未知」同一种样式），不隐藏；未绑定去 BindPhone 不变。
@@ -481,11 +563,50 @@ export class AppMe {
     return AppVersion.isAtLeast(AppRouting.shared.appVersionName, spec.sinceHarmony);
   }
 
+  /** 只用本次会话的 Me，避免旧账号的推广资格在切换时沿用。 */
+  static promotionAllowed(): boolean {
+    const me: MeRecord | null = AppMe.shared.session.snapshotFor(AppMe.account());
+    return me !== null && AppMe.level() === MeLevel.MEMBER && AppMe.sessionFull() && !AppUpdate.shared.belowMin
+      && me['invite_blocked_reason'] !== 'self_minor' && me['need_reconsent'] !== true;
+  }
+
+  static promoRoute(name: string): boolean {
+    if (!AppMe.promotionAllowed() || !AppMe.routeAvailable(name)) {
+      return false;
+    }
+    if ((name === 'InviteShare' || name === 'ShareHub') && AppLogin.shared.sessionState() !== SessionState.PHONE_BOUND) {
+      return false;
+    }
+    if (name === 'ShareHub') {
+      return AppMe.routeAvailable('ProductShare');
+    }
+    if (name === 'Earnings' && AppMe.earningsFlag() !== true) {
+      return false;
+    }
+    if (name !== 'InviteShare' && name !== 'Earnings') {
+      return false;
+    }
+    // 已登记 H5 使用 Router 打开。显式下线时连入口一起收起。
+    const features: string | null = AppClientCore.shared.config?.value('features') ?? null;
+    if (features === null) {
+      return false;
+    }
+    try {
+      const flags: Record<string, Object> = (JSON.parse(features) as Record<string, Object>)['flags'] as Record<string, Object>;
+      return flags !== null && typeof flags === 'object' && !Array.isArray(flags)
+        && flags['h5.route.' + name + '.enabled'] !== false
+        && flags['h5.route.' + (name === 'InviteShare' ? 'invite' : 'earnings') + '.enabled'] !== false;
+    } catch (e) {
+      return false;
+    }
+  }
+
   static availableRoutes(): string[] {
     const out: string[] = [];
-    for (const name of ['OrderList', 'Wallet', 'Ledger', 'FindOrder', 'InviteShare', 'Earnings', 'Help', 'AuthManage',
+    for (const name of ['OrderList', 'Wallet', 'Ledger', 'WithdrawRecords', 'ShareHub', 'InviteShare', 'Earnings', 'Favorites', 'Help', 'AuthManage',
       'Settings', 'Messages']) {
-      if (AppMe.routeAvailable(name)) {
+      const promo: boolean = name === 'ShareHub' || name === 'InviteShare' || name === 'Earnings';
+      if (promo ? AppMe.promoRoute(name) : AppMe.routeAvailable(name)) {
         out.push(name);
       }
     }
@@ -572,6 +693,16 @@ export class AppMe {
   /** 只跳系统里本 App 的通知设置（不经 PermissionRequester 申请）。 */
   openSystemNotificationSettings(): void {
     AppClientCore.shared.openPermissionSettings(PermissionTypeRaw.PUSH);
+  }
+
+  private onReverify(source: string, generation: number, mark: string, permit: (() => boolean) | null): void {
+    const paths = AppRouting.shared.navigator.pathNames();
+    if (!source || paths[paths.length - 1] !== source || !this.foreground || AppUpdate.shared.belowMin ||
+      !AppPrivacy.shared.credentialsReadable() || !AppMe.routeAvailable('Reverify') ||
+      AppNetwork.client?.sessionGenerationId() !== generation || !Route10006.allowed(mark, AppMe.navigationMark(), permit)) {
+      return;
+    }
+    AppRouting.shared.openInApp('Reverify');
   }
 
   // ---------------------------------------------------------------- 10006 统一落点（G09）
@@ -884,12 +1015,14 @@ class AppPrivacyPorts implements PrivacyCenterPorts {
   }
 
   haltPush(): void {
+    AppMe.shared.stopPushClicks();
     // APP-10b G01：撤回隐私同意确认后的同步入口、撤回记录发出之前（此刻仍是完整模式）：Agent 先同步停流，再以原身份尽力发一次 cancel。
     AppMe.agentOwnershipStop('privacy_withdrawn');
     AppMe.shared.reporter?.halt();
   }
 
   stopPush(): void {
+    AppMe.shared.stopPushClicks();
     AppMe.shared.reporter?.consentWithdrawn();
   }
 

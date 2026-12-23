@@ -47,6 +47,7 @@ export const T_GROUP_ORDERS: string = '订单与钱包';
 export const T_GROUP_PROMO: string = '推广与邀请';
 export const T_GROUP_MORE: string = '更多服务';
 export const T_LOGOUT: string = '退出登录';
+const T_LOGOUT_CONFIRM: string = '确定退出登录？';
 export const T_INVITE_CODE: string = 'K7M3QX';
 /** 鸿蒙系统通知设置半屏（设备实拍 probe-dev4/p2-guide-after-tap.jpeg）。 */
 export const T_SYS_NOTIFY_PANEL: string = '通知管理';
@@ -87,9 +88,11 @@ export const SKELETON_PARTS: string[] = ['me_skeleton_identity', 'me_skeleton_ba
 export const ID_SKELETON_AVATAR: string = 'me_skeleton_identity_avatar';
 export const GROUP_IDS: string[] = ['me_grid_group_orders_wallet', 'me_grid_group_promo', 'me_grid_group_more'];
 /** 会员宫格（routes_beta，宫格 id = me_grid_<路由>，联系客服 = me_grid_cs）。 */
-export const ORDERS_CELLS: string[] = ['me_grid_OrderList', 'me_grid_Wallet', 'me_grid_Ledger', 'me_grid_FindOrder'];
+// 第四批「我的」（design-hifi B4）：钱包移到余额卡右上、设置移到标题栏（TOP_ACTIONS），宫格次序为订单、提现记录、余额流水。
+export const ORDERS_CELLS: string[] = ['me_grid_OrderList', 'me_grid_WithdrawRecords', 'me_grid_Ledger'];
 export const PROMO_CELLS: string[] = ['me_grid_InviteShare'];
-export const MORE_CELLS: string[] = ['me_grid_Help', 'me_grid_cs', 'me_grid_AuthManage', 'me_grid_Settings'];
+export const MORE_CELLS: string[] = ['me_grid_Help', 'me_grid_cs', 'me_grid_AuthManage'];
+export const TOP_ACTIONS: string[] = ['me_grid_Settings', 'me_grid_Wallet'];
 export const GUEST_CELLS: string[] = ['me_guest_grid_Help', 'me_guest_grid_Settings'];
 
 export const FAKE_FILE: string = 'couli_debug_fake';
@@ -659,11 +662,15 @@ export async function logoutViaSettings(scene: string): Promise<void> {
     }
   }
   check(btn !== null, 'ME12V_NO_LOGOUT 设置页没有【退出登录】', await safeTexts());
-  await (btn as Component).click();
+  // 滑动停稳后重新取按钮再点，避免点在旧位置上。
+  await idle();
+  await (await node(ON.id('settings_logout'), '【退出登录】')).click();
+  // 等确认框真的出来：慢一拍时屏上只有页面按钮这一处同名文字，点了等于没确认。
+  check((await maybe(ON.text(T_LOGOUT_CONFIRM), 5000)) !== null, 'ME12V_NO_LOGOUT_CONFIRM 确认框没出来', await safeTexts());
   await idle();
   const confirms: Component[] = await all(ON.text(T_LOGOUT));
   // 确认框里的【退出登录】（页面按钮与确认按钮同字，取最后出现的一个）。
-  check(confirms.length >= 1, 'ME12V_NO_LOGOUT_CONFIRM', await safeTexts());
+  check(confirms.length >= 2, 'ME12V_NO_LOGOUT_CONFIRM 确认框里没有【退出登录】', await safeTexts());
   await confirms[confirms.length - 1].click();
   await hm07vDriver.delayMs(2000);
   await idle();

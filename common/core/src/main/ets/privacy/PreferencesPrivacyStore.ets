@@ -1,3 +1,4 @@
+import { ConsentReceipt } from './FirstConsent';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { CouliPreferences } from '../config/PreferencesNamespaceCleaner';
@@ -8,6 +9,7 @@ export class PrivacyStoreKeys {
   static readonly DECISION: string = 'privacy.decision';
   static readonly CONSENTED_VERSION: string = 'privacy.consented_version';
   static readonly CONSENTED_AT: string = 'privacy.consented_at_millis';
+  static readonly RECEIPT: string = 'privacy.first_launch_receipt';
   static readonly BASIC_MODE: string = 'privacy.basic_mode';
   static readonly WITHDRAWAL_CLEANUP_PENDING: string = 'privacy.withdrawal_cleanup_pending';
   /** 撤回意图（独立文件 CouliPreferences.PRIVACY_WITHDRAWAL_INTENT_NAMESPACE 里，两阶段写入的第一阶段）。 */
@@ -21,7 +23,7 @@ export class PrivacyStoreKeys {
  * 闸门在首屏之前同步判定，所以用同步接口（getPreferencesSync / putSync API 11，flushSync API 14，均不高于 API 20）。
  * 读失败时按「从未决定」处理（重新提示，最保守）。
  */
-export class PreferencesPrivacyStore implements PrivacyStore {
+export class PreferencesPrivacyStore implements PrivacyStore, ConsentReceipt {
   decisionRaw: string = PrivacyDecision.NOT_DECIDED;
   consentedVersion: string | null = null;
   consentedAtMillis: number | null = null;
@@ -86,10 +88,25 @@ export class PreferencesPrivacyStore implements PrivacyStore {
     }
   }
 
+  readReceipt(): string {
+    const value = this.prefs?.getSync(PrivacyStoreKeys.RECEIPT, '');
+    return typeof value === 'string' ? value : '';
+  }
+
+  writeReceipt(receipt: string): void {
+    if (this.prefs !== null) {
+      this.prefs.putSync(PrivacyStoreKeys.RECEIPT, receipt);
+      this.prefs.flushSync();
+    }
+  }
+
   /** 全部键一次 put 后只 flush 一次：撤回同意的「基本模式 + 清除同意记录 + 待清理」在同一次落盘里完成。 */
   persist(): void {
     if (this.prefs === null) {
       throw new Error('privacy preferences unavailable');
+    }
+    if (this.decisionRaw !== PrivacyDecision.CONSENTED) {
+      this.prefs.putSync(PrivacyStoreKeys.RECEIPT, '');
     }
     this.prefs.putSync(PrivacyStoreKeys.DECISION, this.decisionRaw);
     this.prefs.putSync(PrivacyStoreKeys.CONSENTED_VERSION, this.consentedVersion ?? '');

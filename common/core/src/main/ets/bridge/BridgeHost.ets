@@ -290,8 +290,7 @@ export type BridgeTrackPort = (event: ClientEvent) => void;
  * - 协议判定只在 BridgeProtocol（origin / frame / 方法 / 隐私 / 登录 / 手势 / 参数 / 方法白名单）；宿主不复制规则。
  *   信封结构错误直接 90002；已登记方法的 params 不合法时不提前返回，交给 decide 保持 login → gesture → params 的顺序。
  * - 与仍在处理中的调用 id 相同的请求：后到的返回 90002、不执行（03 §5.3「信封 id」）。
- * - 能力：只分派登记了实现、且本端 since.harmony 不为 null 的方法；其余（trade.*、share.open、media.*、ext.*、cs.open、
- *   clipboard.read、P1）返回 90001。
+ * - 能力：只分派登记了实现、且本端 since.harmony 不为 null 的方法；其余（如 clipboard.read、P1）返回 90001。
  * - 强更守卫（03 §4.4 状态表与「未知状态下的桥调用」）：检查中最多等 5 秒，到时按未知；未知时只读方法照常、nav.open 与
  *   trade.openProduct 交 Router 按只读页面清单判定（不在清单内 90500）、其余 90500；低于最低版本时 90500，只有从强更页
  *   进入的页面里只读方法照常。被拒的调用不排队、不补执行。
@@ -334,6 +333,8 @@ export class BridgeHost {
   configVersion: () => string = (): string => EventDiagnostics.UNKNOWN;
   /** 容器当前的页面世代（BridgePageSession.generation）；调用所属的世代不是它时作废（R1-04）。不分页面时恒为 0。 */
   pageGeneration: () => number = () => 0;
+  /** 主文档换代、撤回同意或切号时及时清除原生弹层和仍在下载的文件。 */
+  onPageChanged: () => void = (): void => {};
   /**
    * 调用到了截止时间（APP-04 共性 45，A-R2-01，F-HM-07）：调用的有效性已撤销；App 接到 ApiClient.cancelOwned，取消这次调用
    * 已交给传输层的请求（owner = call.valid）。
@@ -362,7 +363,7 @@ export class BridgeHost {
 
   /**
    * 本端声明给 H5 的方法（启动脚本的 __REBATE_BRIDGE__.methods；H5 的 has() 只认这里）：契约里 since.harmony 不为 null 的
-   * 方法，按 schema 顺序（与 Android 同一口径）。暂未实现的（trade.*、share.open、media.*、ext.*、cs.open）照样声明：调用先过
+   * 方法，按 schema 顺序（与 Android 同一口径）。无页面宿主时也照样声明：调用先过
    * 协议判定（参数、手势、登录、白名单），通过后才由 process 回 90001，一致性页的 bad_params / no_gesture / 90403 用例才能
    * 测到协议层。since.harmony 为 null 的（clipboard.read、P1）不声明，SDK 自己返回 90001。
    * 远程禁用的方法（disabledMethods）不声明：H5 的 has() 对它返回 false（F-X-24）。
@@ -512,7 +513,7 @@ export class BridgeHost {
     }
     const handler: BridgeHandler | undefined = this.handlers.get(method);
     if (handler === undefined) {
-      // TODO(APP-06 / APP-07 / APP-10 / P1)：trade.*、share.open、media.*、ext.*、cs.open 的能力在对应任务实现；
+      // 没有对应的原生页面宿主时拒绝请求，不替网页模拟执行。
       // clipboard.read 本端 since 为 null（页面用输入框代替）。
       return BridgeResult.fail(BridgeCode.NOT_SUPPORTED);
     }

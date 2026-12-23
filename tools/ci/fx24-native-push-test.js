@@ -88,7 +88,7 @@ module.exports = function registerNativePushTests({ root, ts, tsDir, hypium, pag
     config.onDiagnostic = () => {};
     const lifecycle = Object.assign(new Lifecycle(), {
       config, controller, state: {}, transport: null, appListener: null,
-      registerUiHandlers() {}, watchApplicationState() {}, restoreStatusBar() {}
+      registerUiHandlers() {}, watchApplicationState() {}, restoreStatusBar() {}, screen: { pause() {} }
     });
     lifecycle.aboutToAppear();
     const transport = lifecycle.transport;

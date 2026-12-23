@@ -24,6 +24,27 @@ export class ClipboardDraftTexts {
     // ---- 首页常驻粘贴卡标题（Main-v3 / HomeGuest-v3「粘贴查返利」；BR-ID-16：卡标题即系统粘贴按钮的说明；三端同键）。
     //      副标题「支持淘宝、京东、拼多多」已由负责人 10-21 删除（HM-07v H5）。
     m.set('clipboard.paste_hint', '粘贴查返利');
+    m.set('clipboard.orders.title', '返利到哪了？');
+    m.set('clipboard.orders.caption', '查看已同步订单的返利进度');
+    m.set('clipboard.orders.source', '我的返利');
+    m.set('clipboard.orders.action', '看订单');
+    m.set('clipboard.guide.title', '第一单怎么省？');
+    m.set('clipboard.guide.caption', '从找优惠到核对返利');
+    m.set('clipboard.guide.source', '新手指南');
+    m.set('clipboard.guide.action', '看教程');
+    m.set('clipboard.lookup.title', '这件能返多少？');
+    m.set('clipboard.lookup.manual', '手动查返利');
+    m.set('clipboard.lookup.caption', '复制商品链接或口令来查');
+    m.set('clipboard.lookup.batch', '识别到 {count} 条，点击查返利');
+    m.set('clipboard.lookup.duplicate', '已合并 {repeat} 条重复内容');
+    m.set('clipboard.lookup.skipped', '{skipped} 条链接无法识别');
+    m.set('clipboard.lookup.unrecognized', '未识别到商品链接或口令，可修改后重试');
+    m.set('clipboard.lookup.limit', '一次最多查 3 条，请分次查询');
+    m.set('clipboard.lookup.too_long', '内容超过 500 字，请缩短后再查');
+    m.set('clipboard.lookup.busy', '正在查返利…');
+    m.set('clipboard.lookup.none', '这件商品暂无返利');
+    m.set('clipboard.lookup.review', '核对商品与返利');
+    m.set('clipboard.lookup.mixed', '识别到 {count} 件商品，另有 {failed} 条未成功');
     // ---- SearchTyping 粘贴入口旁的说明文字（系统按钮旁边的说明，BR-ID-16「粘贴查返利」）
     m.set('clipboard.paste_entry.hint', '复制了商品链接？点下方按钮识别并查返利');
     // ---- 30132 的【用商品名搜索】（BR-TEXT-14 表 A；ShareHubInvalid 的提示样式）

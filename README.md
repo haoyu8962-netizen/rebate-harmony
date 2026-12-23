@@ -21,6 +21,7 @@
 | 生成代码 | `python3 tools/codegen/gen.py`；`--check` 只查漂移 |
 | 本机 CI | `tools/ci/verify.sh`（`--fast` 只到生成物检查与 Debug 构建） |
 | 项目 lint | `python3 tools/ci/lint.py` |
+| 正式交付前 | [导出并核验四份首启协议](tools/legal/README.md)，构建后运行 `bash tools/ci/release-preflight.sh <Release.hap>`。未通过须停止交付。 |
 | Release 扫描 | `tools/ci/release-scan.sh <Release.hap>`；`--self-test <Debug 或 Staging .hap>`（全部标记必须命中）；`tools/ci/release-scan-selftest.sh <工作目录>`（扫描出错必须非零退出） |
 
 ## 三套构建配置

@@ -139,3 +139,12 @@
 - 本仓库 `tools/ci/lint.py` 要求 `import()` 的模块名能静态确定（变量名报退出码 4，R3-03 / RC-02 夹具）；`'@ohos/alibc'` 必须保持字面量。
 
 计划里「账号标记用 preferences」没有落地：D10-3742 Q13 定标记只放内存，本单不新增 preferences 用法。
+
+## 2026-12-19 补充 · 打开后台已转好的商品或店铺推广链接
+
+HM-17 上述授权流程保持不变。只在装有真实 SDK 的独立预发布构建里使用此接口。参照同一归档 `src/main/ets/alibcnbtrade/Alibc.d.ets` 的 openByUrl 和 `model/AlibcOpenByUrlOption.d.ets`。
+
+- 入口接收服务端 JumpStep.sdk。限定 provider=baichuan、open_by=url、合法推广域名的 HTTPS。商品、店铺分别按服务端链接模块的主机白名单核对，原文不重写。拒绝混合 url 与商品编号、渠道参数的指令。不根据 value、粘贴板、分享原文或外部链接启动 SDK。
+- Alibc.openByUrl 是同步返回 void、通过回调给出结果的接口。设置 url，needBaichuanLinkConvert 为 false，不传 taokeParams。只接受第一个回调，成功表示请求已受理。失败只记数字错误码，不读取描述。无回调按 unknown 停止后续跳转。注销、切换账号或撤回同意作废旧回调。
+- 对照 `model/AlibcTaokeParams.d.ets`，当前包没有约定传入 relationId 的字段，也没有公开 openByCode 方法。只保留原始指令用于此次选择，不把 item_id 拼成网址，不用 unionId、extParams 等字段替代渠道关系。等待 SDK 能力或服务端下发合规推广链接；只有服务端明确提供的后续步骤可以尝试。
+- 主应用与测试应用包名不同。编译成功不等于授权、外跳、订单或返利核验通过。

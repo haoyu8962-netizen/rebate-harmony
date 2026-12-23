@@ -3,7 +3,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ApiClient, ApiRequest, ClipboardController, ApiResult, AppConfig, BridgeBinding, BridgeLoginWait, LoginService, RouterLoginHost, BridgeHandlers, BridgeHost, BridgeRouteOpening,
+  ApiClient, ApiClientSearchPort, ApiRequest, ClipboardController, ExternalProduct, ApiResult, AppConfig, BridgeBinding, BridgeLoginWait, LoginService, RouterLoginHost, BridgeHandlers, BridgeHost, BridgeRouteOpening,
   BridgeStatePort, ClientEvent, ConfigSnapshot, ConfigStore, EnvironmentGate, EnvironmentSwitchGate, EventDiagnostics,
   ExternalNavDecision, ExternalNavEvents, ExternalNavHooks, ExternalNavPolicy, ExternalPageOptions, GuardDecision,
   GuardState, LocalRejectReason, OriginRules, PermissionResult,
@@ -87,8 +87,8 @@ export class AppBridgeState implements BridgeStatePort {
  *   没有上次可用（含 Release 现在没有 prod 公钥）时为空、WebPage 一律不加载；不拿 h5_base_url 等别的配置项代替。
  *   Debug 构建另加本机一致性测试源（BuildVariant.debugTrustedOrigins，Release 为空、产物里没有回环地址）。
  * - 宿主：登记 Core 能力（app.getConfig、auth.getUser / getH5Token / login、net.signedRequest、nav.open、perm.*、
- *   clipboard.write / setAutoDetect、track.event），容器再登记 app.getEnv、ui.*、nav.close。trade.*、share.open、media.*、
- *   ext.*、cs.open 不登记（返回 90001，TODO 见 BridgeHost）。
+ *   clipboard.write / setAutoDetect、track.event），容器再登记 app.getEnv、ui.*、nav.close。
+ *   需要页面上下文的交易、客服、分享与媒体由 AppWebPage 在创建本容器时装配。
  * - Router 的 WebPage / ExternalPage 目标白名单（03 §4.4）：bridgeOrigins = 可信 origin（只认 https），externalHosts =
  *   /v1/config.external_hosts。
  */
@@ -211,6 +211,8 @@ export class AppBridge {
     host.register('net.signedRequest', BridgeHandlers.signedRequest(api));
     // R1-10：nav.open 先判定并回复，回复交出后再执行导航（打开 Home 清栈会让本容器出栈）。
     host.register('nav.open', BridgeHandlers.navOpenAfterReply((route: string, params: Record<string, Object>,
+      update: UpdateState): BridgeRouteOpening => AppBridge.openRoute(route, params, update)));
+    host.register('trade.openProduct', BridgeHandlers.productAfterReply((route: string, params: Record<string, Object>,
       update: UpdateState): BridgeRouteOpening => AppBridge.openRoute(route, params, update)));
     host.register('perm.getPushStatus', BridgeHandlers.pushStatus((): Promise<boolean> => {
       try {
@@ -528,9 +530,32 @@ export class AppBridge {
     // 商品页按 (b) 拦下，绝不加载）。
     hooks.productIntercept = (): boolean => AppRouting.shared.privacyState === PrivacyState.CONSENTED
       && AppBridge.flag('external_page.product_intercept');
-    // 商品回流意图交 Router 的后续处理入口（R1-08）；处理不了时容器出 product_unresolved 提示。
-    hooks.dispatchProduct = (urlWithoutFragment: string): boolean =>
-    AppRouting.shared.productIntent(urlWithoutFragment);
+    let active: ExternalProduct | null = null;
+    hooks.cancelProduct = (): void => {
+      active?.cancel();
+      active = null;
+    };
+    hooks.resolveProduct = async (url: string, platform: string): Promise<boolean | null> => {
+      hooks.cancelProduct();
+      const client = AppNetwork.client;
+      if (client === null) {
+        return false;
+      }
+      const state = new AppBridgeState(false);
+      const binding = state.binding();
+      const lifetime = AppRouting.shared.externalLifetime();
+      const task = new ExternalProduct(new ApiClientSearchPort(client),
+        (): boolean => lifetime() && binding === state.binding() && hooks.productIntercept(),
+        (): void => AppUpdate.shared.onServerForced());
+      active = task;
+      const decision = await task.resolve(url, platform,
+        (params: Record<string, Object>): boolean => AppRouting.shared.productIntent(params));
+      if (active !== task) {
+        return null;
+      }
+      active = null;
+      return decision;
+    };
     // 埋点：框架类型（initial / main / subframe / new_window）在 core ExternalNavEvents 里逐一映射（R2-08）。
     hooks.blockedNav = (kind: string, frame: string): void => {
       AppClientCore.shared.track(ExternalNavEvents.blockedNav('ExternalPage', kind, frame));

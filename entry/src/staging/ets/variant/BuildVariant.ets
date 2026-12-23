@@ -11,7 +11,7 @@ import {
   GatedPendingKeyBackend, GatedPushTokenSource, GatedWalletContractPort, GatedWebCodeAuthorizer, HarmonyClipboardAdapter,
   HomeContractPort,
   HomeDebugSources, HttpStreamTransport, HttpTransport, JumpPorts, MeContractPort, PendingKeyBackend, PushTokenSource, RouteAvailability,
-  RouteTable,
+  RouteTable, ShareImageFetcher,
   ThirdPartyAuthAdapter, UpdateChecker, WalletContractPort, WebCodeAuthorizer
 } from 'core';
 import { CouliColors, CouliInteraction, CouliRadius, CouliSpacing, CouliTypography } from 'designsystem';
@@ -32,6 +32,7 @@ import { DEBUG_STEP_UP_PHONE, DEBUG_WALLET_SCENE_KEY, DebugFakeWallet } from './
 import { DEBUG_ME_SCENE_KEY, DebugFakeMe, DebugPushTokenSource } from './DebugFakeMe';
 import { DEBUG_HOME_SCENE_KEY, DebugFakeHome } from './DebugFakeHome';
 import { DEBUG_ACCOUNT_SCENE_KEY, DebugFakeAccount } from './DebugFakeAccount';
+import { DEBUG_SHARE_SCENE_KEY, DebugFakeShare, DebugShareImageFetcher } from './DebugFakeShare';
 import { HOME_PREVIEW_ROUTE, HomePreviewPage } from '../home/HomePreviewPage';
 import { AppRouting } from '../../../main/ets/routing/AppRouting';
 import { AppLogin } from '../../../main/ets/login/AppLogin';
@@ -176,8 +177,15 @@ export class BuildVariant {
     return new GatedHuaweiQuickLogin(new DebugHuaweiQuickLogin((): string => DebugHuaweiQuickLoginScene.current), DebugFakeServer.mockGate);
   }
 
+  static alternateQuickAction(port: HuaweiQuickLoginPort): (() => Promise<void>) | null {
+    return port instanceof GatedHuaweiQuickLogin ? (): Promise<void> => (port as GatedHuaweiQuickLogin).tap() : null;
+  }
+
+  // 假号码须显式指定一键登录场景，普通调试登录页仍从短信进入。
+  private static quickSceneSelected: boolean = false;
+
   static huaweiQuickLoginCapable(): boolean {
-    return DebugFakeServer.mockGate();
+    return BuildVariant.quickSceneSelected && DebugFakeServer.mockGate();
   }
 
   /**
@@ -260,10 +268,7 @@ export class BuildVariant {
   private static settingsSub: string = '';
   private static guideBar: boolean | null = null;
 
-  /**
-   * 改昵称与通知设置的待定接口（APP-12 G01、G02）：本机假服务打开时用假实现（截图与冒烟）；没打开时与 Release 一样为 null（昵称不可改、
-   * 不显示服务类推送开关）。
-   */
+  /** 可选调试替身。无替身时 AppMe 经本人会话访问真实设置接口。 */
   static meContract(): MeContractPort | null {
     return DebugSubstitutes.choose<MeContractPort | null>(DebugFakeServer.mockGate, BuildVariant.fakeMe, null);
   }
@@ -315,6 +320,14 @@ export class BuildVariant {
   /** 截图：假服务页面里的测试图片地址换成本机样例图（模拟器不连网）；没打开或 prod 时原样（R2-01 同类）。 */
   static homeImage(url: string): string {
     return DebugFakeServer.mockGate() ? DebugFakeHome.image(url) : url;
+  }
+
+  /**
+   * 分享页素材图的取图（APP-13s F7）：替身闸门放行（假服务打开且当前环境允许调试假数据）时，假服务 createShare 给的测试图地址按包内测试图
+   * 回答；其余（含闸门关闭、prod）交给真实取图，每次调用重新判断。Release 的同名函数原样返回真实取图。
+   */
+  static shareImageFetcher(context: common.Context, real: ShareImageFetcher): ShareImageFetcher {
+    return new DebugShareImageFetcher(context, real, DebugFakeServer.mockGate);
   }
 
   /** 首页时钟：截图可把上海时刻对到指定 HH:mm（`couli_debug_home_clock`，弹窗时间段核对）；没设、或当前环境不允许调时钟（prod）时为真实时钟。 */
@@ -511,6 +524,13 @@ export class BuildVariant {
       hilog.info(0x0000, 'Couli', 'route unavailability override %{public}s %{public}s',
         BuildVariant.unavailableOverride.join(','), BuildVariant.routeAvailabilityMarker);
     }
+    // APP-13s F7：`--ps couli_debug_share_scene <scene>` 选分享页 createShare 的假服务场景（ok / lost_once / slow / fail / auth / final，
+    // 见 DebugFakeShare）；带这个参数就清掉假服务记下的幂等结果，从头开始。
+    const shareScene: Object | undefined = want.parameters?.[DEBUG_SHARE_SCENE_KEY];
+    if (typeof shareScene === 'string') {
+      DebugFakeShare.reset(shareScene as string);
+      hilog.info(0x0000, 'Couli', 'share scene %{public}s %{public}s', shareScene, DebugFakeShare.marker);
+    }
     const accountScene: Object | undefined = want.parameters?.[DEBUG_ACCOUNT_SCENE_KEY];
     if (typeof accountScene === 'string') {
       DebugFakeAccount.reset(accountScene as string);
@@ -613,9 +633,12 @@ export class BuildVariant {
         DebugFakeServer.mockGate, 600, (): void => AppClipboard.shared.shareArrived('text/plain', sample)));
     }
     const huaweiScene: Object | undefined = want.parameters?.[DebugHuaweiQuickLoginScene.LAUNCH_KEY];
-    if (typeof huaweiScene === 'string') {
+    if (typeof huaweiScene === 'string' && [DebugHuaweiQuickLoginScene.PHONE, DebugHuaweiQuickLoginScene.NOT_LOGGED_IN,
+      DebugHuaweiQuickLoginScene.NO_PERMISSION, DebugHuaweiQuickLoginScene.AGREEMENT_NOT_ACCEPTED,
+      DebugHuaweiQuickLoginScene.USER_CANCEL, DebugHuaweiQuickLoginScene.NETWORK_ERROR].includes(huaweiScene as string)) {
       DebugHuaweiQuickLoginScene.current = huaweiScene;
-      hilog.info(0x0000, 'Couli', 'huawei scene %{public}s %{public}s', huaweiScene, DebugHuaweiQuickLoginScene.MARKER);
+      BuildVariant.quickSceneSelected = true;
+      hilog.info(0x0000, 'Couli', 'huawei scene %{public}s', DebugHuaweiQuickLoginScene.MARKER);
     }
     const scene: Object | undefined = want.parameters?.['couli_debug_wechat_scene'];
     if (typeof scene === 'string') {

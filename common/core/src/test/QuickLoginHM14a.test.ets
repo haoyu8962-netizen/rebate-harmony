@@ -52,6 +52,8 @@ const ALL_FALLBACKS: string[] = [QuickLoginFallback.NOT_LOGGED_IN, QuickLoginFal
 /** 在 ApiClient.request 入口同步记录（含本地拒绝的调用），再原样交给真实客户端。 */
 class LoggingApiClient extends ApiClient {
   readonly calls: ApiRequest[] = [];
+  /** 请求已进客户端、还没判定能不能发时调用一次（用来在提交边界上改本机状态）。 */
+  onEnter: ((operationId: string) => void) | null = null;
   private readonly log: string[];
 
   constructor(deps: ApiClientDeps, log: string[]) {
@@ -62,6 +64,7 @@ class LoggingApiClient extends ApiClient {
   request(request: ApiRequest): Promise<ApiResult> {
     this.calls.push(request);
     this.log.push('request:' + request.operationId);
+    this.onEnter?.(request.operationId);
     return super.request(request);
   }
 }
@@ -759,6 +762,31 @@ export default function quickLoginHM14aTest() {
       }
     });
 
+    it('device_lost_before_one_tap_submit_goes_to_phone_page_with_generic_prompt', 0, async () => {
+      // 授权尝试已取到、提交前设备凭据失效（10402 重新注册期间）：请求没发出，也要同 G26 转手机号页并提示，不能点了没反应。
+      for (const missing of ['device', 'secret']) {
+        const q: QuickRig = new QuickRig();
+        await q.openQuick();
+        q.flow.check();
+        await q.port.click();
+        same(missing + ' attempt taken', q.fx.rig.server.count(ATTEMPTS_PATH), 1);
+        if (missing === 'device') {
+          q.fx.rig.credentials.device = null;
+        } else {
+          q.fx.rig.credentials.secret = null;
+        }
+        await q.port.credential(QuickLoginCredential.code(HW_CODE));
+        const outcome: LoginOutcome | null = q.flow.outcome;
+        same(missing + ' submit entered the client', q.oneTapCalls().length, 1);
+        same(missing + ' nothing reached transport', q.fx.rig.server.count(ONE_TAP_PATH), 0);
+        same(missing + ' outcome', outcome === null ? null : outcome.stateRaw, 'service_error');
+        same(missing + ' generic prompt', q.flow.feedbackKey, GENERIC_KEY);
+        same(missing + ' -> phone page', q.flow.screen, LoginFirstScreen.PHONE_PAGE);
+        same(missing + ' not busy', q.flow.busy, false);
+        same(missing + ' not logged in', q.fx.rig.client.sessionAccount(), null);
+      }
+    });
+
     it('uncheck_after_click_revokes_consent_and_late_credential_is_not_submitted', 0, async () => {
       const q: QuickRig = new QuickRig();
       await q.openQuick();
@@ -871,15 +899,16 @@ export default function quickLoginHM14aTest() {
     // ============================================================ 第 4 版（变异补测：会话归属与隐私）
 
     it('stale_one_tap_then_duplicate_credential_is_not_resubmitted_and_new_code_kept', 0, async () => {
-      // M34：第一次提交落在不换会话的 STALE（设备签名材料暂缺 → 本地拒绝），页面仍在一键首屏、票据与归属都还有效；
+      // M34：第一次提交落在不换会话的 STALE（提交那一刻环境未就绪 → 本地拒绝），页面仍在一键首屏、票据与归属都还有效；
       // 组件再回调同一凭证不得用同一尝试再发一键登录，之后才到的待绑定码不被消费。
       const q: QuickRig = new QuickRig();
       await q.openQuick();
       q.flow.check();
       await q.port.click();
       same('attempt taken', q.callsOf(CREATE_OP).length, 1);
-      const secret: string | null = q.fx.rig.credentials.secret;
-      q.fx.rig.credentials.secret = null;
+      q.client.onEnter = (operationId: string): void => {
+        q.fx.rig.context.settled = operationId !== OneTapLoginPort.OPERATION_ID;
+      };
       await q.port.credential(QuickLoginCredential.code(HW_CODE));
       const first: LoginOutcome | null = q.flow.outcome;
       same('first submit is stale', first === null ? null : first.stateRaw, LoginOutcome.STALE);
@@ -888,7 +917,8 @@ export default function quickLoginHM14aTest() {
       same('still quick screen', q.flow.screen, LoginFirstScreen.QUICK_LOGIN);
       same('session unchanged (guest)', q.fx.rig.client.sessionAccount(), null);
       same('not busy after settlement', q.flow.busy, false);
-      q.fx.rig.credentials.secret = secret;
+      q.client.onEnter = null;
+      q.fx.rig.context.settled = true;
       q.linkCode(CODE_P);
       // 组件重复回调同一凭证（同一次点击）：结算后断言没有第二次请求、新码未被消费、未登录。
       await q.port.credential(QuickLoginCredential.code(HW_CODE));

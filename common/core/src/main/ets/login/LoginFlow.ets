@@ -495,11 +495,7 @@ export class LegalVersions {
     this.agreement = agreement;
   }
 
-  /**
-   * 包内当前版本：生成的包内默认配置（BundledConfig，default_config.json 的 legal.privacy.version、legal.agreement.version）。
-   * 读不出时按 1（契约最小值）。TODO(N-26) LEGAL-01：首启弹窗的 BundledLegal.PRIVACY_POLICY_VERSION 仍是占位 1，与包内默认配置
-   * 不一致，待法务定稿随包导出协议副本后统一。
-   */
+  /** 仅未导出协议、也没有服务端配置的内部构建回落到生成的默认配置。 */
   static bundled(): LegalVersions {
     return LegalVersions.parse(BundledConfig.DATA_JSON);
   }

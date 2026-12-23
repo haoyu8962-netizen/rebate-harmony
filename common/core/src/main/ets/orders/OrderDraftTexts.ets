@@ -67,7 +67,7 @@ export class OrderDraftTexts {
     m.set('order_reason.NOT_TRACKED.desc', '可能不是通过本 App 链接下单，或下单前点过其他返利链接');
     m.set('order_reason.EXPIRED_CLICK.title', '下单时链接已过期');
     m.set('order_reason.RELATION_INVALID.title', '淘宝授权未完成或已失效');
-    m.set('order_reason.RELATION_INVALID.desc', '重新授权后可提交找回');
+    m.set('order_reason.RELATION_INVALID.desc', '请先重新授权，再查看订单帮助');
     m.set('order_reason.OTHER_TLJ.title', '订单归其他推广者');
     m.set('order_reason.OTHER_TLJ.desc', '下单时使用了其他推广者的淘礼金');
     m.set('order_reason.BLACKLIST.title', '订单未通过安全校验');
@@ -92,7 +92,7 @@ export class OrderDraftTexts {
     m.set('order_amount.hidden', '金额已隐藏');
     // ---- 订单页（设计稿 Orders、OrdersEmpty、OrdersShareEmpty、OrdersSearch、OrdersSearchEmpty、OrdersFilter*、A11yHitOrders）
     m.set('order_list.title', '订单');
-    m.set('order_list.claim_entry', '未跟单？去找回');
+    m.set('order_list.help', '订单帮助');
     m.set('order_list.scope.self', '自购');
     m.set('order_list.scope.share', '分享');
     m.set('order_list.search.label', '搜索订单');
@@ -101,7 +101,7 @@ export class OrderDraftTexts {
     m.set('order_list.search.empty', '没有找到相关订单');
     m.set('order_list.search.share_note', '分享订单只按商品名搜索');
     m.set('order_list.empty.self.title', '还没有自购订单');
-    m.set('order_list.empty.self.desc', '通过凑狸领券下单后，订单会显示在这里；下单后没看到，可以点「去找回」提交');
+    m.set('order_list.empty.self.desc', '通过凑狸下单后，订单会陆续同步。暂时没看到订单？可查看「订单帮助」。');
     m.set('order_list.empty.share.title', '还没有分享订单');
     m.set('order_list.empty.share.desc', '好友通过你分享的商品下单后，订单会显示在这里');
     m.set('order_list.empty.go_home', '去首页逛逛');
@@ -134,13 +134,13 @@ export class OrderDraftTexts {
     m.set('order_detail.action.ledger', '查看流水');
     m.set('order_detail.action.contact_cs', '联系客服');
     m.set('order_detail.action.appeal', '去申诉');
-    m.set('order_detail.action.claim', '去找回');
+    m.set('order_detail.action.claim', '订单帮助');
     m.set('order_detail.action.reauth', '去授权');
     m.set('order_detail.appeal_pending', '申诉中');
     m.set('order_detail.appeal_progress', '查看申诉进度');
     // ---- 待跟单卡（ProductPendingTrack；读屏名「关闭订单同步提示」）
     m.set('pending_track_card.close', '关闭订单同步提示');
-    m.set('pending_track_card.claim', '未跟单？去找回');
+    m.set('pending_track_card.claim', '订单帮助');
     // ---- 网络（代拟：断网时的整页错误；有缓存时用契约 net.stale_data）
     m.set('order.network_error', '网络不可用，请检查网络后重试');
     // ---- 平台名（与 SearchDraftTexts 同值；enums/platform 显示名未入契约字典）

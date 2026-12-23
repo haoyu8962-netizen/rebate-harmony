@@ -11,7 +11,7 @@ import {
 import { WalletStepUpPanel, stepUpWillDismiss } from './StepUpSheet';
 import {
   DraftWalletTexts, fmt1, maskedSpoken, money, moneySpoken, PendingAlertCard, RenderBound, WalletLink,
-  WalletNoticeBar, WalletTexts
+  WalletNoticeBar, WalletTexts, WithdrawNotice
 } from './WalletViewKit';
 import { isAmountError } from './WithdrawA11y';
 
@@ -638,6 +638,11 @@ export struct WithdrawView {
   @Builder
   guideCard() {
     Column({ space: CouliSpacing.space3 }) {
+      if (typeof (this.model.guide as WalletRecord)['buttonKey'] === 'string') {
+        Text($r('app.string.withdraw_notice_check'))
+          .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary, CouliFontWeight.semibold))
+          .accessibilityRole(AccessibilityRoleType.TITLE_BAR)
+      }
       Text(this.t((this.model.guide as WalletRecord)['textKey'] as string))
         .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.statusWarningText))
         .width('100%')
@@ -777,9 +782,6 @@ export struct WithdrawView {
       }
       this.pendingSection()
       this.balanceCard()
-      ForEach([this.model.version], (_v: number) => {
-        this.amountCard()
-      }, (_v: number) => 'withdraw_amount_' + this.model.editable + '_' + (this.model.pending !== null))
       if (this.model.guide !== null && (this.model.guide as WalletRecord)['actionRaw'] !== 'none') {
         this.guideCard()
       }
@@ -797,6 +799,10 @@ export struct WithdrawView {
           }
         })
       }
+      ForEach([this.model.version], (_v: number) => {
+        this.amountCard()
+      }, (_v: number) => 'withdraw_amount_' + this.model.editable + '_' + (this.model.pending !== null))
+      WithdrawNotice({ entryId: 'withdraw_notice' })
       WalletNoticeBar({
         text: (this.model.view as WalletRecord)['slaKeyOrText'] as string,
         tone: 'info',

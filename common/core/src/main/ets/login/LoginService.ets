@@ -270,10 +270,13 @@ export class LoginOutcome {
   readonly inviteResult: string | null;
   /** invite_bind.code（failed 时的原因码）。 */
   readonly inviteCode: number | null;
+  /** 仅手机新号、非购买、非受限且未自动绑定时交给宿主查询补填资格。 */
+  readonly offerInvite: boolean;
   readonly trace6: string;
 
   constructor(stateRaw: string, textKey: string | null = null, field: string | null = null, disableMillis: number = 0,
-    actions: string[] = [], inviteResult: string | null = null, inviteCode: number | null = null, trace6: string = '') {
+    actions: string[] = [], inviteResult: string | null = null, inviteCode: number | null = null, trace6: string = '',
+    offerInvite: boolean = false) {
     this.stateRaw = stateRaw;
     this.textKey = textKey;
     this.field = field;
@@ -281,6 +284,7 @@ export class LoginOutcome {
     this.actions = actions;
     this.inviteResult = inviteResult;
     this.inviteCode = inviteCode;
+    this.offerInvite = offerInvite;
     this.trace6 = trace6;
   }
 }
@@ -308,13 +312,30 @@ export class LoginService {
 
   /** entry 与剪贴板、邀请链接共享；未接入时不带码，不从手填值回落。 */
   pendingInvite: PendingInviteCode | null = null;
+  guestPreference: () => Record<string, Object> | null = (): Record<string, Object> | null => null;
+  onPersonalization: (off: boolean) => void = (_off: boolean): void => {};
+
+  appendPreference(body: Record<string, Object>): void {
+    const preference = this.guestPreference();
+    if (preference !== null) {
+      body['personalization'] = preference;
+    }
+  }
+
+  /** 宿主配置后才有登录来源的补填页。购买场景直接继续既有待办。 */
+  inviteStepAllowed: () => boolean = (): boolean => false;
   /** 与第三方登录共用；只在会话保存且登录计划成功后写。 */
   lastLoginMethod: LastLoginMethodStore | null = null;
 
   private readonly client: ApiClient;
   private readonly tokens: SessionTokens;
   private readonly host: LoginHost;
-  private readonly legal: LegalVersions;
+  private legal: LegalVersions;
+
+  /** 一次登录页与点开的协议链接使用同一对版本，配置更新只影响下一页。 */
+  setPresentedLegal(versions: LegalVersions): void {
+    this.legal = versions;
+  }
   private readonly clock: () => number;
   /** 发码截止时间（按规范化号码）。 */
   readonly deadlines: SmsSendDeadlines = new SmsSendDeadlines();
@@ -441,14 +462,26 @@ export class LoginService {
     return ticket.issued === this.serial;
   }
 
+  async finishMergedSession(result: ApiResult): Promise<void> {
+    // 源会话已在服务端撤销。清它的待办和外部授权，不向服务器发送针对新账号的登出请求。
+    this.invalidateAttempt();
+    this.heldGeneration = -1;
+    this.host.sessionEnded();
+    this.pendingInvite?.clear();
+    if (this.onPhoneVerifiedSession !== null) {
+      this.onPhoneVerifiedSession(this.client.sessionAccount());
+    }
+    await this.loggedIn(result, this.serial, false, false, true);
+  }
+
   /**
    * 第三方登录的会话已由 ApiClient 保存（APP-05b）：与短信登录同一套登录后流程（R1-01 / R1-02 / R1-04、R2-02）。
    * holdPending：第三方新号要先弹绑手机引导（BR-INV-03 细则 ①「用户点【暂不】或完成绑定后继续执行 pending_action」）——
    * 这次不恢复待办，由引导结束时调 resumeHeldPending。
    */
   finishSessionLogin(result: ApiResult, ticket: AttemptTicket, holdPending: boolean,
-    restricted: boolean = false): Promise<LoginOutcome> {
-    return this.loggedIn(result, ticket.issued, restricted, holdPending);
+    restricted: boolean = false, phoneLogin: boolean = false): Promise<LoginOutcome> {
+    return this.loggedIn(result, ticket.issued, restricted, holdPending, phoneLogin);
   }
 
   /**
@@ -729,6 +762,7 @@ export class LoginService {
     if (invite !== null) {
       body['invite_code'] = invite;
     }
+    this.appendPreference(body);
     const request: ApiRequest = new ApiRequest(LoginErrorMapper.LOGIN_BY_SMS, {}, '', JSON.stringify(body));
     // R1-01：归属守卫。作废后 ApiClient 在保存令牌之前就结束这次调用（cancelled），旧响应不保存会话。
     const owner: () => boolean = this.ownerFor(issued);
@@ -754,7 +788,7 @@ export class LoginService {
           verified(account);
         }
       }
-      const outcome: LoginOutcome = await this.loggedIn(result, issued, restricted);
+      const outcome: LoginOutcome = await this.loggedIn(result, issued, restricted, false, true);
       if (outcome.stateRaw === LoginOutcome.LOGGED_IN && methodStore !== null) {
         methodStore.record(LastLoginMethodStore.SMS, methodRevision);
       }
@@ -861,7 +895,7 @@ export class LoginService {
   }
 
   private async loggedIn(result: ApiResult, issued: number, restricted: boolean,
-    holdPending: boolean = false): Promise<LoginOutcome> {
+    holdPending: boolean = false, phoneLogin: boolean = false): Promise<LoginOutcome> {
     // ApiClient 已核对归属并保存成功（作废的尝试在保存前就以 cancelled 结束，不会走到这里）；再确认本机确有令牌。
     if (!this.client.sessionReadable()) {
       return new LoginOutcome('service_error', LoginService.GENERIC_KEY);
@@ -874,6 +908,11 @@ export class LoginService {
     const tokens: Object | undefined = result.data['tokens'];
     const scope: Object | undefined = tokens !== undefined && tokens !== null && typeof tokens === 'object' ?
       (tokens as Record<string, Object>)['session_scope'] : undefined;
+    const off = result.data['personalization_off'];
+    if (typeof off === 'boolean' && this.client.sessionScope() === SessionScope.FULL
+      && loginResponseAccount(result.data, this.client.sessionAccount()) !== null) {
+      this.onPersonalization(off as boolean);
+    }
     const isNew: boolean = result.data['is_new_user'] === true;
     let actions: string[] = AfterLogin.plan(LoginService.projection(typeof scope === 'string' ? scope as string : 'full',
       isNew), this.planState());
@@ -906,14 +945,6 @@ export class LoginService {
       actions = [AfterLoginAction.SAVE_SESSION, AfterLoginAction.REFRESH_RESTRICTED]
         .concat(replanned.filter((a: string) => a !== AfterLoginAction.SAVE_SESSION));
     }
-    let held: boolean = false;
-    if (holdPending) {
-      // 第三方登录：待办先保留（新号等绑手机引导结束、老用户等 phone_bound 查清），之后由 resumeHeldPending 恢复。
-      held = actions.indexOf(AfterLoginAction.RESUME_PENDING) >= 0;
-      actions = actions.filter((a: string): boolean => a !== AfterLoginAction.RESUME_PENDING);
-    }
-    this.notifyCompleted();
-    this.execute(actions, holdPending, held);
     let inviteResult: string | null = null;
     let inviteCode: number | null = null;
     const bind: Object | undefined = result.data['invite_bind'];
@@ -922,7 +953,20 @@ export class LoginService {
       inviteResult = typeof record['result'] === 'string' ? record['result'] as string : null;
       inviteCode = typeof record['code'] === 'number' ? record['code'] as number : null;
     }
-    return new LoginOutcome(LoginOutcome.LOGGED_IN, null, null, 0, actions, inviteResult, inviteCode);
+    const offer = phoneLogin && !restricted && isNew && inviteResult !== 'bound'
+      && inviteResult !== 'ignored_existing_user' && scope !== SessionScope.DELETION_ONLY
+      && this.client.sessionScope() === SessionScope.FULL && this.inviteStepAllowed()
+      && actions.indexOf(AfterLoginAction.ENTER_FORCE_UPDATE) < 0 && actions.indexOf(AfterLoginAction.DISCARD_PENDING) < 0;
+    const pause = holdPending || offer;
+    let held: boolean = false;
+    if (pause) {
+      // 第三方登录：待办先保留（新号等绑手机引导结束、老用户等 phone_bound 查清），之后由 resumeHeldPending 恢复。
+      held = actions.indexOf(AfterLoginAction.RESUME_PENDING) >= 0;
+      actions = actions.filter((a: string): boolean => a !== AfterLoginAction.RESUME_PENDING);
+    }
+    this.notifyCompleted();
+    this.execute(actions, pause, held);
+    return new LoginOutcome(LoginOutcome.LOGGED_IN, null, null, 0, actions, inviteResult, inviteCode, '', offer);
   }
 
   private notifyCompleted(): void {
@@ -981,6 +1025,10 @@ export class LoginService {
       const reason: string | null = result.localRejectReason;
       if (reason === LocalRejectReason.SESSION_SAVE_FAILED || reason === LocalRejectReason.INVALID_SESSION_TOKENS) {
         // 登录响应缺令牌或令牌没能保存：不算登录成功（lessons 40、APP-03b 19）。
+        return new LoginOutcome('service_error', LoginService.GENERIC_KEY);
+      }
+      if (reason === LocalRejectReason.DEVICE_NOT_READY) {
+        // 首次打开时断网等原因设备还没注册成功（退避重试中）：请求没发出，按通用错误提示（与安卓一致），不能点了没反应。
         return new LoginOutcome('service_error', LoginService.GENERIC_KEY);
       }
       // 隐私、环境、会话世代在等待中变了（call_cancelled / session_changed 等）：本次作废，页面不提示。

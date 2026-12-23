@@ -12,9 +12,9 @@ import {
   RealNameController, LaborAgreementController, SessionTokenSet, RouteRequest, RouteSource, RouteDestination,
   WalletPhase, RecordsPhase, WalletContractPort, WalletRecord, ApiResult, ApiOutcome, WalletMessage
 } from '../../Index';
-import { envelope, flush } from './NetworkTestRig';
+import { envelope, flush, header } from './NetworkTestRig';
 import {
-  NOW, openWithdraw, queryOfReq, rulesJson, settle, summaryJson, WalletFixture, withdrawal
+  NOW, openWithdraw, PAYOUT_PUT, payoutForm, queryOfReq, rulesJson, settle, summaryJson, WalletFixture, withdrawal
 } from './WalletIntegration.test';
 import { detail, OrderFixture, order, page, pending, rec } from './OrderIntegration.test';
 import { card, FAR_FUTURE, Fixture, openOk, settle as settlePurchase } from './OpenPurchaseIntegration.test';
@@ -235,21 +235,39 @@ export default function followupHM0710Test() {
     it('lesson41_deferred_results_consumed_when_back_before_arrival', 0, async () => {
       // 共性第 41 条：先回到本页、后收到结果——已登记的延后结果（二次验证面板、成功替换）按原键 / 页面 / 会话复核后立即消费，
       // 不挂到下一次 onShown。
+      // D38：二次验证面板改由收款账号页验证；提现同一时序得到 10003 不开面板。
       const f: WalletFixture = new WalletFixture();
-      f.reply('POST /v1/withdrawals', (_r: TransportRequest) => null);
-      const c: WithdrawController = await openWithdraw(f);
+      f.reply(PAYOUT_PUT, (_r: TransportRequest) => null);
+      const p: PayoutAccountController = await payoutForm(f);
+      expect(p.save()).assertTrue();
+      await settle();
+      const putHeld: number = f.held.length - 1;
+      p.openRealName();
+      p.onHidden();
+      p.onShown();
+      await settle();
+      f.held[putHeld].resolve(envelope(10003, '{}'));
+      await settle();
+      expect(p.snapshot.phase).assertEqual(PayoutPhase.STEP_UP);
+      expect(p.snapshot.stepUpAction as string).assertEqual(PayoutAccountController.STEP_UP_ACTION);
+      const w: WalletFixture = new WalletFixture();
+      w.reply('POST /v1/withdrawals', (_r: TransportRequest) => null);
+      const c: WithdrawController = await openWithdraw(w);
       c.fillQuick(1000, c.snapshot.version);
       await settle();
       expect(c.submit()).assertTrue();
       await settle();
+      const postHeld: number = w.held.length - 1;
       c.openRecords();
       c.onHidden();
       c.onShown();
       await settle();
-      f.held[f.held.length - 1].resolve(envelope(10003, '{}'));
+      w.held[postHeld].resolve(envelope(10003, '{}'));
       await settle();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
-      expect(c.snapshot.stepUpAction as string).assertEqual(WithdrawController.STEP_UP_ACTION);
+      expect(c.snapshot.phase).assertEqual(WithdrawPhase.EDITING);
+      expect(c.snapshot.stepUpAction).assertNull();
+      expect(w.count('POST /v1/withdrawals')).assertEqual(1);
+      expect(w.count('/v1/auth/sms-codes')).assertEqual(0);
       // 成功：发起页已回到可见 → 立即以 WithdrawRecords 替换；替换前【提交】不可用（phase=DONE）
       const g: WalletFixture = new WalletFixture();
       g.session.tokens.put('withdraw', 'user-1', 'fixture-step-token', NOW + 300000);
@@ -501,9 +519,10 @@ export default function followupHM0710Test() {
     });
     // ---------------------------------------------------------------- 第 1 轮评审修复（R1-01..04）与 APP-08 共性第 36–38 条
 
-    it('R1_01_withdraw_deferred_confirm_step_up_dropped_when_key_settled_elsewhere', 0, async () => {
+    it('R1_01_withdraw_deferred_confirm_10003_cleared_when_key_settled_elsewhere', 0, async () => {
       // 旧逻辑：页面 A 确认结果未知的键 K，隐藏期间收到 10003（登记延后验证）；页面 B 放弃 K 成功（未决记录已删）。A 的 phase 与
       // stepUpKey 仍是旧值，回到 A 时 surfaceDeferred 只比对页面保存的键，重新打开验证面板（stepUpAction 断言非空）。
+      // D38：提现确认得到 10003 不进二次验证，A 保持待确认；别处结算后 A 仍须同步清掉。改收款的延后面板见末段。
       const f: WalletFixture = new WalletFixture();
       f.reply('POST /v1/withdrawals', (_r: TransportRequest) => TransportResponse.failed(TransportFailure.DISCONNECT));
       f.session.tokens.put('withdraw', 'user-1', 'fixture-step-token', NOW + 300000);
@@ -521,7 +540,8 @@ export default function followupHM0710Test() {
       a.onHidden();
       f.held[held].resolve(envelope(10003, '{}'));
       await settle();
-      expect(a.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
+      expect(a.snapshot.phase).assertEqual(WithdrawPhase.PENDING);
+      expect((a.snapshot.pending as PendingView).key).assertEqual(key);
       expect(a.snapshot.stepUpAction).assertNull();
       // 页面 B 放弃 K 成功
       const b: WithdrawController = await openWithdraw(f);
@@ -533,6 +553,7 @@ export default function followupHM0710Test() {
       expect(b.snapshot.pending).assertNull();
       // A 同步清除旧验证状态，回到正常页面状态
       expect(a.snapshot.phase === WithdrawPhase.STEP_UP).assertFalse();
+      expect(a.snapshot.phase === WithdrawPhase.PENDING).assertFalse();
       expect(a.snapshot.pending).assertNull();
       const sms: number = f.count('/v1/auth/sms-codes');
       a.onShown();
@@ -541,7 +562,7 @@ export default function followupHM0710Test() {
       expect(a.createStepUp()).assertNull();
       expect(f.count('/v1/auth/sms-codes')).assertEqual(sms);
       expect(a.snapshot.phase).assertEqual(WithdrawPhase.EDITING);
-      // 不误伤：K 没被别处结算时，回来照常打开面板
+      // 不误伤：K 没被别处结算时，提现回来仍待确认、可再确认（同键）
       const g: WalletFixture = new WalletFixture();
       g.reply('POST /v1/withdrawals', (_r: TransportRequest) => TransportResponse.failed(TransportFailure.DISCONNECT));
       g.session.tokens.put('withdraw', 'user-1', 'fixture-step-token', NOW + 300000);
@@ -557,8 +578,34 @@ export default function followupHM0710Test() {
       c.onHidden();
       g.held[g.held.length - 1].resolve(envelope(10003, '{}'));
       await settle();
+      const kept: string = (c.snapshot.pending as PendingView).key;
       c.onShown();
-      expect(c.snapshot.stepUpAction as string).assertEqual(WithdrawController.STEP_UP_ACTION);
+      await settle();
+      expect(c.snapshot.stepUpAction).assertNull();
+      expect(c.snapshot.phase).assertEqual(WithdrawPhase.PENDING);
+      g.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(0, withdrawal('W1', 'PENDING_REVIEW', 1000, CREATED,
+        ',"channel_order_id":null')));
+      expect(c.confirm(c.snapshot.pendingVersion, kept)).assertTrue();
+      await settle();
+      expect(header(g.last('POST /v1/withdrawals'), 'Idempotency-Key') as string).assertEqual(kept);
+      expect(c.snapshot.phase).assertEqual(WithdrawPhase.DONE);
+      // 不误伤：改收款的键没被别处结算时，回来照常打开面板
+      const h: WalletFixture = new WalletFixture();
+      h.reply(PAYOUT_PUT, (_r: TransportRequest) => TransportResponse.failed(TransportFailure.DISCONNECT));
+      const p: PayoutAccountController = await payoutForm(h);
+      expect(p.save()).assertTrue();
+      await settle();
+      h.reply(PAYOUT_PUT, (_r: TransportRequest) => null);
+      expect(p.confirm(p.snapshot.pendingVersion, (p.snapshot.pending as PendingView).key)).assertTrue();
+      await settle();
+      const putHeld: number = h.held.length - 1;
+      p.openRealName();
+      p.onHidden();
+      h.held[putHeld].resolve(envelope(10003, '{}'));
+      await settle();
+      expect(p.snapshot.stepUpAction).assertNull();
+      p.onShown();
+      expect(p.snapshot.stepUpAction as string).assertEqual(PayoutAccountController.STEP_UP_ACTION);
     });
 
     it('R1_01_payout_deferred_confirm_step_up_dropped_when_key_settled_elsewhere', 0, async () => {

@@ -1,16 +1,18 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AppConfig, CleanReport, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
+  AppConfig, CleanReport, FirstConsent, LegalVersions, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
   PrivacyGate, PrivacyGateState, PrivacyInitSteps, PrivacyPromptCover, PrivacyPromptStage, RouteDestination,
   WithdrawalCleanupRun
 } from 'core';
+import { BundledLegal } from './BundledLegal';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppNetwork } from '../network/AppNetwork';
 import { AppRouting } from '../routing/AppRouting';
 import { ShellState } from '../shell/ShellState';
 import { AppUpdate } from '../update/AppUpdate';
 import { AppTrade } from '../trade/AppTrade';
+export { BundledLegal } from './BundledLegal';
 
 /** 一次结论变化由什么引起（决定是否通知 Router 前置完成 / 丢弃待办）。 */
 enum PrivacyEvent {
@@ -22,19 +24,12 @@ enum PrivacyEvent {
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CouliPrivacy';
 
-/**
- * 包内隐私政策的版本（整数，BR-ID-12）。TODO(N-16)：包内协议副本（BR-ID-11 细则「包内协议副本」）与它的版本号
- * 由法务定稿后随构建导出；在那之前按 1。
- */
-export class BundledLegal {
-  static readonly PRIVACY_POLICY_VERSION: string = '1';
-}
-
 /** routes.json Agreement.type 的取值。 */
 export class AgreementType {
   static readonly PRIVACY: string = 'privacy';
   static readonly AGREEMENT: string = 'agreement';
   static readonly SDK_LIST: string = 'sdk_list';
+  static readonly COLLECT_LIST: string = 'collect_list';
 }
 
 /**
@@ -83,6 +78,7 @@ export class AppPrivacy {
    */
   static withdrawCleanupFailed: () => void = () => {
   };
+  private presented: LegalVersions | null = null;
   private environmentReady: boolean = false;
   /** 守卫（Router.requestConsent）发起的补同意正在等结论。 */
   private consentRequested: boolean = false;
@@ -104,6 +100,7 @@ export class AppPrivacy {
    * coldStart 会先重试写入再判定。
    */
   start(context: common.Context): void {
+    BundledLegal.load(context);
     if (this.cleanupRun === null) {
       this.cleanupRun = new WithdrawalCleanupRun(AppConfig.cleaners);
     }
@@ -127,7 +124,8 @@ export class AppPrivacy {
   }
 
   private static createGate(context: common.Context, cleanup: WithdrawalCleanupRun): PrivacyGate {
-    const gate: PrivacyGate = new PrivacyGate(new PreferencesPrivacyStore(context), (): number => Date.now(),
+    const store = new PreferencesPrivacyStore(context);
+    const gate: PrivacyGate = new PrivacyGate(store, (): number => Date.now(),
       BundledLegal.PRIVACY_POLICY_VERSION);
     // 撤回同意：跑撤回清理名单（清理前第一步里各模块的本机偏好 / 草稿删除 + 令牌、设备身份、埋点队列，BR-ID-13、G29）。全部成功才清除
     // 撤回痕迹；失败则痕迹保留，冷启动 / 回前台重试，痕迹在时 gate.credentialsReadable() 为 false，会话层不得读凭据。
@@ -154,11 +152,28 @@ export class AppPrivacy {
     gate.registerInitStep(PrivacyInitSteps.PUSH, (): void => AppPrivacy.pushStart());
     gate.registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk());
     // 设备注册（APP-03b）：DeviceRegistry.register 是异步的，PrivacyGate 按 1s、2s、4s…上限 60s 退避重试到成功。
-    gate.registerDeviceRegistration((): Promise<boolean> => AppNetwork.registerDevice());
+    const consent = new FirstConsent(store, store, (): string | null => {
+      const env = AppConfig.environment();
+      if (env === undefined || gate.state().decision !== PrivacyDecision.CONSENTED || !gate.credentialsReadable()) {
+        return null;
+      }
+      const device = AppNetwork.devices?.deviceId();
+      return device ? String(env.current) + '|' + device : null;
+    });
+    gate.registerDeviceRegistration(async (): Promise<boolean> => {
+      const cycle: number = gate.consentCycle;
+      const env = AppConfig.environment()?.current;
+      if (!await AppNetwork.registerDevice() || cycle !== gate.consentCycle || env !== AppConfig.environment()?.current) {
+        return false;
+      }
+      AppClientCore.shared.usage.deviceReady();
+      return consent.report(AppNetwork.client);
+    });
     return gate;
   }
 
   /** APP-12：PrivacyGate.onConsented 的推送步骤（AppMe 组合后接上：启动 PushTokenSource）。 */
+  static favoriteDecision: ((consented: boolean) => void) | null = null;
   static pushStart: () => void = () => {
   };
 
@@ -216,13 +231,17 @@ export class AppPrivacy {
   environmentSettled(): void {
     this.environmentReady = true;
     AppClientCore.shared.environmentSettled();
+    if (this.gate !== null && this.gate.reconcileVersion(BundledLegal.versions().privacy)) {
+      this.publish(PrivacyEvent.NONE);
+    }
     this.initializeIfConsented();
     AppRouting.shared.stateChanged();
   }
 
   /** 弹窗里点【同意】：记为完成一个前置步骤（Router.consentHandled(true) → 重置计时；就绪后进下一个前置页或恢复待办）。 */
   agree(): void {
-    this.withGate((gate: PrivacyGate) => gate.agree(gate.now()), PrivacyEvent.AGREED);
+    const versions: LegalVersions = this.presented ?? BundledLegal.versions();
+    this.withGate((gate: PrivacyGate) => gate.agree(gate.now(), versions.privacy), PrivacyEvent.AGREED);
     this.initializeIfConsented();
   }
 
@@ -275,6 +294,11 @@ export class AppPrivacy {
   openAgreement(type: string): void {
     const params: Record<string, Object> = {};
     params['type'] = type;
+    if (type === AgreementType.PRIVACY || type === AgreementType.AGREEMENT) {
+      // 首次展开时冻结用户看到的版本。返回到弹窗再点同意，不能被后到的配置换成另一版。
+      this.presented = this.presented ?? BundledLegal.versions();
+      params['version'] = type === AgreementType.PRIVACY ? this.presented.privacy : this.presented.agreement;
+    }
     const routing: AppRouting = AppRouting.shared;
     // 打开前的栈深就是宿主页的位置（导航根 0；强更页上为 1）：返回到它（或更低、栈被重建）时恢复弹窗。
     const hostDepth: number = routing.navigator.pathNames().length;
@@ -334,6 +358,7 @@ export class AppPrivacy {
     this.decision = state.decision;
     this.stage = state.promptStage;
     if (!state.mustPrompt) {
+      this.presented = null;
       this.cover.reset();
       this.promptCovered = false;
     }
@@ -372,6 +397,11 @@ export class AppPrivacy {
     if (event === PrivacyEvent.AGREED || event === PrivacyEvent.REFUSED) {
       AppTrade.shared.privacyDecided(state.decision === PrivacyDecision.CONSENTED,
         state.decision === PrivacyDecision.BASIC_MODE);
+      const favorite = AppPrivacy.favoriteDecision;
+      AppPrivacy.favoriteDecision = null;
+      if (favorite !== null) {
+        favorite(state.decision === PrivacyDecision.CONSENTED);
+      }
     }
   }
 }

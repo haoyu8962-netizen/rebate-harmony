@@ -13,7 +13,8 @@ export enum CouliButtonVariant {
   /** 文字按钮：深橙字、无底。 */
   TEXT = 'text',
   /** 狸橙实底卡内的白底按钮（GUIDE §7.1：白底 + 深橙字 600；清单变体名 onSolid，颜色读 T1 color.button.inverse.*）。 */
-  ON_BRAND = 'on_brand'
+  ON_BRAND = 'on_brand',
+  AGENT_BUY = 'agent_buy'
 }
 
 export enum CouliButtonSize {
@@ -95,6 +96,9 @@ export struct CouliButton {
     if (this.disabled) {
       return CouliColors.buttonPrimaryDisabledBackground;
     }
+    if (this.variant === CouliButtonVariant.AGENT_BUY) {
+      return this.pressedPreview ? CouliColors.backgroundMuted : CouliColors.rebateBackground;
+    }
     if (this.variant === CouliButtonVariant.PRIMARY) {
       return this.pressedPreview ? CouliColors.buttonPrimaryPressedBackground : CouliColors.buttonPrimaryDefaultBackground;
     }
@@ -110,6 +114,8 @@ export struct CouliButton {
       return CouliColors.buttonPrimaryDisabledText;
     }
     switch (this.variant) {
+      case CouliButtonVariant.AGENT_BUY:
+        return CouliColors.rebateText;
       case CouliButtonVariant.PRIMARY:
         return CouliColors.buttonPrimaryDefaultText;
       case CouliButtonVariant.SECONDARY:
@@ -193,7 +199,7 @@ function platformMedia(mediaName: string): Resource {
 
 /**
  * 平台官方图标（F-X-05a）：按平台标识键取内置原图（PlatformIconSource，design/icons/platform/ 原样字节），
- * 两档边长 14（徽标）/ 44（APP-11v 金刚区）是同一张图。图标是装饰，对读屏隐藏；不着色、不滤色，深色模式下原样显示。
+ * 返利横栏用圆形裁切，其他位置保留原图。图标是装饰，对读屏隐藏；不着色、不滤色，深色模式下原样显示。
  * 没有内置图的编码（暂缺、未知、空）什么都不画、不占位。
  * remoteUrl 为 F-X-05（后台下发替换图）预留：本任务一律显示内置图，远程加载与失败回内置在 F-X-05 做。
  */
@@ -211,6 +217,9 @@ export struct PlatformIcon {
         .width(this.iconSize)
         .height(this.iconSize)
         .objectFit(ImageFit.Contain)
+        .borderRadius(this.iconSize === PlatformIconSize.RAIL ? CouliRadius.pill : 0)
+        .clip(this.iconSize === PlatformIconSize.RAIL)
+        .draggable(false)
         .accessibilityLevel('no')
     }
   }
@@ -229,25 +238,30 @@ export struct PlatformBadge {
   @Param platform: string = '';
   /** F-X-05 预留：远程图地址，可空；本任务一律显示内置图。 */
   @Param remoteUrl: string = '';
+  @Param titleBadge: boolean = false;
+
+  private solid(): boolean {
+    return this.titleBadge && ['taobao', 'tmall', 'jd', 'pdd'].includes(this.platform);
+  }
 
   build() {
     Row({ space: CouliSpacing.space1 }) {
-      if (PlatformIconSource.hasBuiltin(this.platform)) {
+      if (!this.solid() && PlatformIconSource.hasBuiltin(this.platform)) {
         PlatformIcon({ platform: this.platform, iconSize: PlatformIconSize.BADGE, remoteUrl: this.remoteUrl })
       }
       Text(this.label)
-        .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.sourceText))
+        .attributeModifier(new CouliTextModifier(CouliTypography.caption, this.solid() ? CouliColors.textInverse : CouliColors.sourceText))
         .maxLines(1)
         .accessibilityLevel('no')
     }
     .padding({
-      left: PlatformIconSource.hasBuiltin(this.platform) ? CouliSpacing.space1 : CouliSpacing.space2,
-      right: CouliSpacing.space2
+      left: this.solid() || PlatformIconSource.hasBuiltin(this.platform) ? CouliSpacing.space1 : CouliSpacing.space2,
+      right: this.solid() ? CouliSpacing.space1 : CouliSpacing.space2
     })
     .constraintSize({ minHeight: CouliComponentMetrics.platformBadgeMinHeight })
-    .backgroundColor(CouliColors.sourceBackground)
-    .border({ width: CouliComponentMetrics.controlBorderWidth, color: CouliColors.sourceBorder })
-    .borderRadius(CouliRadius.pill)
+    .backgroundColor(this.solid() ? CouliColors.platformTag(this.platform) : CouliColors.sourceBackground)
+    .border({ width: this.solid() ? 0 : CouliComponentMetrics.controlBorderWidth, color: CouliColors.sourceBorder })
+    .borderRadius(this.solid() ? CouliRadius.tag : CouliRadius.pill)
     .accessibilityGroup(true)
     .accessibilityText(this.label)
   }

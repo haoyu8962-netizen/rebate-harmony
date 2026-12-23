@@ -261,6 +261,19 @@ export default function loginIntegrationTest() {
     });
 
 
+    it('new_phone_login_invite_only_normal_non_purchase_unbound', 0, async () => {
+      for (let flags = 0; flags < 8; flags++) {
+        const f = new Fixture();
+        const bound = (flags & 1) !== 0;
+        const purchase = (flags & 2) !== 0;
+        const isNew = (flags & 4) !== 0;
+        routeLogin(f, 'full', isNew, bound ? ',"invite_bind":{"result":"bound","code":null}' : '');
+        f.service.inviteStepAllowed = (): boolean => !purchase;
+        const outcome = await f.service.login('13800138000', '123456', CONSENT_AT, '', false);
+        expect(outcome.offerInvite).assertEqual(isNew && !bound && !purchase);
+      }
+    });
+
     it('login_request_carries_legal_versions_consent_time_and_invite', 0, async () => {
       const f: Fixture = new Fixture();
       routeLogin(f, 'full', true, ',"invite_bind":{"result":"bound","code":null}');

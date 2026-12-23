@@ -7,7 +7,7 @@ import {
   AppEnvironment, CouliPreferences, DeepLinkConfig, HarmonyClipboardAdapter, HomeContractPort, HttpStreamTransport, HttpTransport,
   JumpPorts,
   MeContractPort, NoPushTokenSource,
-  PendingKeyBackend, PushTokenSource, RcpTransport, RouteTable, ThirdPartyAuthAdapter, UnavailableWebCodeAuthorizer,
+  PendingKeyBackend, PushTokenSource, RcpTransport, RouteTable, ShareImageFetcher, ThirdPartyAuthAdapter, UnavailableWebCodeAuthorizer,
   UnavailableWechatAdapter, UpdateChecker, WalletContractPort, WebCodeAuthorizer
 } from 'core';
 import { RouteSpec } from 'generated';
@@ -47,6 +47,10 @@ export class BuildVariant {
 
   static huaweiQuickLogin(): HuaweiQuickLoginPort {
     return new UnavailableHuaweiQuickLogin();
+  }
+
+  static alternateQuickAction(port: HuaweiQuickLoginPort): (() => Promise<void>) | null {
+    return null;
   }
 
   static huaweiQuickLoginCapable(): boolean {
@@ -105,10 +109,7 @@ export class BuildVariant {
     return account.length > 0 ? 'bound' : null;
   }
 
-  /**
-   * 改昵称与通知设置（APP-12 G01、G02）：契约还没有这两个接口，Release 一律不可用（null）——设置页「昵称」行只显示当前昵称、不可点，
-   * 通知设置页不显示「服务类推送」开关行，不发任何请求。TODO(N-33)：契约补上后改为真实接口。
-   */
+  /** 可选调试替身。无替身时 AppMe 经本人会话访问真实设置接口。 */
   static meContract(): MeContractPort | null {
     return null;
   }
@@ -207,6 +208,11 @@ export class BuildVariant {
   /** Release 的首页图片地址原样（Debug 截图可把测试图片地址换成包内样例图）。 */
   static homeImage(url: string): string {
     return url;
+  }
+
+  /** 分享页素材图的取图（APP-13s）：Release 原样用真实取图（RCP），没有假服务的测试图。 */
+  static shareImageFetcher(_context: common.Context, real: ShareImageFetcher): ShareImageFetcher {
+    return real;
   }
 
   /** Release 的首页时钟是真实时钟。 */

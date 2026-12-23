@@ -6,6 +6,16 @@ import { OrderDetailActions, PriceCompareEntry, ViewProductEntry } from './Order
 
 type JSONValue = Object | null;
 
+/**
+ * 历史来源继续遵守既有 FindOrder 路由契约。只有新版订单页主动发起的找回入口改到订单帮助，
+ * 不修改 Router，也不重写旧消息、深链、待办或其他页面已经登记的路由。
+ */
+export class OrderPageLinks {
+  static target(route: string): string {
+    return route === 'FindOrder' ? 'Help' : route;
+  }
+}
+
 /** 列表页的入口（整卡、标题栏「未跟单？去找回」、空态【去首页逛逛】）。 */
 export class OrderListEntries {
   static readonly DETAIL_ROUTE: string = 'OrderDetail';

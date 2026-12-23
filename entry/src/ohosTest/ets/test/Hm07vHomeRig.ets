@@ -29,7 +29,8 @@ export const BUNDLE: string = 'com.couli.hm';
 export const SEARCH_PLACEHOLDER: string = '搜商品名，或粘贴商品链接';
 export const GUEST_DESC: string = '下单前先在凑狸查返利';
 export const GUEST_LOGIN: string = '登录领返利';
-export const PASTE_HINT: string = '粘贴查返利';
+/** 第四批首页（design-hifi B4）：查返利卡标题（ClipboardDraftTexts clipboard.lookup.title）。 */
+export const PASTE_HINT: string = '这件能返多少？';
 /** 改版前的粘贴卡文案（必须消失）。 */
 export const OLD_PASTE_TITLE: string = '粘贴链接，先查返利';
 export const OLD_PASTE_SUBTITLE: string = '支持淘宝、京东、拼多多';
@@ -1036,9 +1037,13 @@ export async function scrollTop(): Promise<void> {
   }
 }
 
+/** 第四批首页卡组在金刚区之上，大字号下首屏看不到金刚区：依次取首屏里在的那一个作锚点。 */
 async function firstVisibleTop(): Promise<Rect | null> {
-  const c: Component | null = await maybe(ON.id('home_section_icons'));
-  return c === null ? null : await boundsFresh(ON.id('home_section_icons'), 'home_section_icons', 'home_section_icons', c);
+  for (const id of ['home_section_icons', 'home_deck', 'home_rebate_help', 'home_guest_value']) {
+    const c: Component | null = await maybe(ON.id(id));
+    if (c !== null) { return await boundsFresh(ON.id(id), id, id, c); }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- 组件树与读屏单元（F-X-05a v2 规则）
@@ -1514,6 +1519,39 @@ export function share(p: Pixels, left: number, top: number, right: number, botto
     }
   }
   return total === 0 ? 0 : n / total;
+}
+
+/**
+ * 查返利卡的深绿卡面真的画出来了（rebate_deck.svg 正面左缘 #073D39→#086054，深浅色同一张图）：取卡面左缘、文字左边的一小块，
+ * 取值为两端色的中点、容差盖住整段渐变（页面底浅色 255/255/255、深色 35/33/29 都在容差外）。
+ * 底图没画时这里是页面底色，白字落在白底上（2026-12-22 整轮拍图发现）。
+ */
+export async function deckFaceShare(card: Rect): Promise<number> {
+  return patchShare(card.left + (card.right - card.left) * 0.065, (card.top + card.bottom) / 2, 4, [8, 78, 70], 26);
+}
+
+/** 节点四角圆角（左上,右上,左下,右下 的组件树原文）：borderRadius 四角相同时可能只写一个值，否则是逐角对象；缺的角为空串。 */
+function cornersOf(n: Record<string, Object>): string {
+  const raw: Object | undefined = attrsOf(n)['borderRadius'];
+  return ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'].map((k: string): string =>
+    text(typeof raw === 'object' && raw !== null ? (raw as Record<string, Object>)[k] : raw)).join(',');
+}
+
+/**
+ * 段卡外框的四角圆角：id 挂在外包一层 Column 上，底色与圆角在它里面同框的那一层（HomeCards 各段根节点）。只取同框且真的画了底色
+ * （组件树 backgroundColor 为 #AARRGGBB，没设时是 #00000000）的节点；外层透明节点的圆角不参与。一个都没有时返回空数组，由用例判红。
+ */
+export async function sectionRadii(id: string): Promise<string[]> {
+  const root: Record<string, Object> = await subtree(id);
+  const out: string[] = [];
+  const walk = (n: Record<string, Object>): void => {
+    if (text(n['$rect']) === text(root['$rect']) && /^#(?!00)[0-9a-f]{8}$/i.test(attr(n, 'backgroundColor'))) {
+      out.push(cornersOf(n));
+    }
+    childrenOf(n).forEach(walk);
+  };
+  walk(root);
+  return out;
 }
 
 /** 屏上一个 vp 方块（以 (cx, cy) 像素为中心、边长 sizeVp）的主色占比。 */

@@ -1,12 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ApiClient, ApiConfigFetcher, AppConfig, BridgeOriginsCheck, BridgeOriginsWiring, ClientEvent, ClientPlatformRaw,
-  ConfigFetcher, ConfigSignKeys, ConfigStore, CryptoKitEs256, DeviceRegistry, EnvironmentSource, EnvironmentSwitchGate,
+  ApiClient, ApiConfigFetcher, ApiEventSink, AppConfig, BridgeOriginsCheck, BridgeOriginsWiring, ClientEvent, ClientPlatformRaw,
+  ClientUsage,
+  ConfigFetcher, ConfigSignKeys, ConfigSnapshot, ConfigStore, CryptoKitEs256, DeviceRegistry, EnvironmentSource, EnvironmentSwitchGate,
   EventSink, FileSlot, LocalDataCleaner, PermissionRequester, PermissionResult, PrivacyState, PrivacyStateRaw,
-  SystemRepeatingTimer, TrackerFlushScheduler, TrackerQueue, TrackerQueueCleaner
+  RemoteTexts, SystemRepeatingTimer, TrackerFlushScheduler, TrackerQueue, TrackerQueueCleaner
 } from 'core';
-import { BundledConfig } from 'generated';
+import { BundledConfig, DefaultTexts } from 'generated';
 import { APP_ID, AppNetwork } from '../network/AppNetwork';
 import { HarmonyPermissionSystem } from '../permission/HarmonyPermissionSystem';
 import { PermissionPromptModel } from '../permission/PermissionPromptModel';
@@ -20,11 +21,8 @@ const PERMISSION_THROTTLE_FILE: string = 'couli_permission_throttle.json';
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CouliConfig';
 
-/**
- * 埋点上报 sink：openapi 还没有 /v1/events（needs.md N-20）。TODO(N-20)：契约补上后改为经 ApiClient 上报；在那之前不上报，
- * 返回 false（未确认），事件留在本地队列里（上限 500 条，离线缓存规则同 03 §4.7），接上后再发。
- */
-const PENDING_EVENTS_SINK: EventSink = (_events: string[]): boolean => false;
+// 生产队列只用异步回执；尚未装配时同步入口不确认，保留原批次。
+const KEEP_UNCONFIRMED: EventSink = (_events: string[]): boolean => false;
 
 /** 环境切换清 LKG（03 §3.6）。「清除缓存」不清它（03 §4.3）。 */
 class ConfigLkgCleaner implements LocalDataCleaner {
@@ -56,7 +54,7 @@ class ConfigLkgCleaner implements LocalDataCleaner {
  *   完成经 privacyChanged 通知（撤回同意立即清空队列、不再上报）。队列登记在撤回清理名单与切换环境清理里（tracker_queue，
  *   R1-06）。每 10 秒由 TrackerFlushScheduler 定时 flush（lessons 8）；是否上报由队列里同一套检查决定：已同意且撤回清理完成、
  *   强更检查有结果、环境 SETTLED 且闸门打开；每批绑定隐私、环境、队列世代（lessons 16）。冷启动（lessons 15）：compose 里
- *   启动定时器，AppPrivacy.start 读出隐私结论时显式创建队列（已同意则加载旧队列），之后每 10 秒按同一套检查提交。user_id 取 ApiClient.sessionAccount（经过会话隔离判断，lessons 9）。生产 sink 待 N-20。
+ *   启动定时器，AppPrivacy.start 读出隐私结论时显式创建队列（已同意则加载旧队列），之后每 10 秒按同一套检查提交。user_id 取 ApiClient.sessionAccount（经过会话隔离判断，lessons 9）。每批交给 ApiEventSink，按实际响应确认或重投。
  * - PermissionRequester：原生入口与以后的桥方法 perm.request 都只走 AppClientCore.requestPermission；系统调用经
  *   HarmonyPermissionSystem，用途说明与去设置引导经 PermissionPromptModel（RootPage 盖在最上层显示）。节流记录在沙盒文件里，
  *   「清除缓存」与切换环境都不清。
@@ -75,6 +73,9 @@ export class AppClientCore {
   private system: HarmonyPermissionSystem | null = null;
   private configStore: ConfigStore | null = null;
   private configStarted: boolean = false;
+  private dictionary: RemoteTexts | null = null;
+  private fetchTexts: boolean = false;
+  readonly usage: ClientUsage = new ClientUsage((event: ClientEvent): boolean => this.track(event));
   private tracker: TrackerQueue | null = null;
   private trackerSlot: FileSlot | null = null;
   private permissions: PermissionRequester | null = null;
@@ -107,6 +108,17 @@ export class AppClientCore {
     AppConfig.cleaners.register(new ConfigLkgCleaner(store));
     // 运行中切换环境完成（新环境已提交、闸门重新打开）：重新拉取配置（旧环境的 LKG 已在清理阶段删除）。
     store.attachEnvironment(EnvironmentSwitchGate.shared);
+    const file = FileSlot.at(files, 'couli_text_dictionary.json');
+    const gate = EnvironmentSwitchGate.shared;
+    const texts = new RemoteTexts((): string | null => file.read(), (raw: string | null): void => file.write(raw),
+      (): ApiClient | null => AppNetwork.client,
+      (): string | null => gate.open ? (AppConfig.endpoints()?.apiBase ?? null) : null,
+      (values: Map<string, string>): void => DefaultTexts.setOverrides(values));
+    this.dictionary = texts;
+    AppConfig.cleaners.register(texts);
+    gate.onClosed((): void => texts.reset());
+    gate.onReopened((_switched: boolean): void => this.refreshTexts());
+    store.subscribe((_snapshot: ConfigSnapshot): void => this.refreshTexts());
 
     this.trackerSlot = FileSlot.at(files, TRACKER_QUEUE_FILE);
     // 同名替换撤回清理名单里的占位（R1-06）：撤回同意（cleanOnly）与切换环境（cleanAll）都清空队列，删不掉报告失败。
@@ -153,13 +165,16 @@ export class AppClientCore {
     }
     this.configStarted = true;
     store.onColdStart();
+    this.refreshTexts();
   }
 
   /** 回前台：带 ETag 拉配置；埋点尝试上报一次。 */
   onForeground(): void {
+    this.usage.foreground(true);
     const store: ConfigStore | null = this.configStore;
     if (store !== null && this.configStarted) {
       store.onForeground();
+      this.refreshTexts();
     }
     this.flushEvents();
   }
@@ -172,6 +187,9 @@ export class AppClientCore {
     const decided: string = state === PrivacyState.CONSENTED ? PrivacyStateRaw.CONSENTED :
       state === PrivacyState.BASIC_MODE ? PrivacyStateRaw.BASIC_MODE : PrivacyStateRaw.NOT_DECIDED;
     const raw: string = TrackerQueue.effectivePrivacy(decided, withdrawalCleanupDone);
+    this.fetchTexts = raw === PrivacyStateRaw.CONSENTED;
+    this.usage.privacy(this.fetchTexts);
+    this.refreshTexts();
     const existing: TrackerQueue | null = this.tracker;
     if (existing !== null) {
       existing.onPrivacyChanged(raw);
@@ -182,7 +200,7 @@ export class AppClientCore {
       return;
     }
     const queue: TrackerQueue = new TrackerQueue((): string | null => slot.read(),
-      (value: string | null): void => slot.write(value), PENDING_EVENTS_SINK, raw,
+      (value: string | null): void => slot.write(value), KEEP_UNCONFIRMED, raw,
       (): string | null => AppClientCore.userId(), '', ClientPlatformRaw.HARMONY, AppNetwork.appVersion, this.sessionId,
       (): number => Date.now(), (): boolean => AppClientCore.uploadAllowed());
     // FU-HM-0711b R2-01：deviceId() 先过统一凭据判定（环境就绪、隐私 full、撤回清理完成），不成立时零读取返回 null，
@@ -196,7 +214,28 @@ export class AppClientCore {
     // 同步）时取消在途上报。
     queue.privacyEpoch = (): number => this.consentCycle();
     queue.attachEnvironment(EnvironmentSwitchGate.shared);
+    queue.asyncSink = ApiEventSink.create((): ApiClient | null => AppNetwork.client,
+      (): boolean => AppClientCore.uploadAllowed());
     this.tracker = queue;
+  }
+
+  /** 不等待文案网络响应才展示页面。配置的字典版本变化立即重读，环境关闭时先还原包内文案。 */
+  private refreshTexts(): void {
+    const store = this.configStore;
+    const dictionary = this.dictionary;
+    if (!this.configStarted || store === null || dictionary === null) {
+      return;
+    }
+    let version = '';
+    try {
+      const raw = JSON.parse(store.value('dict_version') ?? 'null') as Object | null;
+      if (typeof raw === 'string') {
+        version = raw as string;
+      }
+      dictionary.sync(version, store.value('texts'), this.fetchTexts).catch((): void => {});
+    } catch (error) {
+      dictionary.reset();
+    }
   }
 
   /** 采集一个事件（只能来自 ClientEvents 的生成函数）。还没创建队列时丢弃。 */
@@ -218,6 +257,11 @@ export class AppClientCore {
     }
     PermissionPromptModel.shared.currentPermission = permission;
     return requester.request(permission, fromSettings, valid, purposeShown);
+  }
+
+  photoTargets(valid: () => boolean, ask: () => Promise<string[]>): Promise<string[]> {
+    const requester = this.permissions;
+    return requester === null ? Promise.resolve<string[]>([]) : requester.photoTargets(valid, ask);
   }
 
   /** APP-12：只查系统当前状态（不申请、不弹框、不改节流）。compose 之前为 unavailable。 */
@@ -242,6 +286,7 @@ export class AppClientCore {
 
   /** 切换环境的清理项调用：清空队列（内存与文件）；还没创建队列时直接删文件。删不掉抛错。 */
   clearTrackerQueue(): void {
+    this.usage.privacy(false);
     const queue: TrackerQueue | null = this.tracker;
     if (queue !== null) {
       queue.clear();

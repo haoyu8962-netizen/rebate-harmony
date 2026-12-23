@@ -9,12 +9,13 @@ export type EventSink = (events: string[]) => boolean;
 
 /**
  * 交给异步上报 sink 的批次归属（cross-platform-lessons 16）：valid 为 false 表示这一批已被撤回同意、切换环境或清理作废，
- * sink 不得再提交（TODO(N-20)：接 ApiClient 时把它设为 ApiRequest.owner，ApiClient 在实际发送前核对、作废时取消）。
+ * ApiEventSink 把它接到 ApiRequest.owner，在实际写出前再次核对，作废时还会取消在途传输。
  */
 export class UploadTicket {
   private readonly check: () => boolean;
   /** 这一批已结束（sink 同步拒收、兑现了结果或被取消）：之后一律无效（F-ALL-08 / APP-03b 共性 26，I-R2-03）。 */
   private ended: boolean = false;
+  private cancel: (() => void) | null = null;
 
   constructor(check: () => boolean) {
     this.check = check;
@@ -37,8 +38,31 @@ export class UploadTicket {
   }
 
   /** 结束这张票据（只由 TrackerQueue 调用）。 */
+  /** 一个批次同一时间只发一个请求。返回的解注册函数只移除自己的回调。 */
+  onEnd(cancel: () => void): () => void {
+    if (this.ended) {
+      cancel();
+    } else {
+      this.cancel = cancel;
+    }
+    return (): void => {
+      if (this.cancel === cancel) {
+        this.cancel = null;
+      }
+    };
+  }
+
   end(): void {
     this.ended = true;
+    const cancel = this.cancel;
+    this.cancel = null;
+    if (cancel !== null) {
+      try {
+        cancel();
+      } catch (error) {
+        // 取消传输若失败，票据也已经作废，之后的回包不消费队列。
+      }
+    }
   }
 }
 
@@ -121,6 +145,9 @@ export class TrackerQueue {
   static readonly CAPACITY: number = 500;
   /** 每 10 条触发一次上报（03 §4.7）。 */
   static readonly BATCH_SIZE: number = 10;
+  /** 一次上报最多带多少条（openapi ingestEvents：单批至多 100）。上一批成功后才放大到这里，失败退回 BATCH_SIZE：
+   *  恢复联网时积压几次就能发完，网络不通时也不反复重发大包。 */
+  static readonly UPLOAD_LIMIT: number = 100;
   /** 定时上报间隔（03 §4.7：每 10 条或 10 秒）。 */
   static readonly FLUSH_INTERVAL_MILLIS: number = 10000;
   static readonly FILE_FORMAT: number = 1;
@@ -152,6 +179,7 @@ export class TrackerQueue {
   private queue: QueuedEvent[] = [];
   /** 自上次上报尝试后新入队的条数（满 BATCH_SIZE 触发）。 */
   private sinceAttempt: number = 0;
+  private batchLimit: number = TrackerQueue.BATCH_SIZE;
   /** 队列世代：清理、隐私状态变化、取消上报时加 1；在途上报的结果不再改动队列，也不再提交。 */
   private epoch: number = 0;
   private uploading: boolean = false;
@@ -283,7 +311,8 @@ export class TrackerQueue {
         return;
       }
       this.sinceAttempt = 0;
-      const batch: QueuedEvent[] = this.queue.slice(0, TrackerQueue.BATCH_SIZE);
+      const batch: QueuedEvent[] = this.queue.slice(0, this.batchLimit);
+      this.batchLimit = TrackerQueue.BATCH_SIZE;
       const events: string[] = batch.map((item: QueuedEvent) => item.json);
       // 交给 sink 之前的最后一次核对：与取出批次在同一个同步区（中间没有 await），撤回同意与切换环境共用这道守卫。
       if (!this.owns(ticket)) {
@@ -403,6 +432,7 @@ export class TrackerQueue {
     if (!this.owns(ticket)) {
       return false;
     }
+    this.batchLimit = TrackerQueue.UPLOAD_LIMIT;
     const sent: string[] = batch.map((item: QueuedEvent) => item.id);
     const next: QueuedEvent[] = this.queue.filter((item: QueuedEvent) => sent.indexOf(item.id) < 0);
     // 先写文件再改内存；写不进时内存照样删掉（重启后重发的由服务端按 event_id 去重）。

@@ -148,6 +148,7 @@ export class ConfigStore implements ConfigLayers {
   private appliedId: number = 0;
   /** requestFresh 时有拉取在途：在途的这次结算后再发一次（保证有一次拉取在请求之后才发出）。 */
   private pendingFresh: boolean = false;
+  private waiters: ((applied: boolean) => void)[] = [];
 
   constructor(readFile: () => string | null, writeFile: (value: string | null) => void, fetcher: ConfigFetcher,
     clock: () => number, bundled: string,
@@ -249,6 +250,14 @@ export class ConfigStore implements ConfigLayers {
       return;
     }
     this.startFetch();
+  }
+
+  /** 等当前在途请求或新发的一次请求结束，包括失败、环境切换和同步完成。只认这一轮的确认。 */
+  fetchAndWait(): Promise<boolean> {
+    return new Promise<boolean>((finish: (applied: boolean) => void): void => {
+      this.waiters.push(finish);
+      this.startFetch();
+    });
   }
 
   /** 有拉取在途（HM-05r：回前台的自动任务等本轮配置结算后再按 features.clipboard.auto_read.harmony 判定，服务端按端停用）。 */
@@ -401,6 +410,10 @@ export class ConfigStore implements ConfigLayers {
    * 并把错误抛给清理入口（环境闸门保持阻断、下次重试）。
    */
   clearForEnvironmentSwitch(): void {
+    for (const finish of this.waiters) {
+      finish(false);
+    }
+    this.waiters = [];
     this.generation++;
     this.inFlight = 0;
     this.pendingFresh = false;
@@ -439,8 +452,13 @@ export class ConfigStore implements ConfigLayers {
     if (this.inFlight !== id || this.generation !== gen) {
       return;
     }
+    const waiting = this.waiters;
+    this.waiters = [];
     this.inFlight = 0;
     this.apply(id, reply);
+    for (const finish of waiting) {
+      finish(this.generation === gen && this.appliedId === id);
+    }
     if (this.pendingFresh) {
       this.pendingFresh = false;
       this.startFetch();

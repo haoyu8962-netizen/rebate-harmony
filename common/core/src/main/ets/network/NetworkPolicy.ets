@@ -191,10 +191,10 @@ export class RequestHeaderPolicy {
   static readonly UNDECIDED_ALLOWLIST: string[] = ['getConfig'];
   /**
    * 不带 Idempotency-Key 的写操作：作废接口（BR-ID-10 细则「作废接口」：原键放请求体）；Agent 的 5 个写 operation（契约 x-idempotent:false，
-   * APP-10b brief §0 第 3 条：不带 Idempotency-Key；发送靠 client_msg_id 去重，反馈 / 举报不幂等）。
+   * APP-10b brief §0 第 3 条：不带 Idempotency-Key；发送靠 client_msg_id 去重，反馈 / 举报不幂等）。埋点的去重键是每条事件自己的 event_id。
    */
   static readonly NO_IDEMPOTENCY_HEADER: string[] = ['abandonIdempotencyKey', 'createAgentSession', 'sendAgentMessage',
-    'cancelAgentRun', 'setAgentMessageFeedback', 'reportAgentMessage'];
+    'cancelAgentRun', 'setAgentMessageFeedback', 'reportAgentMessage', 'ingestEvents'];
 
   static decide(state: NetworkRequestState, operation: ApiOperation): HeaderDecision {
     if (!state.environmentSettled) {

@@ -2,14 +2,15 @@ import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, AppConfig, AuthManageController, AuthSheetCounter,
-  BaichuanAdapter, BaichuanAuthResult, ConfigStore, ConsentResume,
+  BaichuanAdapter, BaichuanAuthResult, BaichuanInstruction, BaichuanStepReport, ConfigStore, ConsentResume,
   HelpLink, JumpPorts, JumpTipService, LinkJumpContractResult, LinkJumpEvents, LinkJumpSink, LocalDataCleaner, LoginService,
   OpenPurchaseController, PlatformPurchase, PlatformStatusOverrides,
   PURCHASE_PENDING_ACTION, PurchaseDeps, PurchaseEnv, PurchasePending, SdkBaichuanAdapter, SearchApiPort, TradeJson,
   TradeJumpExecutor, TransportFailure
 } from 'core';
 import {
-  ClientEvents, ClientEvent, EventLinkJumpInstalled, EventLinkJumpPhase, EventLinkJumpStep, EventLinkJumpUnionPlatform
+  ClientEvents, ClientEvent, EventLinkJumpInstalled, EventLinkJumpPhase, EventLinkJumpSdkOpenBy, EventLinkJumpStep,
+  EventLinkJumpUnionPlatform
 } from 'generated';
 import { BuildVariant } from 'entry/ets/variant/BuildVariant';
 import { BaichuanVariant } from 'entry/ets/variant/BaichuanVariant';
@@ -53,25 +54,32 @@ class LiveTradePort implements SearchApiPort {
   }
 }
 
-/** link_jump → Tracker 本地队列（业务代码只能调生成函数，03 §4.7；上报 sink 仍为 TODO(N-20)）。字段不在枚举里的不上报。 */
+/** link_jump → Tracker 本地队列（业务代码只能调生成函数，03 §4.7；由 ApiEventSink 异步上报）。字段不在枚举里的不上报。 */
 class TrackerLinkJumpSink implements LinkJumpSink {
-  report(fields: Record<string, Object>): void {
+  report(fields: Record<string, Object>, receipt?: BaichuanStepReport): void {
     const phase: EventLinkJumpPhase | null = TrackerLinkJumpSink.phase(TradeJson.text(fields, 'phase'));
     const platform: EventLinkJumpUnionPlatform | null =
       TrackerLinkJumpSink.platform(TradeJson.text(fields, 'union_platform'));
     const step: EventLinkJumpStep | null = TrackerLinkJumpSink.step(TradeJson.text(fields, 'step'));
-    // events version 6：步骤结果词经 core 纯函数换成契约 result + failure_reason（LOCK-harmony Q8；TODO(N-20) 见 LinkJumpEvents.toContract）。
+    // events version 6：步骤结果词经 core 纯函数换成契约 result + failure_reason（LOCK-harmony Q8，见 LinkJumpEvents.toContract）。
     const result: LinkJumpContractResult | null = LinkJumpEvents.toContract(TradeJson.text(fields, 'result'));
     if (phase === null || platform === null || step === null || result === null) {
       return;
     }
     const installed: EventLinkJumpInstalled | null = TrackerLinkJumpSink.installed(TradeJson.text(fields, 'installed'));
     try {
-      // CT-LOCK-01：events.yaml version 2 在 link_id 之后新增 sdk_open_by、sdk_error_code（百川打开指令，JumpStep.sdk），
-      // 执行器还不按 JumpStep.sdk 执行、不产出这两项，这里显式传 null（不上报），其余字段与升版前相同。
-      // events version 6 在 link_id 之后新增 failure_reason（result=failed 时必带，取 toContract 的结果）。
+      const sdk: boolean = platform === EventLinkJumpUnionPlatform.TAOBAO && step === EventLinkJumpStep.SDK;
+      let mode: EventLinkJumpSdkOpenBy | null = null;
+      if (sdk && phase === EventLinkJumpPhase.PURCHASE) {
+        if (receipt?.mode === 'url') {
+          mode = EventLinkJumpSdkOpenBy.URL;
+        } else if (receipt?.mode === 'code') {
+          mode = EventLinkJumpSdkOpenBy.CODE;
+        }
+      }
+      const error: string | null = sdk && result.failureReason !== null ? (receipt?.error ?? null) : null;
       const event: ClientEvent = ClientEvents.linkJump(LINK_JUMP_PAGE, phase, platform, step, result.result,
-        TradeJson.text(fields, 'attempt_id'), TradeJson.text(fields, 'link_id'), result.failureReason, null, null,
+        TradeJson.text(fields, 'attempt_id'), TradeJson.text(fields, 'link_id'), result.failureReason, mode, error,
         TradeJson.fen(fields, 'duration_ms'), installed);
       AppClientCore.shared.track(event);
     } catch (e) {
@@ -204,8 +212,8 @@ class InitiatorBaichuan implements BaichuanAdapter {
     return this.inner.retryInitIfFailed();
   }
 
-  open(value: string): Promise<string> {
-    return this.inner.open(value);
+  open(value: string, command?: BaichuanInstruction, failure?: (code: number) => void): Promise<string> {
+    return this.inner.open(value, command, failure);
   }
 
   supportsSdkToken(): boolean {
@@ -247,7 +255,7 @@ class LiveController {
  * App 侧的购买、外跳与授权接线（APP-06b）：
  * - 每个发起页（商品详情、搜索结果）一份 OpenPurchaseController，共用本进程的百川适配层、外跳执行器、AuthSheet 计数、JumpTip 已读与
  *   购买 pending_action（Router 的同一份本地记录）；
- * - link_jump 经 Tracker 本地队列（ClientEvents 生成函数；上报 sink 仍为 TODO(N-20)）；
+ * - link_jump 经 Tracker 本地队列（ClientEvents 生成函数；由 ApiEventSink 异步上报）；
  * - 登录完成后：登记了购买待办的发起页回到前台时自动执行一次 open（页面 onShown → resumeAfterLogin，BR-ID-10）；
  * - 基本模式下点购买：登记待办后弹补同意；同意会清栈回首页（AppPrivacy 结论变化），这时重开那件商品的详情并自动执行一次购买（H01）；
  * - 平台购买状态：点击结果确认的 50301（overrides，新配置到达前有效，共性第 5、6 条）优先，其次 features.platform_status。
@@ -278,7 +286,7 @@ export class AppTrade {
    */
   readonly baichuan: BaichuanAdapter = BaichuanVariant.adapter((): common.UIAbilityContext | null => this.abilityContext,
     (): string | null => AppNetwork.client?.sessionAccount() ?? null,
-    (): void => this.executor.reportStartupInitFailed(),
+    (code?: number): void => this.executor.reportStartupInitFailed(code),
     (_token: BaichuanAuthResult): boolean => false);
   /** 授权管理页那一份包装。 */
   private authManageBaichuan: InitiatorBaichuan | null = null;
@@ -291,6 +299,22 @@ export class AppTrade {
   readonly overrides: PlatformStatusOverrides = new PlatformStatusOverrides(
     (): number => AppTrade.store()?.issuedFetchId ?? 0, (): number => AppTrade.store()?.appliedFetchId ?? 0);
   private live: LiveController[] = [];
+  private webAction: (() => void) | null = null;
+
+  /** 网页从转链请求开始即占用购买入口，等待授权返回也不能插入第二笔。 */
+  beginWeb(cancel: () => void): boolean {
+    if (this.webAction !== null || this.live.some((item: LiveController): boolean => item.controller.performing)) {
+      return false;
+    }
+    this.webAction = cancel;
+    return true;
+  }
+
+  endWeb(cancel: () => void): void {
+    if (this.webAction === cancel) {
+      this.webAction = null;
+    }
+  }
   /** 授权管理页的执行器（拼多多授权回来后按前台刷新）。 */
   private authManage: AuthManageController | null = null;
   /** 基本模式下点购买、补同意的弹窗正在等结论。 */
@@ -363,6 +387,8 @@ export class AppTrade {
       this.tips, BuildVariant.webCodeAuthorizer(), baichuan);
     deps.browserNoticeMillis = BuildVariant.browserNoticeMillis(OpenPurchaseController.BROWSER_NOTICE_MILLIS);
     const controller: OpenPurchaseController = new OpenPurchaseController(deps);
+    deps.anotherPurchase = (): boolean => this.webAction !== null ||
+      this.live.some((item: LiveController): boolean => item.controller !== controller && item.controller.performing);
     baichuan.lateSink = (token: BaichuanAuthResult): boolean => controller.onLateSdkToken(token);
     this.live.push(new LiveController(controller, baichuan));
     this.hookHoldRelease();
@@ -463,6 +489,9 @@ export class AppTrade {
   }
 
   onAppBackground(): void {
+    if (this.webAction !== null) {
+      this.webAction();
+    }
     this.counter.onBackground();
     this.baichuanForeground(false);
     // 授权管理页的授权外跳许可同样随进入后台作废（H-R1-03）

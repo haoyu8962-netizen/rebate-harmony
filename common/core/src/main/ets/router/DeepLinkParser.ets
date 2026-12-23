@@ -1,4 +1,6 @@
 import { RouteParamSpec, RouteParamType, RouteSpec } from 'generated';
+import { InviteRoutes } from '../invite/InviteRoutes';
+import { InviteField } from '../login/LoginFlow';
 import { RouteLookup } from './EntryGuard';
 import { RouteParamValidator } from './RouteParamValidator';
 import { RouteTable } from './RoutePolicy';
@@ -6,7 +8,7 @@ import { RouteRequest, RouteSource } from './RouteRequest';
 
 /**
  * 入站链接配置：自定义 scheme 与 `l.<主域>` 链接域名（apps.json 入站回调类，03 §4.4）。
- * 由调用方传入，解析器不内建任何 scheme 或域名（apps.json inbound 当前为空，needs N-05）。
+ * 由调用方传入，解析器不内建任何 scheme 或域名（系统声明和解析白名单均需按环境核验）。
  */
 export class DeepLinkConfig {
   static readonly EMPTY: DeepLinkConfig = new DeepLinkConfig([], []);
@@ -23,7 +25,8 @@ const URL_SHAPE: RegExp = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(?:\?
 const ROUTE_NAME: RegExp = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 /**
- * 深链解析（03 §4.4「深链」）。只认两种形状，其余一律返回 null：
+ * 深链解析（03 §4.4「深链」）。只认以下形状，其余一律返回 null：
+ * - HTTPS 链接域名下的 /i/<六位邀请码>，只接受 ASCII 数字字母，不带查询参数
  * - `https://<hosts 之一>/r/<name>?<params>`（经验证的网页链接；不认 http）
  * - `<schemes 之一>://r/<name>?<params>`
  * 参数按 routes.json 的 params schema 校验（类型、枚举、长度、pattern、必填、多余参数）；
@@ -52,6 +55,21 @@ export class DeepLinkParser {
     }
     let name: string;
     if (scheme === 'https') {
+      // 只对已经验证的 HTTPS 域接受邀请落地页，不扩大自定义 scheme 的路径或主机范围。
+      if (path.startsWith('/i/') && DeepLinkParser.containsIgnoreCase(config.hosts, authority)) {
+        const rawCode = path.substring(3);
+        if (!/^[a-zA-Z0-9]{6}$/.test(rawCode)) {
+          return null;
+        }
+        const code = rawCode.toUpperCase();
+        const spec = routes(InviteRoutes.LINK);
+        if (!spec || !InviteField.isValidCode(code) || match[4] !== undefined) {
+          return null;
+        }
+        const args: Record<string, Object> = {};
+        args['code'] = code;
+        return DeepLinkParser.valid(args, spec) ? new RouteRequest(InviteRoutes.LINK, args, RouteSource.DEEPLINK) : null;
+      }
       if (!DeepLinkParser.containsIgnoreCase(config.hosts, authority) || !path.startsWith('/r/')) {
         return null;
       }

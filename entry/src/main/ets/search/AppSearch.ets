@@ -5,29 +5,36 @@ import {
   ApiClient, ApiClientSearchPort, ApiOutcome, ApiRequest, ApiResult, ConfigStore, CouliPreferences, CreditNote,
   CardPatch, DetailIdentity, DetailPurchasePort, OpenPurchaseController, PageRestorer, PageStateStore, PurchasePhase,
   PurchaseState, PurchaseTimeoutBinding, PurchaseTimeoutView, TransportFailure, PrivacyDecision,
-  ProductDetailController, RouteDestination, SearchApiPort, SearchConfigPort, SearchController, SearchPageRecord,
+  PriceHistoryReader, ProductFeedback, RetryAfterGate, ProductDetailController, RouteDestination, SessionState, SearchApiPort, SearchConfigPort, SearchController, SearchPageRecord,
   SearchPageStates, SearchRoutes, AgentContextSource, AgentContextTicket
 } from 'core';
 import { CouliColors } from 'designsystem';
 import { ProductDetailView, ProductPageConfig, ProductPurchaseUi, ProductTexts } from 'product';
 import { SearchPageConfig, SearchPurchaseUi, SearchTexts, SearchView } from 'search';
+import { DetailFavorites } from '../discovery/AppFavorites';
 import { AppTrade } from '../trade/AppTrade';
 import { AppAgent } from '../agent/AppAgent';
 import { PageTradeEnv, TradeBinder, TradeCardHost } from '../trade/TradeBinder';
 import { TradeDraftTexts } from '../trade/TradeDraftTexts';
 import { TradeKeys, TradeOverlay } from '../trade/TradeOverlay';
 import { AppClientCore } from '../clientcore/AppClientCore';
+import { AppSlots } from '../home/AppSlots';
 import { AppLogin } from '../login/AppLogin';
 import { AppNetwork } from '../network/AppNetwork';
+import { AppUpdate } from '../update/AppUpdate';
 import { AppPrivacy } from '../privacy/AppPrivacy';
 import { AppRouting } from '../routing/AppRouting';
 import { SearchDraftTexts } from './SearchDraftTexts';
 import { AppClipboard } from '../clipboard/AppClipboard';
-import { SearchPasteArea } from '../clipboard/ClipboardViews';
+import { LookupEntry, SearchPasteArea } from '../clipboard/ClipboardViews';
 import { AppOrders, PendingTrackHost } from '../orders/AppOrders';
+import { AppHome } from '../home/AppHome';
+import { AppMe } from '../me/AppMe';
+import { AppShare } from '../share/AppShare';
 import { PendingTrackArea } from '../orders/PendingTrackViews';
 import { CouliSpacing } from 'designsystem';
-import { ClipboardPageMark, PendingTrackJumpWatcher } from 'core';
+import { ClientScope, ClipboardPageMark, ClipboardReadPolicy, PendingTrackJumpWatcher } from 'core';
+import { SearchHotWords } from './SearchHotWords';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CouliSearch';
@@ -243,6 +250,8 @@ function stringParam(param: Object, name: string): string | null {
  */
 export class AppSearch {
   static readonly shared: AppSearch = new AppSearch();
+  private readonly feedbackGate = new RetryAfterGate(Date.now, (): string =>
+    String(AppPrivacy.shared.consentCycle()));
   private readonly texts: AppSearchTexts = new AppSearchTexts();
   /** 本进程的搜索历史（新的在前；不落盘，TODO(N-27)）。 */
   private history: string[] = [];
@@ -346,7 +355,35 @@ export class AppSearch {
     const purchase: AppPurchasePort = new AppPurchasePort();
     const controller: SearchController = new SearchController(this.port(), () => this.statusLayers(),
       new AppSearchConfigPort(), Date.now, (platform: string): string => purchase.status(platform));
+    controller.onSubmit = (): void => {
+      AppClientCore.shared.usage.search();
+    };
     const config: SearchPageConfig = new SearchPageConfig(controller, this.texts);
+    config.placement = AppSlots.make('search', (): boolean => config.life.alive);
+    config.lookupHint = (text: string): string => LookupEntry.lookupHint(text);
+    config.submitLookup = (text: string): void => AppClipboard.shared.controller?.submitLookup(text, config.fillAndSearch);
+    config.editLookup = (): void => AppClipboard.shared.controller?.editLookup();
+    let hot: SearchHotWords | null = null;
+    config.loadHotWords = (publish: (words: string[], placeholder: string) => void): void => {
+      const client: ApiClient | null = AppNetwork.client;
+      if (client === null || AppClipboard.consent() !== ClipboardReadPolicy.CONSENT_AGREED
+        || !AppNetwork.sessionIdentity().known || client.sessionScope() !== 'full') {
+        return;
+      }
+      const scope: ClientScope = client.captureScope();
+      const cycle: number = AppPrivacy.shared.consentCycle();
+      const eligible: () => boolean = (): boolean => config.life.alive && AppNetwork.client === client
+        && AppClipboard.consent() === ClipboardReadPolicy.CONSENT_AGREED && AppPrivacy.shared.consentCycle() === cycle
+        && AppNetwork.sessionIdentity().known && client.sessionScope() === 'full' && client.scopeValid(scope);
+      hot = new SearchHotWords(new ApiClientSearchPort(client), eligible,
+        (word: string): boolean => config.lookupHint(word).length === 0);
+      hot.load(publish);
+    };
+    config.clearHotWords = (): void => {
+      hot?.cancel();
+      hot = null;
+    };
+    config.canSelectHotWord = (word: string): boolean => hot?.canSelect(word) === true;
     config.initialQuery = stringParam(param, 'q');
     config.initialPlatform = stringParam(param, 'platform');
     config.restored = this.restoreNext;
@@ -437,7 +474,16 @@ export class AppSearch {
     };
     config.purchase.onRetryTimeout = (): void => timeout.retry();
     config.onBuyIntent = (product: Record<string, Object>, _publicMode: boolean): void => {
-      binder.controller.buy(product, 'ProductDetail.bottom.buy');
+      binder.controller.buy(product, config.fromExternalPage ? 'external_page.bottom.buy' : 'ProductDetail.bottom.buy');
+    };
+    binder.controller.shopCurrent = (product: Record<string, Object>): boolean => !controller.isLeft
+      && controller.snapshot.product === product && controller.snapshot.purchaseStatus === 'on';
+    binder.controller.onShopContact = (): void => AppMe.shared.openCustomerService();
+    config.shopSupported = (product: Record<string, Object>): boolean => binder.controller.shopSupported(product);
+    config.onEnterShop = (product: Record<string, Object>): void => {
+      if (binder.controller.shopCurrent(product)) {
+        binder.controller.enterShop(product);
+      }
     };
     config.onSimilar = (product: Record<string, Object>): void => {
       AppRouting.shared.openInApp(SEARCH_ROUTE, OpenPurchaseController.similarParams(product));
@@ -460,11 +506,13 @@ export class AppSearch {
       (platform: string): boolean | null => CreditNote.switchOf(currentFeatures(), platform),
       (product: Record<string, Object>, creditSwitch: boolean | null): boolean => CreditNote.visible(product, creditSwitch));
     const config: ProductPageConfig = new ProductPageConfig(controller, this.texts);
+    config.history = new PriceHistoryReader(this.port(), (): string => AppMe.scopeKey());
     config.platform = stringParam(param, 'platform') ?? '';
     config.productKey = stringParam(param, 'product_key') ?? '';
     config.itemRef = stringParam(param, 'item_ref');
     // APP-07 G09：从剪贴板 parse 打开的详情，以进程内的卡片种子显示（不重取，购买沿用 parse 卡的 link_id）
-    config.seed = AppClipboard.shared.takeSeed(param);
+    config.fromExternalPage = AppRouting.shared.consumeExternalProduct(param);
+    config.seed = config.fromExternalPage ? null : AppClipboard.shared.takeSeed(param);
     // APP-10 G27 / R1-04：来源页构造时固定归属键与页面票据，商品标识在构造时固定（product_key 来自路由参数）；点击时只比较。
     const agentSource: AgentContextSource = AppAgent.shared.contextSource((): boolean => !controller.isLeft);
     let askContext: Record<string, Object | null> | null = null;
@@ -480,6 +528,31 @@ export class AppSearch {
     };
     config.onResearch = (): void => {
       AppRouting.shared.openInApp(SEARCH_ROUTE);
+    };
+    // 来源 link_id、item_ref 属于打开详情时的会话。未取得本账号的资料时不展示，切号不能复用旧商品来源。
+    const shareOwner: string = AppMe.scopeKey();
+    const consentCycle = AppPrivacy.shared.consentCycle();
+    config.feedback = new ProductFeedback(this.port(), (): boolean => !controller.isLeft
+      && AppClipboard.consent() === ClipboardReadPolicy.CONSENT_AGREED && consentCycle === AppPrivacy.shared.consentCycle()
+      && AppNetwork.sessionIdentity().known && AppNetwork.client?.sessionScope() === 'full'
+      && shareOwner.length > 0 && shareOwner === AppMe.scopeKey() && ProductFeedback.enabled(currentFeatures()),
+      this.feedbackGate, (): void => AppUpdate.shared.onServerForced());
+    config.shareVisible = (): boolean => !controller.isLeft && shareOwner.length > 0 && shareOwner === AppMe.scopeKey()
+      && AppMe.promotionAllowed() && AppLogin.shared.sessionState() === SessionState.PHONE_BOUND
+      && AppShare.shared.available();
+    config.subscribeShare = (listener: () => void): () => void => {
+      const offMe: () => void = AppMe.shared.session.subscribe(listener);
+      const offSync: () => void = AppHome.shared.onSync(listener);
+      return (): void => {
+        offMe();
+        offSync();
+      };
+    };
+    config.onShare = (product: Record<string, Object>): void => {
+      if (config.shareVisible() && controller.snapshot.product === product
+        && AppTrade.shared.platformStatus(config.platform) === 'on') {
+        AppShare.shared.openFromDetail(product, config.platform, config.productKey, config.itemRef);
+      }
     };
     return config;
   }
@@ -703,11 +776,13 @@ export struct AppProductPage {
   }
 
   private identity: DetailIdentity = new DetailIdentity();
+  private favorite: DetailFavorites | null = null;
 
   aboutToAppear(): void {
     this.config = AppSearch.shared.productConfig(this.param);
     // APP-06b：购买交给本页的购买执行器（浮层盖在详情上）。
     this.trade = AppSearch.shared.productTrade(this.config);
+    this.favorite = new DetailFavorites(this.config);
     this.trade.attachUi(this.getUIContext());
     const host: PendingTrackHost = AppOrders.shared.pendingHost();
     const watcher: PendingTrackJumpWatcher = AppOrders.shared.jumpWatcher(host);
@@ -764,6 +839,7 @@ export struct AppProductPage {
       if (this.trade !== null) {
         AppTrade.shared.pageVisible(this.trade.controller, false);
       }
+      this.favorite?.visible(false);
       this.watcher?.onBackground();
       // FU-HM-0712 R1-02：被盖住即离开待跟单卡的显示位置（卡片与通知许可同步作废）。
       this.pending?.ui.position?.setCovered(true);
@@ -773,6 +849,7 @@ export struct AppProductPage {
       if (this.trade !== null) {
         AppTrade.shared.pageVisible(this.trade.controller, true);
       }
+      this.favorite?.visible(true);
       this.watcher?.onForeground();
       // 回到可见：取新的位置世代（外跳回来的拉取已由 watcher 发起时不重复拉）。
       this.pending?.ui.position?.setCovered(false);
@@ -782,6 +859,7 @@ export struct AppProductPage {
         AppOrders.shared.releaseHost(this.pending);
         this.pending = null;
       }
+      this.favorite?.leave();
       this.config?.controller.leave();
       AppSearch.shared.detailLeft(this.identity);
       // 购买执行器同步作废：在途 open 取消、本页登记的购买待办删除（APP-06b）。

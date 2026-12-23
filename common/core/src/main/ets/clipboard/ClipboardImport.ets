@@ -251,7 +251,7 @@ export class ImportGates {
   static readonly CLIENT_HARMONY: string = 'harmony';
   static readonly ROUTE_HOME: string = 'Home';
   static readonly MODAL_NONE: string = 'none';
-  static readonly SENSITIVE_ROUTES: string[] = ['Login', 'BindPhone', 'InviteBackfill', 'RealName', 'PayoutAccount', 'Withdraw',
+  static readonly SENSITIVE_ROUTES: string[] = ['Login', 'BindPhone', 'InviteBackfill', 'RealName', 'Reverify', 'DataCopy', 'PayoutAccount', 'Withdraw',
     'LaborAgreement', 'DeleteAccount', 'FindOrder', 'ForceUpdate'];
 
   static sensitive(env: ImportEnvironment): boolean {

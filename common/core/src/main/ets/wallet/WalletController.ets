@@ -7,7 +7,7 @@ import { WalletCacheEntry, WalletStaleCache } from './WalletStaleCache';
 import { CacheOwner } from '../orders/OrderStaleCache';
 import { WalletJson, WalletRecord } from './WalletJson';
 import {
-  RealNamePort, WalletApiPort, WalletConfigPort, WalletContractPort, WalletLoadFailure, WalletMessage, WalletMessages,
+  LaborAgreementPort, RealNamePort, WalletApiPort, WalletConfigPort, WalletContractPort, WalletLoadFailure, WalletMessage, WalletMessages,
   WalletSession, WalletSessionAware, EmptyWalletConfig
 } from './WalletSession';
 import { EarningsEntry } from './WalletPresentation';
@@ -15,6 +15,7 @@ import { StepUpDeps } from '../stepup/StepUpPorts';
 
 /** 钱包类执行器的依赖（App 注入；测试用同一套接线）。 */
 export class WalletDeps implements StepUpDeps {
+  reverifyAvailable: () => boolean = (): boolean => false;
   readonly api: WalletApiPort;
   readonly session: WalletSession;
   clock: () => number = Date.now;
@@ -23,8 +24,10 @@ export class WalletDeps implements StepUpDeps {
   /** 当前会话账号（游客、读不出为 null）。 */
   account: () => string | null = () => null;
   config: WalletConfigPort = new EmptyWalletConfig();
-  /** Debug 假服务（实名提交 + 劳务协议）；Release 为 null（劳务页置灰、不发请求）。 */
+  /** Debug 假服务（实名提交 + 劳务协议）；正式构建为 null。 */
   contract: WalletContractPort | null = null;
+  /** 分页面创建，禁止复用已签版本或幂等键。 */
+  labor: ((owner: () => boolean) => LaborAgreementPort) | null = null;
   /** 实名提交的真实接口（RealNameRemote）；contract 不为 null 时假服务优先。 */
   realname: RealNamePort | null = null;
   cache: WalletStaleCache | null = null;

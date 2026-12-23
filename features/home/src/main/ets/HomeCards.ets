@@ -145,6 +145,9 @@ export struct HomeBannerCard {
     .focusBox(CouliFocus.box)
     // 图片失败：显示占位且不可点（G12）。
     .enabled(!this.failed.has(c.frame.image))
+    .onVisibleAreaChange([0.0, 0.5], (visible: boolean, ratio: number) => {
+      this.port?.exposure(c.tap, visible && !this.failed.has(c.frame.image) ? ratio : 0);
+    })
     .onClick(() => {
       // 渲染时的点击票据（ForEach 条目）。
       this.port?.open(c.tap);
@@ -305,6 +308,9 @@ export struct HomeIconGridCard {
             }
           })
           .id('home_icon_cell_' + index)
+          .onVisibleAreaChange([0.0, 0.5], (visible: boolean, ratio: number) => {
+            this.port?.exposure(ic.tap, visible ? ratio : 0);
+          })
           // 只有图标的格也有读屏名（adaptation-a11y-spec §9）：整格一个节点，读标题（与角标）。
           .accessibilityGroup(true)
           .accessibilityText(ic.cell.title + (ic.badge !== null ? ' ' + (ic.badge as string) : ''))
@@ -450,6 +456,11 @@ export struct HomeProductScrollCard {
                 }
               }
             })
+            .onVisibleAreaChange([0.0, 0.5], (visible: boolean, ratio: number) => {
+              if (row.tap !== null) {
+                this.port?.exposure(row.tap, visible ? ratio : 0);
+              }
+            })
           }, (row: HomeProductRow) => (row.tap?.owner ?? 0) + ':' + (row.tap?.render ?? 0) + ':' + row.slot + ':'
             + String(row.product['product_key']))
         }
@@ -546,6 +557,11 @@ export struct HomeProductGridCard {
           }
           .width(this.columns() === 1 ? '100%' : 'calc(50% - 6vp)')
           .id(this.tilePrefix() + index)
+          .onVisibleAreaChange([0.0, 0.5], (visible: boolean, ratio: number) => {
+            if (row.tap !== null) {
+              this.port?.exposure(row.tap, visible ? ratio : 0);
+            }
+          })
         }, (row: HomeProductRow) => (row.tap?.owner ?? 0) + ':' + (row.tap?.render ?? 0) + ':' + row.slot + ':'
           + String(row.product['product_key']))
       }
@@ -618,6 +634,9 @@ export struct HomeActivityCard {
         .borderRadius(CouliRadius.card)
         .shadow(CouliShadow.card)
         .id('home_activity_' + index)
+        .onVisibleAreaChange([0.0, 0.5], (visible: boolean, ratio: number) => {
+          this.port?.exposure(ac.tap, visible ? ratio : 0);
+        })
         .accessibilityGroup(true)
         .accessibilityText((ac.entry.title ?? HomeDraftTexts.text('home.image.default_alt')) +
           (ac.entry.subtitle !== null ? ' ' + (ac.entry.subtitle as string) : ''))
@@ -667,6 +686,11 @@ export struct HomeNoticeCard {
       .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
       .accessibilityGroup(true)
       .accessibilityText(row.item.text)
+      .onVisibleAreaChange([0.0, 0.5], (visible: boolean, ratio: number) => {
+        if (row.tap !== null) {
+          this.port?.exposure(row.tap, visible ? ratio : 0);
+        }
+      })
       .accessibilityRole(row.tap !== null ? AccessibilityRoleType.BUTTON : AccessibilityRoleType.TEXT)
       .onClick(() => {
         // 渲染时的点击票据（ForEach 条目）。
