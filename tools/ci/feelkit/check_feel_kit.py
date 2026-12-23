@@ -5,7 +5,7 @@
 
   C0  相关文件解析不完整即违反
   C1  vibrator 只在 CouliHaptics.ets 导入（来自 @kit.SensorServiceKit）；别处不 import、不引用 @ohos.vibrator（书 §3.1-1）
-  C2  entry/src/main/module.json5 requestPermissions 集合恰 {INTERNET, VIBRATE}，VIBRATE 那项只有 name（手写一行，system_grant 不要 reason）；
+  C2  entry/src/main/module.json5 requestPermissions 集合恰 {INTERNET, GET_NETWORK_INFO, VIBRATE}（GET_NETWORK_INFO：BR-ID-11 网络恢复补注册），VIBRATE 那项只有 name（手写一行，system_grant 不要 reason）；
       其他模块不声明 VIBRATE；--hap / --hap-staging 对制品断言同一集合（书 §3.1-2）
   C3  features/*/src/main、entry/src/main、designsystem/src/main 除 CouliHaptics.ets、HapticMoments.ets 外无 CouliHaptics.* 调用（本单 0 处，
       书 §3.1-3 / 用例 10；L2 起按 #24 收窄）；HapticPlan 只在 CouliHaptics.ets 导入；CouliHaptics 公开成员恰 5 个静态无参方法（不暴露可注入的生产 API）
@@ -32,7 +32,7 @@
   python3 tools/ci/feelkit/check_feel_kit.py                  本仓库（违反即退出 1）
   python3 tools/ci/feelkit/check_feel_kit.py --self-test      合成合规件 0 违反、每个错误实现被打红（REFERENCE_ONLY，不算产品通过；含 run-logic 行为变异，书 §3.3）
   python3 tools/ci/feelkit/check_feel_kit.py --root <目录>     查别的目录
-  python3 tools/ci/feelkit/check_feel_kit.py --hap X.hap      Release 制品：权限集合 = {INTERNET, VIBRATE}，不含 FeelLab
+  python3 tools/ci/feelkit/check_feel_kit.py --hap X.hap      Release 制品：权限集合 = {INTERNET, GET_NETWORK_INFO, VIBRATE}，不含 FeelLab
   python3 tools/ci/feelkit/check_feel_kit.py --hap-staging X.hap   Staging / Debug 制品：权限集合同上，含 FeelLab
 """
 
@@ -76,7 +76,7 @@ SUITE = 'common/designsystem/src/test/FeelKit.test.ets'
 LIST = 'common/designsystem/src/test/List.test.ets'
 VERIFY = 'tools/ci/verify.sh'
 
-PERMISSIONS = {'ohos.permission.INTERNET', 'ohos.permission.VIBRATE'}
+PERMISSIONS = {'ohos.permission.INTERNET', 'ohos.permission.GET_NETWORK_INFO', 'ohos.permission.VIBRATE'}
 VIBRATE = 'ohos.permission.VIBRATE'
 KIND_L1 = 'L1 系统控件'
 KIND_L2 = 'L2 业务组件'
@@ -887,6 +887,7 @@ export { PressKind } from './src/main/ets/logic/MotionPolicy';
     "name": "entry",
     "requestPermissions": [
       { "name": "ohos.permission.INTERNET" },
+      { "name": "ohos.permission.GET_NETWORK_INFO" },
       { "name": "ohos.permission.VIBRATE" }
     ]
   }
@@ -1218,8 +1219,8 @@ def self_test():
 
 def self_test_hap(work):
     failures = 0
-    good = json.dumps({'module': {'requestPermissions': [{'name': 'ohos.permission.INTERNET'}, {'name': VIBRATE}]}})
-    bad = json.dumps({'module': {'requestPermissions': [{'name': 'ohos.permission.INTERNET'}]}})
+    good = json.dumps({'module': {'requestPermissions': [{'name': name} for name in sorted(PERMISSIONS)]}})
+    bad = json.dumps({'module': {'requestPermissions': [{'name': name} for name in sorted(PERMISSIONS - {VIBRATE})]}})
 
     def make(name, module, payload):
         path = work / name

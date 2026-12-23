@@ -976,7 +976,7 @@ for cfg in Staging Debug; do
 done
 record "FU-HM-THEME-BASE 中性色入口制品检查" PASS "Release 不含；Staging / Debug 含"
 
-step "FU-HM-FEEL-KIT：制品权限集合恰 {INTERNET, VIBRATE}；FeelLab Release 不含、Staging / Debug 含（§3.1-2、§3.3）"
+step "FU-HM-FEEL-KIT：制品权限集合恰 {INTERNET, GET_NETWORK_INFO, VIBRATE}；FeelLab Release 不含、Staging / Debug 含（§3.1-2、§3.3）"
 python3 "$ROOT/tools/ci/feelkit/check_feel_kit.py" --hap "$OUT_DIR/Release.hap" \
     || fail_fast "feelkit-hap Release" "Release 制品权限集合不对或含 FeelLab，见上方输出"
 for cfg in Staging Debug; do

@@ -175,6 +175,7 @@ import baichuanWantTest from './BaichuanWant.test';
 import sdkBaichuanAdapterR1Test from './SdkBaichuanAdapterR1.test';
 import sdkBaichuanAdapterR2Test from './SdkBaichuanAdapterR2.test';
 import sdkBaichuanAdapterR3Test from './SdkBaichuanAdapterR3.test';
+import deviceEarlyRetryTest from './DeviceEarlyRetry.test';
 
 export default function testsuite() {
   // APP-10b R1-04：向量接线的脚本端口与帧数据只在测试源码集，登记用例前注入生产的接线入口。
@@ -384,4 +385,6 @@ export default function testsuite() {
   sdkBaichuanAdapterR2Test();
   // HM-17 许可作废口径（#24 只加；D10-3946）：等待期间进过后台第一轮 ABANDONED、第二轮 INTERRUPTED；页面离开之后的 alive 复核（安卓 r3 R3-1）
   sdkBaichuanAdapterR3Test();
+  // BR-ID-11（2026-12-23）：退避等待期间网络恢复 / 点登录提前补一次设备注册
+  deviceEarlyRetryTest();
 }

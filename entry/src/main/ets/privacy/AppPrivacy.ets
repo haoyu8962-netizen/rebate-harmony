@@ -1,12 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AppConfig, CleanReport, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
+  AppConfig, CleanReport, DeviceRetryTrigger, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
   PrivacyGate, PrivacyGateState, PrivacyInitSteps, PrivacyPromptCover, PrivacyPromptStage, RouteDestination,
   WithdrawalCleanupRun
 } from 'core';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppNetwork } from '../network/AppNetwork';
+import { NetworkRecoveryMonitor } from '../network/NetworkRecoveryMonitor';
 import { AppRouting } from '../routing/AppRouting';
 import { ShellState } from '../shell/ShellState';
 import { AppUpdate } from '../update/AppUpdate';
@@ -154,7 +155,13 @@ export class AppPrivacy {
     gate.registerInitStep(PrivacyInitSteps.PUSH, (): void => AppPrivacy.pushStart());
     gate.registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk());
     // 设备注册（APP-03b）：DeviceRegistry.register 是异步的，PrivacyGate 按 1s、2s、4s…上限 60s 退避重试到成功。
-    gate.registerDeviceRegistration((): Promise<boolean> => AppNetwork.registerDevice());
+    // 网络恢复时提前补一次（BR-ID-11）；同意之后第一次注册时才开始监听。
+    const network: NetworkRecoveryMonitor = new NetworkRecoveryMonitor();
+    gate.deviceRetryHeld = (): boolean => AppNetwork.deviceRateLimited();
+    gate.registerDeviceRegistration((): Promise<boolean> => {
+      network.start((): void => gate.retryDeviceRegistrationEarly(DeviceRetryTrigger.NETWORK_RECOVERED));
+      return AppNetwork.registerDevice();
+    });
     return gate;
   }
 
@@ -171,6 +178,11 @@ export class AppPrivacy {
     if (gate !== null) {
       gate.restartDeviceRegistration(immediate);
     }
+  }
+
+  /** 退避等待期间提前补一次设备注册（BR-ID-11）。 */
+  retryDeviceRegistrationEarly(trigger: DeviceRetryTrigger): void {
+    this.gate?.retryDeviceRegistrationEarly(trigger);
   }
 
   /** 回前台：上次撤回同意的清理没确认完成（如埋点队列删除失败）就再跑一次（R1-06）。 */
