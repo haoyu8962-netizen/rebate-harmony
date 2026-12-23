@@ -7,6 +7,7 @@ import {
 } from 'core';
 import { BundledLegal } from './BundledLegal';
 import { AppClientCore } from '../clientcore/AppClientCore';
+import { AppPendingInvite } from '../invite/AppPendingInvite';
 import { AppNetwork } from '../network/AppNetwork';
 import { AppRouting } from '../routing/AppRouting';
 import { ShellState } from '../shell/ShellState';
@@ -136,8 +137,13 @@ export class AppPrivacy {
     };
     cleanup.onDone = (_report: CleanReport): void => {
       gate.withdrawalCleanupDone();
+    };
+    gate.onWithdrawalCleared = (): void => {
       // 撤回清理（含埋点队列）确认完成：埋点按当前结论恢复（之前一律按未同意，R1-06）。
       AppClientCore.shared.privacyChanged(AppRouting.shared.privacyState, gate.credentialsReadable());
+      if (AppPrivacy.shared.environmentReady) {
+        gate.resumeAfterCleanup();
+      }
     };
     cleanup.onFailed = (_report: CleanReport): void => {
       AppPrivacy.withdrawCleanupFailed();
@@ -196,6 +202,11 @@ export class AppPrivacy {
     }
   }
 
+  /** 重新同意时、登录被没做完的清理拦下时：立即再清一次。用户撤回之后才确认的待绑定邀请码不随这次清理丢掉。 */
+  recoverWithdrawalCleanup(): void {
+    AppPendingInvite.shared.keepDuring((): void => this.retryWithdrawalCleanup());
+  }
+
   /**
    * APP-12 R2-04：撤回没有生效时用户点【重试】：再次写入没落盘的撤回记录（并补跑没确认完成的清理）。返回撤回写入是否已可靠落盘。
    */
@@ -241,6 +252,8 @@ export class AppPrivacy {
   /** 弹窗里点【同意】：记为完成一个前置步骤（Router.consentHandled(true) → 重置计时；就绪后进下一个前置页或恢复待办）。 */
   agree(): void {
     const versions: LegalVersions = this.presented ?? BundledLegal.versions();
+    // 上次撤回的清理没做完：在记下新的同意之前再清一次，不然登录等请求会一直被本机拦下。
+    this.recoverWithdrawalCleanup();
     this.withGate((gate: PrivacyGate) => gate.agree(gate.now(), versions.privacy), PrivacyEvent.AGREED);
     this.initializeIfConsented();
   }

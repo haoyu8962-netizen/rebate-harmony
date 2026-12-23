@@ -63,7 +63,9 @@ export class WithdrawalCleanupRun {
   private readonly registry: LocalDataCleanerRegistry;
   /** interactive() 执行期间同步发起的那一次清理按「当场」交付失败。 */
   private interactiveNext: boolean = false;
-  /** 清理全部成功。 */
+  /** 还没结束的清理次数。 */
+  private running: number = 0;
+  /** 清理全部成功（几次清理重叠时只由最后结束的那次交付：先宣布完成的话，还在跑的那次会删掉刚重新注册的设备身份）。 */
   onDone: (report: CleanReport) => void = (_r: CleanReport) => {
   };
   /** 用户操作发起的清理失败（当场提示 + 【重试】）。 */
@@ -81,14 +83,18 @@ export class WithdrawalCleanupRun {
   run(): Promise<CleanReport> {
     const interactive: boolean = this.interactiveNext;
     this.interactiveNext = false;
+    this.running++;
     return PrivacyWithdrawalCleaners.run(this.registry).then((report: CleanReport): CleanReport => {
+      this.running--;
       try {
         this.onSettled(report, interactive);
       } catch (e) {
         // 日志出错不影响结果交付。
       }
       if (report.ok) {
-        this.onDone(report);
+        if (this.running === 0) {
+          this.onDone(report);
+        }
       } else if (interactive) {
         this.onFailed(report);
       }
