@@ -2,7 +2,7 @@ import { bundleManager, common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   ApiAppIdentity, ApiClient, ApiClientDeps, AppConfig, AssetSecureStore, ClientPlatformRaw, DeviceIdentityCleaner, FileSlot,
-  DeviceRegistry, EnvironmentEndpoints, EnvironmentSwitchGate, ErrorEffect, HttpTransport, NetworkComposition, NetworkContext, OdidReader, PendingKeysCleaner,
+  DeviceRegistry, DeviceRetryTrigger, EnvironmentEndpoints, EnvironmentSwitchGate, ErrorEffect, HttpTransport, NetworkComposition, NetworkContext, OdidReader, PendingKeysCleaner,
   PendingKeyBackend, PendingKeyStore, PreferencesSlot, PrivacyState, PrivacyStateRaw, SecureDeviceCredentialStore,
   SecurePendingKeyBackend, SecureSessionTokens, SessionEffectHost, SessionEffectRouting, SessionIdentity, SessionTokensCleaner,
   UpdateNetworkPort, UpdateState
@@ -118,6 +118,11 @@ export class AppNetwork {
     return registry === null ? Promise.resolve(false) : registry.register();
   }
 
+  /** 最近一次设备注册被限流（42901）：不提前补（BR-ID-11）。 */
+  static deviceRateLimited(): boolean {
+    return AppNetwork.registry?.rateLimited === true;
+  }
+
   /** 设备注册看到的隐私状态：已同意且撤回清理已完成才是 consented（BR-ID-11 同意前不读标识；lessons 2）。 */
   private static devicePrivacy(): string {
     return AppRouting.shared.privacyState === PrivacyState.CONSENTED && AppPrivacy.shared.credentialsReadable() ?
@@ -198,6 +203,8 @@ export class AppNetwork {
       AppNetwork.riskNotice(generation, mark, permit);
     // APP-12 R1-08：调用入口时的导航标记（导航栈页面名 + 选中的 Tab），10006 落点据此不覆盖用户后续导航。
     deps.navigationMark = (): string => AppNetwork.navigationMark();
+    // 点登录 / 获取验证码时设备还没注册成功：不等退避到点，提前补一次（BR-ID-11）。
+    deps.loginDeviceMissing = (): void => AppPrivacy.shared.retryDeviceRegistrationEarly(DeviceRetryTrigger.LOGIN_TAP);
     const client: ApiClient = new ApiClient(deps);
     // F-HM-28：令牌清理器同名替换为「清除后同步把已绑定归属改为游客」的版本（保持上面登记的位置）。
     const handler: () => void = NetworkComposition.install(client, AppConfig.cleaners,

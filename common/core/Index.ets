@@ -20,6 +20,7 @@ export {
   PrivacyDecision, PrivacyPromptStage, parsePrivacyDecision, PrivacyGateState, PrivacyStore, MemoryPrivacyStore,
   RetryScheduler, TimerRetryScheduler, PrivacyInitSteps, PrivacyGate
 } from './src/main/ets/privacy/PrivacyGate';
+export { DeviceRetryTrigger } from './src/main/ets/privacy/PrivacyGate';
 export { PrivacyStoreKeys, PreferencesPrivacyStore } from './src/main/ets/privacy/PreferencesPrivacyStore';
 export { PrivacyWithdrawalCleaners, PlaceholderCleaner, WithdrawalCleanupRun } from './src/main/ets/privacy/PrivacyWithdrawal';
 export { PrivacyPromptCover } from './src/main/ets/privacy/PrivacyPromptCover';
@@ -105,6 +106,7 @@ export {
   KeyValueSlot, PreferencesSlot, SecureDeviceCredentialStore
 } from './src/main/ets/device/DeviceCredentialStore';
 export { DeviceRegistry, DeviceIdentityCleaner } from './src/main/ets/device/DeviceRegistry';
+export { NetworkRecovery } from './src/main/ets/device/NetworkRecovery';
 // login（APP-05a）：短信登录纯逻辑（向量 specs/login-vectors.json）与执行器（页面在 features/auth）。
 export {
   PhoneResult, PhoneNumber, AgreementState, SmsCountdownResult, SmsCountdown, CodeShape, CodeInput, CodeRevision, CodeStamp,

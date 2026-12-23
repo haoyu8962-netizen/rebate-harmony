@@ -188,6 +188,8 @@ export class DeviceRegistry implements CredentialSource, DeviceRegistrar {
   /** RegisterDeviceData.install_secret：16–128 个字符（openapi）。 */
   static readonly SECRET_MIN: number = 16;
   static readonly SECRET_MAX: number = 128;
+  /** 限流（注册过于频繁，带 Retry-After）。 */
+  private static readonly RATE_LIMITED: number = 42901;
 
   /**
    * 需要重新开始注册：immediate = false 是 10402 后重新注册失败（凭据已丢，交给退避流程，从第一个退避间隔开始）；
@@ -221,6 +223,8 @@ export class DeviceRegistry implements CredentialSource, DeviceRegistrar {
   private window: RegistrationWindow | null = null;
   /** 10402 重新注册的结果，按被拒的 device_id（凭据世代）逐条保存（R2-02）。键：device_id；被拒请求没带时为空串。 */
   private reregisters: Map<string, ReregisterRecord> = new Map<string, ReregisterRecord>();
+  /** 最近一次注册请求被 42901 限流：不提前重试，照退避等（BR-ID-11）。 */
+  rateLimited: boolean = false;
   /** 实际发出的注册请求数（测试与诊断用）。 */
   registerRequests: number = 0;
 
@@ -469,6 +473,7 @@ export class DeviceRegistry implements CredentialSource, DeviceRegistrar {
     this.loaded = true;
     this.revokedDeviceId = null;
     this.rejectedHashes = [];
+    this.rateLimited = false;
     this.running = null;
     this.window = null;
     this.reregisters.clear();
@@ -639,6 +644,7 @@ export class DeviceRegistry implements CredentialSource, DeviceRegistrar {
       // 不再发送）。
       return SendOutcome.FAILED;
     }
+    this.rateLimited = result.code === DeviceRegistry.RATE_LIMITED;
     if (result.ok) {
       const deviceId: Object | undefined = result.data['device_id'];
       const secret: Object | undefined = result.data['install_secret'];

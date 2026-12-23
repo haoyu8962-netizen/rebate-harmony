@@ -113,6 +113,33 @@ export class MemoryPrivacyStore implements PrivacyStore {
   }
 }
 
+/** 退避等待期间可以提前补一次设备注册的时机（BR-ID-11，负责人 2026-12-23 确认）。 */
+export enum DeviceRetryTrigger {
+  /** 网络从不通变为可用。 */
+  NETWORK_RECOVERED = 'network_recovered',
+  /** 用户点登录 / 获取验证码，因设备还没注册而发不出去。 */
+  LOGIN_TAP = 'login_tap'
+}
+
+/**
+ * 设备注册失败后的一段退避等待。提前补的那次不动原定时器：失败后照原来的时间再试，间隔不从头算。
+ * used：这段等待里已经用过的时机（各最多一次）；early：提前补的那次还没有结果；elapsed：它没结果时原定时间已到。
+ */
+class DeviceRetryWait {
+  readonly cycle: number;
+  readonly retries: number;
+  readonly loop: number;
+  readonly used: DeviceRetryTrigger[] = [];
+  early: boolean = false;
+  elapsed: boolean = false;
+
+  constructor(cycle: number, retries: number, loop: number) {
+    this.cycle = cycle;
+    this.retries = retries;
+    this.loop = loop;
+  }
+}
+
 /** 设备注册重试的调度器（可注入；单测用虚拟时间）。 */
 export interface RetryScheduler {
   schedule(delayMillis: number, action: () => void): void;
@@ -162,6 +189,13 @@ export class PrivacyGate {
   private deviceLoopCycle: number = -1;
   /** 退避循环的编号：重新开始（restartDeviceRegistration immediate）加 1，旧循环排队中的重试与晚到结果作废。 */
   private deviceLoop: number = 0;
+  /** 当前这段退避等待；没有在等为 null。 */
+  private deviceWait: DeviceRetryWait | null = null;
+  /** 现在不能提前补（服务端 42901 限流）：照原退避等。App 接 DeviceRegistry.rateLimited。 */
+  deviceRetryHeld: () => boolean = () => false;
+  /** 开始一段退避等待（只在同意之后）：App 据此开始监听网络恢复，撤回同意的清理里停止。 */
+  onDeviceRetryWait: () => void = () => {
+  };
   /** 同意周期：撤回时 +1，作废上一周期排队的重试；onConsented 每周期只跑一次。 */
   private cycle: number = 0;
   private initializedCycle: number = -1;
@@ -527,13 +561,74 @@ export class PrivacyGate {
       const cycle: number = this.cycle;
       const loop: number = ++this.deviceLoop;
       this.deviceLoopCycle = cycle;
-      this.retryScheduler.schedule(PrivacyGate.retryDelay(0), () => {
-        this.registerDevice(cycle, 1, loop);
-      });
+      this.waitForDeviceRetry(cycle, 0, loop);
       return;
     }
     this.deviceLoop++;
     this.registerDevice(this.cycle, 0, this.deviceLoop);
+  }
+
+  /**
+   * 退避等待期间提前补一次设备注册（BR-ID-11）：每段等待里每种时机最多一次，同一时刻只有一次在进行；失败后仍按原来的时间与
+   * 间隔继续。没有在等（还没同意、已注册、正在注册）或被限流（deviceRetryHeld）时什么都不做。被 20001 拒收的标识由
+   * DeviceRegistry 拦住，不会再发。
+   */
+  retryDeviceRegistrationEarly(trigger: DeviceRetryTrigger): void {
+    const wait: DeviceRetryWait | null = this.deviceWait;
+    if (wait === null || !this.waitCurrent(wait) || wait.early || wait.used.indexOf(trigger) >= 0
+      || this.effectiveDecision() !== PrivacyDecision.CONSENTED || this.deviceRetryHeld()) {
+      return;
+    }
+    wait.used.push(trigger);
+    wait.early = true;
+    this.attemptDeviceRegistration().then((ok: boolean): void => {
+      if (this.deviceWait !== wait || !this.waitCurrent(wait)) {
+        return;
+      }
+      wait.early = false;
+      if (ok) {
+        this.deviceWait = null;
+        this.deviceLoopCycle = -1;
+      } else if (wait.elapsed) {
+        // 原定时间已到、没有另发：当作那一次的失败，进入下一档。
+        this.waitForDeviceRetry(wait.cycle, wait.retries + 1, wait.loop);
+      }
+    });
+  }
+
+  private waitCurrent(wait: DeviceRetryWait): boolean {
+    return wait.cycle === this.cycle && wait.loop === this.deviceLoop;
+  }
+
+  /** 开始一段退避等待；到点时提前补的那次还没结果就不另发，等它的结果。 */
+  private waitForDeviceRetry(cycle: number, retries: number, loop: number): void {
+    const wait: DeviceRetryWait = new DeviceRetryWait(cycle, retries, loop);
+    this.deviceWait = wait;
+    this.onDeviceRetryWait();
+    this.retryScheduler.schedule(PrivacyGate.retryDelay(retries), () => {
+      if (this.deviceWait !== wait) {
+        return;
+      }
+      if (wait.early) {
+        wait.elapsed = true;
+        return;
+      }
+      this.deviceWait = null;
+      this.registerDevice(cycle, retries + 1, loop);
+    });
+  }
+
+  /** 执行一次异步的设备注册；抛错按失败。 */
+  private attemptDeviceRegistration(): Promise<boolean> {
+    const registration: (() => Promise<boolean>) | null = this.deviceRegistration;
+    if (registration === null) {
+      return Promise.resolve(false);
+    }
+    try {
+      return registration().catch((): boolean => false);
+    } catch (e) {
+      return Promise.resolve(false);
+    }
   }
 
   /**
@@ -599,16 +694,9 @@ export class PrivacyGate {
       }
       return;
     }
-    const registration: (() => Promise<boolean>) | null = this.deviceRegistration;
-    if (registration !== null) {
+    if (this.deviceRegistration !== null) {
       this.deviceLoopCycle = cycle;
-      let attempt: Promise<boolean>;
-      try {
-        attempt = registration();
-      } catch (e) {
-        attempt = Promise.resolve(false);
-      }
-      attempt.catch((): boolean => false).then((ok: boolean): void => {
+      this.attemptDeviceRegistration().then((ok: boolean): void => {
         if (cycle !== this.cycle || loop !== this.deviceLoop) {
           // 撤回后（新周期）或已重新开始：这一轮结束，不再重试。
           return;
@@ -617,9 +705,7 @@ export class PrivacyGate {
           this.deviceLoopCycle = -1;
           return;
         }
-        this.retryScheduler.schedule(PrivacyGate.retryDelay(retries), () => {
-          this.registerDevice(cycle, retries + 1, loop);
-        });
+        this.waitForDeviceRetry(cycle, retries, loop);
       });
       return;
     }

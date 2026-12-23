@@ -221,6 +221,12 @@ export class ApiClientDeps {
    * 10006 的统一落点据此核对发起后用户没有再导航。缺省空串：统一落点按「不能证明没导航过」不打开。
    */
   navigationMark: () => string = () => '';
+  /**
+   * 用户点了登录 / 获取验证码（ApiClient.LOGIN_OPERATIONS），但设备还没注册成功、请求没有发出（device_not_ready）：App 据此提前补一次
+   * 设备注册（BR-ID-11）。缺省不处理。
+   */
+  loginDeviceMissing: () => void = () => {
+  };
 
   constructor(transport: HttpTransport, context: NetworkContext, identity: ApiAppIdentity, tokens: SessionTokens,
     update: UpdatePort) {
@@ -1146,6 +1152,9 @@ export class ApiClient {
   static readonly STREAM_PROTOCOL: string = 'stream_protocol';
   /** 非流响应正文的读取上限（统一外壳很小；超出按没有统一外壳）。 */
   static readonly STREAM_ENVELOPE_MAX_BYTES: number = 1048576;
+  /** 登录与获取验证码用到的操作。 */
+  static readonly LOGIN_OPERATIONS: string[] = ['sendSmsCode', 'createOauthAttempt', 'loginBySms', 'loginByWechat',
+    'loginByApple', 'loginByHuawei', 'loginOneTap'];
 
   /** 一次流式尝试（首发或重放）。返回 null = 已成为流（之后经 outlet 交付）；否则为外壳 / 失败 / 本地拒绝的结果。 */
   private async runStream(attempt: Attempt, outlet: StreamOutlet, replays: number): Promise<ApiResult | null> {
@@ -2280,6 +2289,9 @@ export class ApiClient {
     }
     let prepared: Prepared = this.prepare(op, request, null);
     if (prepared.rejected !== null) {
+      if (prepared.rejected === LocalRejectReason.DEVICE_NOT_READY && ApiClient.LOGIN_OPERATIONS.indexOf(op.operationId) >= 0) {
+        this.deps.loginDeviceMissing();
+      }
       return ApiResult.rejected(prepared.rejected);
     }
     const key: string | null = prepared.key;

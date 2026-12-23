@@ -90,7 +90,7 @@
   `tbaccount34692017`。**现在两项都是空的**：生成器归契约线，与鸿蒙 AppKey 同单登（D10-3742 Q6 / Q7）；appKey 默认用凑狸鸿蒙百川应用自己的。
   带包产物的声明由 `tools/ci/hm17/check_module_surface.py`（M1-M5）核：不带 `--sdk` 时不得出现这些声明，带 `--sdk` 时依赖里恰好一项 `alibc`。
 - **权限**：SDK 的模块声明自带 `ohos.permission.INTERNET`、`GET_NETWORK_INFO`、`GET_WIFI_INFO`（HAR `src/main/module.json`:1 的 requestPermissions），
-  装进来就整个应用都有，不能像安卓那样移除。本仓库 `entry/src/main/module.json5` 只声明 INTERNET、VIBRATE；两项网络 / WiFi 权限登
+  装进来就整个应用都有，不能像安卓那样移除。本仓库 `entry/src/main/module.json5` 只声明 INTERNET、GET_NETWORK_INFO（BR-ID-11 网络恢复补注册）、VIBRATE；两项网络 / WiFi 权限登
   `specs/system-permissions` 走 FU-HM-BAICHUAN-PERMISSIONS-SPEC（Q12）。OAID 权限不加。
 - **安全图片**：官方要求放在资源 `media` 下、固定文件名（BC:121845:64、:92）。**不进仓库**，构建时注入：放在 SDK 目录（环境变量
   `COULI_BAICHUAN_HM_DIR`）的 `resources/base/media/` 下；插件只在它存在、且其摘要在同目录仓库外清单 `MANIFEST.sha256` 里核对通过时，把

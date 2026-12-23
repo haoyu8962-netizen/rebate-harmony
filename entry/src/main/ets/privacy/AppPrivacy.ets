@@ -3,11 +3,12 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   AppConfig, CleanReport, FirstConsent, LegalVersions, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
   PrivacyGate, PrivacyGateState, PrivacyInitSteps, PrivacyPromptCover, PrivacyPromptStage, RouteDestination,
-  WithdrawalCleanupRun
+  WithdrawalCleanupRun, DeviceRetryTrigger
 } from 'core';
 import { BundledLegal } from './BundledLegal';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppNetwork } from '../network/AppNetwork';
+import { NetworkRecoveryMonitor } from '../network/NetworkRecoveryMonitor';
 import { AppRouting } from '../routing/AppRouting';
 import { ShellState } from '../shell/ShellState';
 import { AppUpdate } from '../update/AppUpdate';
@@ -142,7 +143,16 @@ export class AppPrivacy {
     cleanup.onFailed = (_report: CleanReport): void => {
       AppPrivacy.withdrawCleanupFailed();
     };
+    // 网络恢复时提前补一次设备注册（BR-ID-11）：第一次注册失败、开始等退避时才监听，撤回同意时停止。
+    const network: NetworkRecoveryMonitor = new NetworkRecoveryMonitor(
+      (): void => gate.retryDeviceRegistrationEarly(DeviceRetryTrigger.NETWORK_RECOVERED));
+    gate.deviceRetryHeld = (): boolean => AppNetwork.deviceRateLimited();
+    gate.onDeviceRetryWait = (): void => network.start();
     gate.withdrawalCleanup = (): void => {
+      // 重新同意之后补跑旧清理时不停：监听属于新的同意周期。
+      if (gate.state().decision !== PrivacyDecision.CONSENTED) {
+        network.stop();
+      }
       cleanup.run();
     };
     gate.registerSdkInitSteps();
@@ -186,6 +196,11 @@ export class AppPrivacy {
     if (gate !== null) {
       gate.restartDeviceRegistration(immediate);
     }
+  }
+
+  /** 退避等待期间提前补一次设备注册（BR-ID-11）。 */
+  retryDeviceRegistrationEarly(trigger: DeviceRetryTrigger): void {
+    this.gate?.retryDeviceRegistrationEarly(trigger);
   }
 
   /** 回前台：上次撤回同意的清理没确认完成（如埋点队列删除失败）就再跑一次（R1-06）。 */
