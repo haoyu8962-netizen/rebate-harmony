@@ -1144,7 +1144,7 @@ export class ApiClient {
   static readonly STREAM_PROTOCOL: string = 'stream_protocol';
   /** 非流响应正文的读取上限（统一外壳很小；超出按没有统一外壳）。 */
   static readonly STREAM_ENVELOPE_MAX_BYTES: number = 1048576;
-  /** 只由用户点登录、获取验证码发起的操作。 */
+  /** 登录与获取验证码用到的操作。 */
   static readonly LOGIN_OPERATIONS: string[] = ['sendSmsCode', 'createOauthAttempt', 'loginBySms', 'loginByWechat',
     'loginByApple', 'loginByHuawei', 'loginOneTap'];
 

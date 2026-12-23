@@ -83,7 +83,7 @@ export default function deviceEarlyRetryTest() {
       const offline: number = w.sent();
 
       w.rr.rig.server.handler = (_r: TransportRequest): Promise<TransportResponse> => Promise.resolve(registered('dev-1'));
-      const network: NetworkRecovery = new NetworkRecovery(NetworkRecovery.NONE,
+      const network: NetworkRecovery = new NetworkRecovery(NetworkRecovery.NONE, false,
         (): void => w.gate.retryDeviceRegistrationEarly(DeviceRetryTrigger.NETWORK_RECOVERED));
       network.available(100);
       await flush();
@@ -120,10 +120,16 @@ export default function deviceEarlyRetryTest() {
 
     it('failed_early_retry_keeps_the_original_schedule', 0, async () => {
       const g: GateRig = new GateRig();
+      let waits: number = 0;
+      g.gate.onDeviceRetryWait = (): void => {
+        waits++;
+      };
       await g.offlineFirstLaunch();
+      expect(waits).assertEqual(1);
       g.gate.retryDeviceRegistrationEarly(DeviceRetryTrigger.LOGIN_TAP);
       await g.answer(false);
       expect(g.delays()).assertEqual('[1000]');
+      expect(waits).assertEqual(1);
 
       g.scheduler.runNext();
       expect(g.attempts.length).assertEqual(3);
@@ -254,7 +260,7 @@ export default function deviceEarlyRetryTest() {
 
     it('only_a_change_from_offline_to_online_counts_as_recovery', 0, () => {
       let recovered: number = 0;
-      const network: NetworkRecovery = new NetworkRecovery(100, (): void => {
+      const network: NetworkRecovery = new NetworkRecovery(100, true, (): void => {
         recovered++;
       });
       network.available(100);
@@ -266,6 +272,17 @@ export default function deviceEarlyRetryTest() {
       network.lost(101);
       network.available(102);
       expect(recovered).assertEqual(1);
+      // 连上了但还上不了网 → 认证完成。
+      network.capabilities(102, false);
+      expect(recovered).assertEqual(1);
+      network.capabilities(101, true);
+      expect(recovered).assertEqual(1);
+      network.capabilities(102, true);
+      network.capabilities(102, true);
+      expect(recovered).assertEqual(2);
+      network.offline();
+      network.available(102);
+      expect(recovered).assertEqual(3);
     });
   });
 }

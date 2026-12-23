@@ -1,9 +1,9 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AppConfig, CleanReport, DeviceRetryTrigger, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
+  AppConfig, CleanReport, GuardDecision, GuardDecisionKind, parsePrivacyState, PreferencesPrivacyStore, PrivacyDecision,
   PrivacyGate, PrivacyGateState, PrivacyInitSteps, PrivacyPromptCover, PrivacyPromptStage, RouteDestination,
-  WithdrawalCleanupRun
+  WithdrawalCleanupRun, DeviceRetryTrigger
 } from 'core';
 import { AppClientCore } from '../clientcore/AppClientCore';
 import { AppNetwork } from '../network/AppNetwork';
@@ -145,7 +145,13 @@ export class AppPrivacy {
     cleanup.onFailed = (_report: CleanReport): void => {
       AppPrivacy.withdrawCleanupFailed();
     };
+    // 网络恢复时提前补一次设备注册（BR-ID-11）：第一次注册失败、开始等退避时才监听，撤回同意时停止。
+    const network: NetworkRecoveryMonitor = new NetworkRecoveryMonitor(
+      (): void => gate.retryDeviceRegistrationEarly(DeviceRetryTrigger.NETWORK_RECOVERED));
+    gate.deviceRetryHeld = (): boolean => AppNetwork.deviceRateLimited();
+    gate.onDeviceRetryWait = (): void => network.start();
     gate.withdrawalCleanup = (): void => {
+      network.stop();
       cleanup.run();
     };
     gate.registerSdkInitSteps();
@@ -155,13 +161,7 @@ export class AppPrivacy {
     gate.registerInitStep(PrivacyInitSteps.PUSH, (): void => AppPrivacy.pushStart());
     gate.registerInitStep(PrivacyInitSteps.UNION, (): void => AppTrade.shared.initializeUnionSdk());
     // 设备注册（APP-03b）：DeviceRegistry.register 是异步的，PrivacyGate 按 1s、2s、4s…上限 60s 退避重试到成功。
-    // 网络恢复时提前补一次（BR-ID-11）；同意之后第一次注册时才开始监听。
-    const network: NetworkRecoveryMonitor = new NetworkRecoveryMonitor();
-    gate.deviceRetryHeld = (): boolean => AppNetwork.deviceRateLimited();
-    gate.registerDeviceRegistration((): Promise<boolean> => {
-      network.start((): void => gate.retryDeviceRegistrationEarly(DeviceRetryTrigger.NETWORK_RECOVERED));
-      return AppNetwork.registerDevice();
-    });
+    gate.registerDeviceRegistration((): Promise<boolean> => AppNetwork.registerDevice());
     return gate;
   }
 

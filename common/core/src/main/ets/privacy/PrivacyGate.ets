@@ -193,6 +193,9 @@ export class PrivacyGate {
   private deviceWait: DeviceRetryWait | null = null;
   /** 现在不能提前补（服务端 42901 限流）：照原退避等。App 接 DeviceRegistry.rateLimited。 */
   deviceRetryHeld: () => boolean = () => false;
+  /** 开始一段退避等待（只在同意之后）：App 据此开始监听网络恢复，撤回同意的清理里停止。 */
+  onDeviceRetryWait: () => void = () => {
+  };
   /** 同意周期：撤回时 +1，作废上一周期排队的重试；onConsented 每周期只跑一次。 */
   private cycle: number = 0;
   private initializedCycle: number = -1;
@@ -583,6 +586,7 @@ export class PrivacyGate {
   private waitForDeviceRetry(cycle: number, retries: number, loop: number): void {
     const wait: DeviceRetryWait = new DeviceRetryWait(cycle, retries, loop);
     this.deviceWait = wait;
+    this.onDeviceRetryWait();
     this.retryScheduler.schedule(PrivacyGate.retryDelay(retries), () => {
       if (this.deviceWait !== wait) {
         return;

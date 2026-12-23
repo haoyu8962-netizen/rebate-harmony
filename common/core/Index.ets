@@ -18,8 +18,9 @@ export {
 export { EnvironmentSwitchGate } from './src/main/ets/config/EnvironmentSwitchGate';
 export {
   PrivacyDecision, PrivacyPromptStage, parsePrivacyDecision, PrivacyGateState, PrivacyStore, MemoryPrivacyStore,
-  RetryScheduler, TimerRetryScheduler, PrivacyInitSteps, PrivacyGate, DeviceRetryTrigger
+  RetryScheduler, TimerRetryScheduler, PrivacyInitSteps, PrivacyGate
 } from './src/main/ets/privacy/PrivacyGate';
+export { DeviceRetryTrigger } from './src/main/ets/privacy/PrivacyGate';
 export { PrivacyStoreKeys, PreferencesPrivacyStore } from './src/main/ets/privacy/PreferencesPrivacyStore';
 export { PrivacyWithdrawalCleaners, PlaceholderCleaner, WithdrawalCleanupRun } from './src/main/ets/privacy/PrivacyWithdrawal';
 export { PrivacyPromptCover } from './src/main/ets/privacy/PrivacyPromptCover';
