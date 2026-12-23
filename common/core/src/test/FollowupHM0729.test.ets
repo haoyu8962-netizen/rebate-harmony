@@ -441,7 +441,9 @@ export default function followupHM0729Test(): void {
         const recovered: CodeSubmitResult | null = await p.input('789012');
         same('单次失败后可恢复', recovered?.outcome.stateRaw, LoginOutcome.LOGGED_IN);
         same('恢复请求使用新内容', p.body(SMS, 1)['code'], '789012');
-        same('已消费的码不重放', p.body(SMS, 1)['invite_code'], undefined);
+        // BR-INV-04 细则（负责人 2026-12-23）：错码时服务端没建号，邀请码放回，下一次照常带上。
+        same('错码后再登录仍带邀请码', p.body(SMS, 1)['invite_code'], INVITE);
+        same('登录成功后不再保留', p.pending.peek(), null);
         same('只有两次真实登录', p.calls(SMS).length, 2);
       });
     }
@@ -502,7 +504,7 @@ export default function followupHM0729Test(): void {
       same('新请求是新输入内容', p.body(SMS, 1)['code'], '987654');
     });
 
-    it('R2_repeated_failure_never_replays_or_reuses_invite', 0, async (): Promise<void> => {
+    it('R2_repeated_wrong_code_never_replays_and_keeps_invite', 0, async (): Promise<void> => {
       const p: RacePage = new RacePage();
       p.failureMode = 2;
       p.seedInvite();
@@ -514,7 +516,8 @@ export default function followupHM0729Test(): void {
       same('恢复输入后再次失败', second?.outcome.stateRaw, 'code_error');
       same('每次用户输入只请求一次', p.calls(SMS).length, 2);
       same('第二次采用新输入', p.body(SMS, 1)['code'], '654321');
-      same('第二次不重用邀请码', p.body(SMS, 1)['invite_code'], undefined);
+      same('第二次仍带邀请码', p.body(SMS, 1)['invite_code'], INVITE);
+      same('再次错码后邀请码还在', p.pending.peek(), INVITE);
       same('失败后本次格子为空', p.page.code.code, '');
     });
 

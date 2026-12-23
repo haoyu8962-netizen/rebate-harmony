@@ -1,5 +1,5 @@
 import { LastLoginMethodStore } from './LastLoginMethod';
-import { PendingInviteCode } from '../invite/PendingInviteCode';
+import { PendingInviteCode, TakenInvite } from '../invite/PendingInviteCode';
 import { ApiClient, ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
 import { ErrorEffect } from '../network/ErrorActionMapper';
 import { LocalRejectReason, SessionScope } from '../network/NetworkPolicy';
@@ -74,11 +74,14 @@ export class AttemptTicket {
  */
 export class WriteObserver {
   written: boolean = false;
+  /** 这次调用从头到尾有没有写出过：重签、重放前被拦下时 written 变回 false，但前面那次服务端可能已经受理。 */
+  everWritten: boolean = false;
 
   static attach(request: ApiRequest): WriteObserver {
     const observer: WriteObserver = new WriteObserver();
     request.onAdmit = (admitted: boolean): void => {
       observer.written = admitted;
+      observer.everWritten = observer.everWritten || admitted;
     };
     return observer;
   }
@@ -344,6 +347,11 @@ export class LoginService {
       return true;
     }
     return result.localRejectReason === LocalRejectReason.DEVICE_NOT_READY;
+  }
+
+  /** 请求在本机就被拦下，从没写出过：服务端没收到，取走的待绑定码可以放回（BR-INV-04）。 */
+  static neverSent(result: ApiResult, observer: WriteObserver): boolean {
+    return result.outcome === ApiOutcome.LOCAL_REJECT && !observer.everWritten;
   }
 
   /** 宿主配置后才有登录来源的补填页。购买场景直接继续既有待办。 */
@@ -782,15 +790,16 @@ export class LoginService {
     body['consent_at'] = new Date(consentAtMillis).toISOString();
     // 本地校验与 BUSY 均通过后才取走；结果回来不再清容器，避免误删请求在途时新到的码（G18）。
     const pending: PendingInviteCode | null = this.pendingInvite;
-    const invite: string | null = restricted || pending === null ? null : pending.consumeForRequest();
-    if (invite !== null) {
-      body['invite_code'] = invite;
+    const invite: TakenInvite | null = restricted || pending === null ? null : pending.takeForRequest();
+    if (invite !== null && invite.code !== null) {
+      body['invite_code'] = invite.code;
     }
     this.appendPreference(body);
     const request: ApiRequest = new ApiRequest(LoginErrorMapper.LOGIN_BY_SMS, {}, '', JSON.stringify(body));
     // R1-01：归属守卫。作废后 ApiClient 在保存令牌之前就结束这次调用（cancelled），旧响应不保存会话。
     const owner: () => boolean = this.ownerFor(issued);
     request.owner = owner;
+    const written: WriteObserver = WriteObserver.attach(request);
     this.loggingIn = true;
     const methodStore: LastLoginMethodStore | null = this.lastLoginMethod;
     const methodRevision: number = methodStore?.revision ?? -1;
@@ -818,6 +827,10 @@ export class LoginService {
       }
       return outcome;
     }
+    if (pending !== null && invite !== null
+      && (LoginService.neverSent(result, written) || LoginService.codeRefused(result))) {
+      pending.putBack(invite);
+    }
     if (issued !== this.serial) {
       return new LoginOutcome(LoginOutcome.STALE);
     }
@@ -831,6 +844,11 @@ export class LoginService {
         result.trace6);
     }
     return this.transportFailure(result);
+  }
+
+  /** 验证码错误或过期（20002 / 20003）：服务端在建号之前就退回，没有建号也没有绑定。其余错误不能这样断定。 */
+  private static codeRefused(result: ApiResult): boolean {
+    return result.outcome === ApiOutcome.BUSINESS_ERROR && (result.code === 20002 || result.code === 20003);
   }
 
   /** 发码成功响应的 expires_in_sec（契约 SendSmsCodeData，BR-ID-05：300）；缺失或不合法按 300。 */
