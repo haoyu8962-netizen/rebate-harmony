@@ -161,6 +161,7 @@ import phoneChangeB120bTest from './PhoneChangeB120b.test';
 import homeEntryObjectFieldsTest from './HomeEntryObjectFields.test';
 import homeEntryBadgeExpiryTest from './HomeEntryBadgeExpiry.test';
 import payoutSave50301Test from './PayoutSave50301.test';
+import deviceEarlyRetryTest from './DeviceEarlyRetry.test';
 import bridgeOriginsKeysTest from './BridgeOriginsKeys.test';
 import bridgeOriginsRulesTest from './BridgeOriginsRules.test';
 import bridgeOriginsLiteralsTest from './BridgeOriginsLiterals.test';
@@ -175,7 +176,6 @@ import baichuanWantTest from './BaichuanWant.test';
 import sdkBaichuanAdapterR1Test from './SdkBaichuanAdapterR1.test';
 import sdkBaichuanAdapterR2Test from './SdkBaichuanAdapterR2.test';
 import sdkBaichuanAdapterR3Test from './SdkBaichuanAdapterR3.test';
-import deviceEarlyRetryTest from './DeviceEarlyRetry.test';
 
 export default function testsuite() {
   // APP-10b R1-04：向量接线的脚本端口与帧数据只在测试源码集，登记用例前注入生产的接线入口。
@@ -364,6 +364,8 @@ export default function testsuite() {
   homeEntryBadgeExpiryTest();
   // FU-HM-PAYOUT-50301（#24 只加；D10-2781 ④）：收款账号保存 50301 取 error.50301.bank_vendor，字典没有时回落 error.50001 + trace6。
   payoutSave50301Test();
+  // BR-ID-11（2026-12-23）：退避等待期间网络恢复 / 点登录提前补一次设备注册
+  deviceEarlyRetryTest();
   // FU-HM-BRIDGE-ORIGINS-VERIFY（#24 只加；D10-3507 / D10-3512）：bridge_origins 验签之后的规则（端口打桩）、v / version 字面量、
   // P1363→DER 与 base64url、公钥表与 release 表不含非 prod kid、ConfigStore 上次可用白名单、生产验签闭包。
   bridgeOriginsKeysTest();
@@ -385,6 +387,4 @@ export default function testsuite() {
   sdkBaichuanAdapterR2Test();
   // HM-17 许可作废口径（#24 只加；D10-3946）：等待期间进过后台第一轮 ABANDONED、第二轮 INTERRUPTED；页面离开之后的 alive 复核（安卓 r3 R3-1）
   sdkBaichuanAdapterR3Test();
-  // BR-ID-11（2026-12-23）：退避等待期间网络恢复 / 点登录提前补一次设备注册
-  deviceEarlyRetryTest();
 }
