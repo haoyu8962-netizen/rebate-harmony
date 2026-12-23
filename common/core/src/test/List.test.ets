@@ -166,6 +166,7 @@ import followupHM0726Test from './FollowupHM0726.test';
 import pendingInviteHM13cTest from './PendingInviteHM13c.test';
 import pendingInviteHM13dTest from './PendingInviteHM13d.test';
 import loginCleanupRecoveryTest from './LoginCleanupRecovery.test';
+import inviteKeptOnFailedLoginTest from './InviteKeptOnFailedLogin.test';
 import loginHM13aTest from './LoginHM13a.test';
 import quickLoginHM14aTest from './QuickLoginHM14a.test';
 import ctaKeyDetailTest from './CtaKeyDetail.test';
@@ -349,6 +350,7 @@ export default function testsuite() {
   pendingInviteHM13cTest();
   pendingInviteHM13dTest();
   loginCleanupRecoveryTest();
+  inviteKeptOnFailedLoginTest();
   loginHM13aTest();
   quickLoginHM14aTest();
   clientCoreBridgeDisabledTest();

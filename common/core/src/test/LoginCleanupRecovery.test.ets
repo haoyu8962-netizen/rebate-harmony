@@ -101,7 +101,7 @@ class Recovery {
       this.gate.resumeAfterCleanup();
     };
     this.gate.withdrawalCleanup = (): void => {
-      this.run.run();
+      this.run.runFor(this.gate, this.pending);
     };
     this.gate.retryScheduler = new NeverScheduler();
     this.gate.registerDeviceRegistration((): Promise<boolean> => {
@@ -252,6 +252,74 @@ export default function loginCleanupRecoveryTest() {
       expect(r.fx.rig.server.count(SMS_CODES)).assertEqual(0);
       expect((await r.fx.service.sendCode(PHONE)).stateRaw).assertEqual('code_sent');
       expect(r.fx.rig.server.count(SMS_CODES)).assertEqual(1);
+    });
+
+    it('sms_login_blocked_by_the_cleanup_keeps_the_invite_for_the_next_try', 0, async () => {
+      const r: Recovery = new Recovery();
+      await flush();
+      r.cleaner.broken = true;
+      r.withdraw();
+      await flush();
+      r.agree();
+      await flush();
+      expect(r.pending.set('K7M2QX')).assertTrue();
+      r.cleaner.broken = false;
+      // 这次被没做完的清理拦下：补做清理会同步清空容器，请求取走的码仍要放回。
+      expect((await r.fx.service.login(PHONE, '123456', CONSENT_AT, '', false)).textKey).assertEqual('error.50001');
+      await flush();
+      expect(r.fx.rig.server.count('/v1/auth/login/sms')).assertEqual(0);
+      expect(r.pending.peek()).assertEqual('K7M2QX');
+      await r.fx.service.login(PHONE, '123456', CONSENT_AT, '', false);
+      const body: Record<string, Object> =
+        JSON.parse(r.fx.rig.server.last('/v1/auth/login/sms').body ?? '{}') as Record<string, Object>;
+      expect(body['invite_code'] as string).assertEqual('K7M2QX');
+    });
+
+    it('foreground_cleanup_keeps_the_invite_confirmed_after_consenting_again', 0, async () => {
+      const r: Recovery = new Recovery();
+      await flush();
+      r.cleaner.broken = true;
+      expect(r.pending.set('K7M2QX')).assertTrue();
+      r.withdraw();
+      expect(r.pending.peek()).assertNull();
+      await flush();
+      r.agree();
+      await flush();
+      expect(r.pending.set('K7M2QX')).assertTrue();
+      // 回前台（AppPrivacy.retryWithdrawalCleanup）：补清理还是失败、之后成功，码都在。
+      expect(r.gate.retryPendingWithdrawalCleanup()).assertTrue();
+      await flush();
+      expect(r.gate.credentialsReadable()).assertFalse();
+      expect(r.pending.peek()).assertEqual('K7M2QX');
+      r.cleaner.broken = false;
+      expect(r.gate.retryPendingWithdrawalCleanup()).assertTrue();
+      await flush();
+      expect(r.gate.credentialsReadable()).assertTrue();
+      expect(r.pending.peek()).assertEqual('K7M2QX');
+      // 再次撤回：照常清掉。
+      r.withdraw();
+      expect(r.pending.peek()).assertNull();
+    });
+
+    it('cleanup_started_by_the_late_save_keeps_the_invite_confirmed_after_consenting_again', 0, async () => {
+      const r: Recovery = new Recovery();
+      await flush();
+      r.store.intentBroken = true;
+      r.cleaner.broken = true;
+      r.withdraw();
+      await flush();
+      r.agree();
+      await flush();
+      expect(r.pending.set('K7M2QX')).assertTrue();
+      r.store.intentBroken = false;
+      r.cleaner.broken = false;
+      const calls: number = r.cleaner.calls;
+      // 读凭据时补写成功，PrivacyGate 自己又发起一次清理。
+      expect(r.gate.credentialsReadable()).assertFalse();
+      expect(r.cleaner.calls).assertEqual(calls + 1);
+      await flush();
+      expect(r.gate.credentialsReadable()).assertTrue();
+      expect(r.pending.peek()).assertEqual('K7M2QX');
     });
 
     it('overlapping_cleanups_finish_only_after_the_last_one', 0, async () => {

@@ -1,3 +1,5 @@
+import { PendingInviteCode } from '../invite/PendingInviteCode';
+import { PrivacyDecision, PrivacyGate } from './PrivacyGate';
 import { CleanReport, LocalDataCleaner, LocalDataCleanerRegistry } from '../config/LocalDataCleaner';
 
 /**
@@ -79,7 +81,21 @@ export class WithdrawalCleanupRun {
     this.registry = registry;
   }
 
-  /** PrivacyGate.withdrawalCleanup：发起一次清理（清理前第一步同步执行完才返回）。 */
+  /**
+   * PrivacyGate.withdrawalCleanup 的实现。重新同意之后补跑旧清理时（回前台、登录被拦、撤回写入补上都会发起），此刻的待绑定邀请码
+   * 是用户重新同意之后才确认的，不随这次清理丢掉；撤回当时决定已不是同意，照常清空。
+   */
+  runFor(gate: PrivacyGate, pending: PendingInviteCode): void {
+    if (gate.state().decision !== PrivacyDecision.CONSENTED) {
+      this.run();
+      return;
+    }
+    pending.keepDuring((): void => {
+      this.run();
+    });
+  }
+
+  /** 发起一次清理（清理前第一步同步执行完才返回）。 */
   run(): Promise<CleanReport> {
     const interactive: boolean = this.interactiveNext;
     this.interactiveNext = false;
