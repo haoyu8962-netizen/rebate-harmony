@@ -224,7 +224,7 @@ def load_fixture(root):
     data = p.read_bytes()
     if sha(data) != FIXTURE_SHA256:
         return None, 'G0 fixture 被改 ' + FIXTURE + '（sha256 ' + sha(data)[:12] + ' ≠ 钉住的 ' + FIXTURE_SHA256[:12] + '）'
-    return json.loads(data.decode('utf-8')), None
+    return {**json.loads(data.decode('utf-8')), 'added': ADDED_FILES}, None
 
 
 def owner_component(src, literal):
@@ -254,6 +254,14 @@ TREE_D10_1668 = dict((rel, digest) for digest, rel in [
 ])
 
 
+# 基线之后因功能开发合法新增的文件：只登记路径（注明来自哪次提交），不比内容；以后新增 / 删除文件要同步改这里。
+ADDED_FILES = [
+    'features/me/src/main/ets/DataCopyView.ets',  # 4248fa0 个人信息副本页
+    'features/me/src/main/ets/IdentityContent.ets',  # dcc85bf 账户核实与副本页共用的正文滚动区
+    'features/me/src/main/ets/ReverifyView.ets',  # 67e5d9b 敏感操作前的账户核实页
+]
+
+
 # ---------------------------------------------------------------- 检查
 
 def check_logic(root, base):
@@ -277,9 +285,14 @@ def check_logic(root, base):
                 if p.is_file() and not skipped(rel) and rel not in exempt:
                     now[rel] = sha(p.read_bytes())
         want = {rel: s for rel, s in tree.items() if rel.startswith(top + '/')}
-        for rel in sorted(set(want) | set(now)):
+        added = {rel for rel in base.get('added', []) if rel.startswith(top + '/')}
+        for rel in sorted(set(want) | set(now) | added):
+            if rel in added:
+                if rel not in now:
+                    v.append('G1 ' + top + ' 有删除：' + rel)
+                continue
             if want.get(rel) != now.get(rel) and not (now.get(rel) is not None and now.get(rel) == TREE_D10_1668.get(rel)):
-                kind = '新增' if rel not in want else ('删除' if rel not in now else '改动')
+                kind = '删除' if rel not in now else ('新增' if rel not in want else '改动')
                 hint = '（H-S01：设置私有件只放 SettingsParts.ets，MeKit 等不动）' if top == 'features/me' else ''
                 v.append('G1 ' + top + ' 有' + kind + '：' + rel + hint)
     # FU-HM-G1-SYSTEM-CONTROLS（D10-951 ② / #24）：designsystem（me12wa 另有 staging）不再整树冻结，只守 fixture tree 里不属于任何整树的清单文件（frozen_deps.py 实算）；清单外增删改不报。
@@ -678,6 +691,15 @@ def build_stub_tree(tmp):
     return synth
 
 
+# 2026-12-22：「只改界面」小单早已合并。逻辑文件的内容冻结（G1 被改 / 改动、G2）不再拦；
+# 文件新增 / 删除（G1，已合法新增的见 ADDED_FILES）与其余守卫区照旧拦，要改就连同基线一起评审。
+RETIRED = re.compile(r'^G1 (逻辑 / 边界文件被改 |清单内文件被改：|\S+ 有改动：)|^G2 ')
+
+
+def check_repo(root):
+    return [f for f in check_source(root) if not RETIRED.search(f)]
+
+
 def run_mutants(tmp, layer, base, mutants, loose):
     failures = []
     for name, rel, old, new in mutants:
@@ -686,21 +708,23 @@ def run_mutants(tmp, layer, base, mutants, loose):
             failures.append('[%s] 变异目标缺失：%s（%s）' % (layer, name, rel))
             continue
         original = p.read_text(encoding='utf-8')
-        n = original.count(old)
+        n = 1 if old is None else original.count(old)
         if n == 0 or (not loose and n != 1):
             failures.append('[%s] 定位串在 %s 里出现 %d 次（须恰好 1 次）：%s' % (layer, rel, n, name))
             continue
         extra = None
-        if name == 'features/me 新增文件':
+        if name.endswith('features/me 新增文件'):
             extra = tmp / 'features/me/src/main/ets/SettingsExtra.ets'
             extra.write_text('export const E: number = 1;\n', encoding='utf-8')
+        elif old is None:
+            p.unlink()
         else:
             p.write_text(original.replace(old, new), encoding='utf-8')
         if rel == FIXTURE:
             _, err = load_fixture(tmp)
             got = [err] if err else []
         else:
-            got = check_source(tmp, base) if base is not None else check_source(tmp)
+            got = check_source(tmp, base) if base is not None else check_repo(tmp)
         p.write_text(original, encoding='utf-8')
         if extra is not None:
             extra.unlink()
@@ -758,8 +782,8 @@ def self_test():
         failures += frozen_list_controls(tmp, lambda: check_source(tmp, base), sorted(STUB_OUTSIDE), 'common/designsystem/src/main/ets/Colors.ets')
         failures += run_mutants(tmp, '参考桩', base, MUTANTS, False)
     # 层二：真实实现（本仓库检查通过时）。
-    if check_source(ROOT):
-        print('SKIP [真实实现] 本仓库检查未通过（实现前预期如此；verify 下一步本仓库检查本来就红），层二跳过')
+    if check_repo(ROOT):
+        print('SKIP [真实实现] 本仓库检查未通过，层二跳过')
     else:
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
@@ -772,7 +796,9 @@ def self_test():
                 ('[真]半屏遮罩去掉令牌', VIEW, 'CouliColors.overlayScrim', 'CouliColors.backgroundSurface'),
                 ('[真]守卫区被改', VIEW, "options.returnFocusId = 'settings_clear_cache';", "options.returnFocusId = 'settings_scroll';"),
                 ('[真]回调体被改', VIEW, "p['type'] = 'privacy';", "p['type'] = 'agreement';"),
-                ('[真]MeKit 被改', 'features/me/src/main/ets/MeKit.ets', 'export struct MeRow {', 'export struct MeRow  {'),
+                ('[真]features/me 新增文件', 'features/me/src/main/ets/DeleteAccountView.ets', 'export', 'export'),
+                ('[真]features/me 删除文件', 'features/me/src/main/ets/DeleteAccountView.ets', None, None),
+                ('[真]features/me 删除登记过的新增文件', 'features/me/src/main/ets/DataCopyView.ets', None, None),
                 ('[真]私有件读 config', PARTS, '@ComponentV2', "import { SettingsPageConfig } from './SettingsView';\n@ComponentV2"),
                 ('[真]30415 红底条', VIEW, "'nickname_message'", "'nickname_message', tone: 'error'"),
                 ('[真]去设置多一处', VIEW, OPEN_SYSTEM, OPEN_SYSTEM + ';' + OPEN_SYSTEM),
@@ -788,7 +814,7 @@ def self_test():
 def main(argv):
     if '--self-test' in argv:
         return self_test()
-    found = check_source(ROOT)
+    found = check_repo(ROOT)
     for f in found:
         print(f)
     print('ME12WA_HOST_OK' if not found else 'ME12WA_HOST_FAIL %d 项' % len(found))

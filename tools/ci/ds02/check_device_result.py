@@ -76,9 +76,9 @@ LOCKHM_SEG3_FAKE_CASES = [
     's3f_6_verify_payout_with_valid_summary_issues_token',
     's3f_7_verify_other_actions_with_summary_20001_without_ok',
     's3f_8_save_payout_body_must_match_claim_mismatch_10003_not_consumed',
-    's3f_9_save_payout_bank_card_matches_and_withdraw_token_rejected',
+    's3f_9_save_payout_bank_card_matches_and_other_action_token_rejected',
     's3f_10_save_payout_without_token_10003',
-    's3f_11_withdraw_without_token_10003_with_withdraw_token_ok',
+    's3f_11_withdraw_succeeds_without_token_and_step_up_refused',
     's3f_12_get_me_masked_phone_bound_and_unbound',
     's3f_14_save_payout_success_consumes_token_new_key_same_token_10003',
     's3f_13_release_step_up_slot_is_digitless_placeholder_when_account_present',
@@ -295,23 +295,40 @@ def validate(text, set_name='all'):
     expected = expected_names(set_name)
     passed = collections.Counter()
     failed = []
+    unfinished = []
+    running = None
     name = None
     for line in text.splitlines():
         match = re.fullmatch(r'OHOS_REPORT_STATUS: test=(.*)', line.strip())
         if match:
             name = match[1]
         match = re.fullmatch(r'OHOS_REPORT_STATUS_CODE: (-?\d+)', line.strip())
-        if match and name is not None and match[1] != '1':
+        if match and name is not None and match[1] == '1':
+            if running is not None:
+                unfinished.append(running)
+            running = name
+        elif match and name is not None:
+            if running not in (None, name):
+                unfinished.append(running)
+            running = None
             if match[1] == '0':
                 passed[name] += 1
             else:
                 failed.append(name)
             name = None
+    # 开始了却没有结果的用例（中断、崩溃）；末尾只剩 test= 行也算。
+    if running or name:
+        unfinished.append(running or name)
+    if unfinished:
+        raise ValueError(f'entry_test({set_name}) 有用例开始后没有结果: {unfinished}')
     missing = sorted(expected - passed.keys())
     duplicates = sorted(name for name, count in passed.items() if count != 1)
     summaries = re.findall(r'Tests run: (\d+), Failure: (\d+), Error: (\d+), Pass: (\d+)', text)
     if not summaries:
         raise ValueError('entry_test 无汇总')
+    # 一份报告只能是一轮：汇总、结束码各一条，汇总之后不得再有用例记录（正常报告汇总后还有一行 taskconsuming）。
+    if len(summaries) != 1 or 'OHOS_REPORT_STATUS: test=' in text[text.rindex('Tests run: '):]:
+        raise ValueError('entry_test 报告里不止一轮执行结果')
     total, failures, errors, successes = map(int, summaries[-1])
     # 允许以后增补用例，但报告中的通过数必须与逐例记录完全一致。
     if missing or failed or duplicates or failures or errors or total != successes or successes != sum(passed.values()):
@@ -328,8 +345,10 @@ def validate(text, set_name='all'):
         extra = sorted(ran - expected)
         if extra:
             raise ValueError(f'entry_test({set_name}) 跑了本步名单以外的用例（套件过滤失效）: {extra}')
-    if not re.search(r'^OHOS_REPORT_CODE: 0\s*$', text, re.M) or not re.search(r'^TestFinished-ResultCode: 0\s*$', text, re.M):
-        raise ValueError('entry_test 缺成功结束标记')
+    for mark in ('OHOS_REPORT_CODE', 'TestFinished-ResultCode'):
+        codes = re.findall(r'^' + mark + r': *(\S*)\s*$', text, re.M)
+        if codes != ['0']:
+            raise ValueError(f'entry_test 缺成功结束标记（{mark} 应恰好一条且为 0）: {codes}')
     return len(expected)
 
 

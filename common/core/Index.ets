@@ -98,6 +98,8 @@ export { Sha256 } from './src/main/ets/clientcore/Sha256';
 export { FileOps, FileProbe, SystemFileOps, FileSlot } from './src/main/ets/storage/FileSlot';
 // clientcore（APP-03b）：设备标识判定、配置与 LKG、埋点队列、权限申请；设备注册（device）。
 export * from './src/main/ets/clientcore/ClientCore';
+export { ClientUsage } from './src/main/ets/clientcore/ClientUsage';
+export { ShareActivity } from './src/main/ets/share/ShareActivity';
 export { ApiConfigFetcher } from './src/main/ets/clientcore/ApiConfigFetcher';
 export {
   DeviceIdReader, OdidReader, StoredDeviceKind, StoredDevice, DeviceCredentialStore, MemoryDeviceCredentialStore,
@@ -123,6 +125,7 @@ export {
   HuaweiQuickLoginPort, QuickLoginCredential, QuickLoginCredentialKind, QuickLoginFallback, QuickLoginPrefetch,
   UnavailableHuaweiAdapter, UnavailableHuaweiQuickLogin
 } from './src/main/ets/login/HuaweiQuickLoginPort';
+export { HuaweiAccountRules } from './src/main/ets/login/HuaweiAccountRules';
 export { OneTapLoginPort } from './src/main/ets/login/OneTapLoginPort';
 export { LoginFirstScreen, QuickLoginDeps, QuickLoginFlow } from './src/main/ets/login/LoginFirstScreen';
 // login（APP-05b）：第三方登录、绑手机与并号的纯逻辑（向量 specs/oauth-login-vectors.json）与执行器；桥 auth.login 的等待（F-HM-10）。
@@ -138,6 +141,7 @@ export {
   BindOutcome, BindPendingGuide, BindPhoneFields, BindPhoneForm, BindPhoneFormBinding, BindPhoneHost, BindPhoneIdentity, BindPhonePagePermit,
   BindPhoneRecheck, BindPhoneService, BindPhoneTickScheduler, BindPhoneTicker, SystemBindPhoneTickScheduler
 } from './src/main/ets/login/BindPhoneService';
+export { MergeStatus } from './src/main/ets/login/PhoneAccountMerge';
 export { AuthFeedback } from './src/main/ets/login/AuthFeedback';
 export { AuthAnnouncement, BindPhoneAnnouncer } from './src/main/ets/login/BindPhoneAnnouncer';
 export { BridgeLoginWait } from './src/main/ets/login/BridgeLoginWait';
@@ -167,6 +171,8 @@ export {
   LateDecision, LateResponsePolicy, JumpTypes, JumpRun, JumpPlanRunner, LinkJumpEvents, AuthMethodPicker
 } from './src/main/ets/trade/OpenTradeFlow';
 export { TradeJson } from './src/main/ets/trade/TradeJson';
+export { ProductShop, ShopScore } from './src/main/ets/trade/ProductShop';
+export { CodePoints } from './src/main/ets/text/CodePoints';
 export { CardPatch } from './src/main/ets/trade/CardPatch';
 export {
   InstalledState, JumpPorts, LinkJumpSink, PurchaseIdentity, JumpOutcome, TradeJumpExecutor
@@ -187,12 +193,14 @@ export {
 export {
   BaichuanOpenResult, BaichuanAuthResult, BaichuanAdapter, UnavailableBaichuan
 } from './src/main/ets/tradejump/Baichuan';
+export { BaichuanInstruction, BaichuanStepReport } from './src/main/ets/tradejump/BaichuanInstruction';
 // HM-17（TB-APP-AUTH-HM，D10-3742）：百川鸿蒙 SDK 的逻辑层（只经端口和 SDK 打交道）与 EntryAbility 回跳的分流判断。
 export {
   BAICHUAN_CANCEL_TIMEOUT_MILLIS, BAICHUAN_AUTHORIZE_INTERVAL_MILLIS, BaichuanSdkPort, SdkBaichuanDeps, SdkBaichuanAdapter
 } from './src/main/ets/tradejump/SdkBaichuanAdapter';
 export { BaichuanWant } from './src/main/ets/tradejump/BaichuanWant';
 // clipboard（APP-07）：剪贴板识别的纯逻辑（向量 specs/clipboard-vectors.json）与执行层（PasteButton 与页面在 entry / features）。
+export { SearchLookup } from './src/main/ets/clipboard/Clipboard';
 export {
   ClipboardRules, ClipboardText, InviteCodeExtractor, ClipboardSensitive, ClipboardReadDecision, ClipboardReadPolicy,
   ClipboardPromptStamp, ClipboardContext, ClipboardClassification, ClipboardClassifier, ClipboardHashStore,
@@ -243,7 +251,7 @@ export {
   OrderPageRestorer, OrderPageStateKv, OrderPageStateStore, OrderRestoreMarks, OrderRenderTicket, OrderListPage, OrderInputStamp,
   OrderInputModel, OrderInputHandlers, OrderPersistResult, FlushedPageStateKv
 } from './src/main/ets/orders/OrderListController';
-export { OrderListEntries, OrderDetailEntries } from './src/main/ets/orders/OrderEntries';
+export { OrderPageLinks, OrderListEntries, OrderDetailEntries } from './src/main/ets/orders/OrderEntries';
 export { OrderDetailSnapshot, OrderDetailDeps, OrderDetailController } from './src/main/ets/orders/OrderDetailController';
 export { SessionIdentity } from './src/main/ets/session/SessionIdentity';
 export { OrderSessionHub, OrderSessionReconciler, OrderSyncResult, OrderTabCoordinator } from './src/main/ets/orders/OrderSessionHub';
@@ -289,6 +297,8 @@ export {
   RealNameSnapshot, RealNameController, LaborSnapshot, LaborAgreementController
 } from './src/main/ets/wallet/RealNameController';
 export { RealNamePort } from './src/main/ets/wallet/WalletSession';
+export { LaborAgreementPort } from './src/main/ets/wallet/WalletSession';
+export { AgreementText, LaborRemote } from './src/main/ets/wallet/LaborRemote';
 export { RealNameRemote } from './src/main/ets/wallet/RealNameRemote';
 export {
   RecordsPhase, RecordsSnapshot, RecordsDetail, WithdrawRecordsGrouping, WithdrawRecordsController
@@ -352,6 +362,8 @@ export {
 // FU-HM-HOME-ENTRY-OBJECT-FIELDS（D10-2998）：金刚区徽标（契约 $defs/badge）。另起一行导出（本文件只许新增行，me12v G2）。
 export { HomeIconBadge } from './src/main/ets/home/HomeModels';
 export { HomeJsonRead, HomeJson, HomeSectionFilter, HomeAdLabel, HomeSpm } from './src/main/ets/home/HomeJson';
+export { SlotContent, SlotItem, SlotRules } from './src/main/ets/home/OperationSlots';
+export { SlotReader, SlotSnapshot } from './src/main/ets/home/SlotReader';
 export {
   HomeLevel, HomeShanghai, HomeLkgScope, HomeLocalData, NoticeView, NoticeFilter, PopupBlocker, PopupDecision, PopupPolicy,
   HomeActionJson, ExposureTracker, CardErrorDedupe, HomeShowing, HomeSourceStep, HomeSourcePolicy
@@ -394,6 +406,9 @@ export {
   AgentTicketPolicy, AgentSendAction, AgentSendDecision, AgentSendErrorPolicy, AgentStreamErrorView, AgentStreamErrorPolicy,
   AgentDuplicatePolicy, ClientMsgId, AgentConsentPolicy
 } from './src/main/ets/agent/AgentPolicies';
+export { AgentConsentVersion } from './src/main/ets/agent/AgentConsentVersion';
+export { AgentMaterial } from './src/main/ets/agent/AgentMaterial';
+export { AgentClaimDay, AgentClaimView, ClaimCalendar } from './src/main/ets/agent/AgentOrderClaim';
 export { AgentDraftTexts } from './src/main/ets/agent/AgentDraftTexts';
 export { AgentReplyTag } from './src/main/ets/agent/AgentReplyTag';
 export {
@@ -461,3 +476,36 @@ export { PageListeners } from './src/main/ets/ui/PageListeners';
 // LOCK-harmony 段 1（D10-2108）：events v6 诊断字段（bridge_call、sdui_card_error）与 link_jump 结果映射（Q8）。
 export { EventDiagnostics } from './src/main/ets/clientcore/EventDiagnostics';
 export { LinkJumpContractResult } from './src/main/ets/trade/OpenTradeFlow';
+
+// APP-13s / HM-10s：分享页（ProductShare）的纯逻辑——createShare 回包、页面实例幂等键与迟到回包、选图顺序、文案勾选与编辑、预览、交接载荷、
+// 素材图落盘状态。
+export {
+  ShareCopyPart, ShareMaterials, ShareSelection, ShareCopyOption, ShareToggle, ShareCopyState, ShareHandoffPayload, ShareImageKind
+} from './src/main/ets/share/ShareModels';
+export {
+  SharePhase, ShareErrorKind, ShareRequestParams, ShareSnapshot, ProductShareController
+} from './src/main/ets/share/ProductShareController';
+export {
+  ShareImageFetcher, ShareImagePort, ShareImageStatus, ShareImageLoader
+} from './src/main/ets/share/ShareImageLoader';
+export { MeSettingsRemote } from './src/main/ets/me/MeSettingsRemote';
+export { MePrivacyReader } from './src/main/ets/me/MePrivacyReader';
+export { InviteBackfill, InviteOptions } from './src/main/ets/invite/InviteBackfill';
+export { ProductRef, FavoriteEditor, DailyPrice, PriceHistory, PriceHistoryReader } from './src/main/ets/search/ProductExtras';
+export { ProductFeedback, FeedbackQuote } from './src/main/ets/search/ProductFeedback';
+export { PaySubject, PayChannel, PayOrder, PayLaunch, PayProvider } from './src/main/ets/payment/PayOrder';
+export { NativeCashier, CashierDeps, CashierPhase } from './src/main/ets/payment/NativeCashier';
+export { CashierTexts } from './src/main/ets/payment/CashierTexts';
+export { PhotoAsset, PhotoResult, PhotoSummary, PhotoBatchPort, PhotoBatch, SavedPhotos } from './src/main/ets/share/PhotoBatch';
+export { PushMessageReader } from './src/main/ets/push/PushMessageReader';
+export { PublicPhotoUrl } from './src/main/ets/share/PublicPhotoUrl';
+
+export { Reverify } from './src/main/ets/me/Reverify';
+export { DataCopies, DataCopyItem, DataCopySaver } from './src/main/ets/me/DataCopies';
+export { LinkLanding } from './src/main/ets/share/LinkLanding';
+export { H5Screen } from './src/main/ets/bridge/H5Screen';
+export { H5Route } from './src/main/ets/bridge/H5Route';
+export { LegalPage, LegalBundle } from './src/main/ets/privacy/LegalBundle';
+export { FirstConsent, ConsentReceipt } from './src/main/ets/privacy/FirstConsent';
+export { ConsentRenewal, RenewalPrompt } from './src/main/ets/privacy/ConsentRenewal';
+export { InviteRoutes } from './src/main/ets/invite/InviteRoutes';

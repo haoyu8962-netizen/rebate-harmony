@@ -539,12 +539,27 @@ export class ClipboardCandidate {
   }
 }
 
+/** 临时分类结果。upload 只供执行器同步使用，页面只接收数量与错误提示。 */
+export class SearchLookup {
+  count: number = 0;
+  repeated: number = 0;
+  unsupported: number = 0;
+  overLimit: boolean = false;
+  tooLong: boolean = false;
+  upload: string | null = null;
+}
+
 /**
  * 商品候选（FU-CLIP §2.1 第 4 条；G04、K07、A02）：白名单链接（去掉邀请落地页）与淘口令，按在原文中的出现位置排序，合计最多
  * rules.maxUploadLinks（3）个；上传内容 = 候选 + 「」内第一段标题，换行连接，原文其余部分不上传。没有候选 → 不是商品。
  */
 export class ClipboardCandidates {
   static extract(text: string, rules: ClipboardRules, shareDomains: string[]): ClipboardCandidate[] {
+    return ClipboardCandidates.collect(text, rules, shareDomains).slice(0, Math.max(0, rules.maxUploadLinks));
+  }
+
+  /** 仅手动输入的本地预览需要知道是否有重复和超量，不把未截断的候选交给请求层。 */
+  private static collect(text: string, rules: ClipboardRules, shareDomains: string[]): ClipboardCandidate[] {
     const all: ClipboardCandidate[] = [];
     const links: ClipboardSpan[] = ClipboardText.linkSpans(text);
     for (const link of links) {
@@ -568,7 +583,40 @@ export class ClipboardCandidates {
       }
     }
     all.sort((a: ClipboardCandidate, b: ClipboardCandidate): number => a.index - b.index);
-    return all.slice(0, Math.max(0, rules.maxUploadLinks));
+    return all;
+  }
+
+  /** 用户主动输入的商品文本。先按完全相同的原始候选去重，不去掉可能承载归属的查询参数。 */
+  static lookup(text: string, rules: ClipboardRules, domains: string[]): SearchLookup | null {
+    if (text.trim().length === 0) {
+      return null;
+    }
+    const result: SearchLookup = new SearchLookup();
+    if (ClipboardText.codePoints(text) > rules.maxLength) {
+      result.tooLong = true;
+      return result;
+    }
+    const all: ClipboardCandidate[] = ClipboardCandidates.collect(text, rules, domains);
+    if (all.length === 0 && !ClipboardTitlePolicy.unsafe(text) && ClipboardText.links(text).length === 0) {
+      return null;
+    }
+    const seen: string[] = [];
+    for (const candidate of all) {
+      if (seen.indexOf(candidate.raw) < 0) {
+        seen.push(candidate.raw);
+      } else {
+        result.repeated++;
+      }
+    }
+    result.unsupported = ClipboardText.links(text).length -
+      all.filter((item: ClipboardCandidate): boolean => item.kindRaw === ClipboardCandidate.KIND_URL).length;
+    if (seen.length > rules.maxUploadLinks) {
+      result.overLimit = true;
+    } else if (ClipboardClassifier.productRejection(text, seen, rules) === null) {
+      result.count = seen.length;
+      result.upload = ClipboardText.uploadText(seen, text, rules.maxUploadLinks, rules, domains);
+    }
+    return result;
   }
 
   /** 上传内容；没有候选为 null。 */
@@ -725,7 +773,7 @@ export class InviteCodeExtractor {
  * 集中放这一处，Router（当前路由）与浮层（当前浮层）都按它判断。
  */
 export class ClipboardSensitive {
-  static readonly ROUTES: string[] = ['Login', 'BindPhone', 'RealName', 'PayoutAccount', 'Withdraw', 'LaborAgreement',
+  static readonly ROUTES: string[] = ['Login', 'BindPhone', 'RealName', 'Reverify', 'DataCopy', 'PayoutAccount', 'Withdraw', 'LaborAgreement',
     'DeleteAccount', 'FindOrder', 'ForceUpdate', 'InviteBackfill'];
 
   static readonly OVERLAY_NONE: string = 'none';

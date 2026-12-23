@@ -169,6 +169,17 @@ export class GatedWebCodeAuthorizer implements WebCodeAuthorizer {
 
 /** 推送令牌的 Debug 假来源（APP-12 G17）：闸门关闭时与 Release 的 NoPushTokenSource 一样没有令牌。 */
 export class GatedPushTokenSource implements PushTokenSource {
+  watchClicks(listener: (id: string, hot: boolean) => void): () => void {
+    if (this.fake.watchClicks === undefined) {
+      return (): void => {};
+    }
+    return this.fake.watchClicks((id: string, hot: boolean): void => {
+      if (this.gate()) {
+        listener(id, hot);
+      }
+    });
+  }
+
   private readonly fake: PushTokenSource;
   private readonly gate: () => boolean;
 

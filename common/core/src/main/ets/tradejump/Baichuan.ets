@@ -1,3 +1,5 @@
+import { BaichuanInstruction } from './BaichuanInstruction';
+
 /**
  * 外跳：联盟 SDK 适配层（03 §3.1、§4.5；BR-ATTR-27 淘宝行；鸿蒙走百川 HarmonyOS SDK，规划/09 CAP-X-04）。执行器与 apps.json
  * 判定在 core/trade（APP-06b）。
@@ -16,6 +18,10 @@ export class BaichuanOpenResult {
   static readonly FAILED: string = 'failed';
   /** 初始化失败（重试 1 次后仍失败），与 FAILED 分开上报 sdk_init_failed（BR-ATTR-27 淘宝行）。 */
   static readonly INIT_FAILED: string = 'init_failed';
+  /** 已交给 SDK、不能确认是否唤起：禁止第二次外跳。 */
+  static readonly UNKNOWN: string = 'unknown';
+  /** 会话或同意已变更。 */
+  static readonly STOPPED: string = 'stopped';
 }
 
 /** 百川授权结果（sdk_token，BR-ID-17 细则「授权方式」）。令牌只交给 bindings，不落库、不进日志。 */
@@ -63,8 +69,8 @@ export interface BaichuanAdapter {
   /** 初始化曾失败时重试 1 次（下一次执行 sdk 步骤之前）；返回重试后是否可用。没失败过不重试，按当前结论返回。 */
   retryInitIfFailed(): boolean;
 
-  /** 执行 sdk 步骤（value 原样）；BaichuanOpenResult 取值。 */
-  open(value: string): Promise<string>;
+  /** 目标值从结构化指令提取。缺少指令不能打开。禁止使用 JumpStep.value。 */
+  open(value: string, command?: BaichuanInstruction, failure?: (code: number) => void): Promise<string>;
 
   /** 能否执行 sdk_token 授权（AuthMethodPicker 的本端能力）。 */
   supportsSdkToken(): boolean;

@@ -66,6 +66,10 @@ export class ExternalNavOutcome {
 export class ExternalNavHooks {
   productIntercept: () => boolean = () => false;
   dispatchProduct: (url: string) => boolean = (_url: string) => false;
+  /** 真机识别异步返回，结果明确后再记 parse_ok / parse_failed。 */
+  resolveProduct: ((url: string, platform: string) => Promise<boolean | null>) | null = null;
+  cancelProduct: () => void = (): void => {};
+  productResult: (ok: boolean | null) => void = (_ok: boolean | null): void => {};
   blockedNav: (kind: string, frame: string) => void = (_kind: string, _frame: string) => {
   };
   unionHost: (decision: ExternalNavDecision, frame: string, outcome: string) => void =
@@ -282,6 +286,23 @@ export class ExternalPageNavigator {
     if (!intercept) {
       this.safe(() => this.hooks.unionHost(decision, frame, ExternalUnionOutcome.BLOCK));
       return new ExternalNavOutcome(true, ExternalNoticeKey.UNION_HOST_BLOCKED);
+    }
+    if (this.hooks.resolveProduct !== null) {
+      const complete = (ok: boolean | null): void => {
+        if (ok !== null) {
+          this.safe(() => this.hooks.unionHost(decision, frame,
+            ok ? ExternalUnionOutcome.PARSE_OK : ExternalUnionOutcome.PARSE_FAILED));
+        }
+        this.safe(() => this.hooks.productResult(ok));
+      };
+      try {
+        this.hooks.resolveProduct(ExternalPageNavigator.withoutFragment(url), decision.rule?.platform ?? '')
+          .then(complete).catch((): void => complete(false));
+        return new ExternalNavOutcome(true, null);
+      } catch (error) {
+        complete(false);
+        return new ExternalNavOutcome(true, ExternalNoticeKey.PRODUCT_UNRESOLVED);
+      }
     }
     let handled: boolean = false;
     try {

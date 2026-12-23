@@ -5,7 +5,7 @@
 // 估算、上限由假服务替服务端给（客户端不算）。
 // 场景（`--ps couli_debug_wallet_scene <scene>`）：
 // - 缺省：可提现 ¥12.34、冻结 ¥0、已提现 ¥5、预估 ¥56.78（已收货 ¥34.56、暂缓 ¥4.56、10 月）；rules 上限 ¥12、档位 ¥5 / ¥10；收款账号支付宝；
-//   提现记录 10 月 ¥10 审核中、¥8 打款未成功，9 月 ¥5 已到账（流水号）、¥6 未通过。提交：不带 token → 10003，带 token → 成功。
+//   提现记录 10 月 ¥10 审核中、¥8 打款未成功，9 月 ¥5 已到账（流水号）、¥6 未通过。提交按 D38 免二次验证。
 // - frozen / negative / risk / disabled / offline（钱包摘要断网，截 WalletStale）/ overdue / earnings（收益看板开关）。
 // - realname（本机认为已实名、rules 回 30304，截 WithdrawRealName）/ realname_none（getMe 未实名：守卫先进 RealName）/ unbound（未绑收款账号，rules 30305）/ labor（rules 10004）/ condition（30303 below_min）。
 // - pending（提交结果未知：断连）/ pending_busy（放弃得到 40901）/ pending_done（放弃得到 completed 成功）/ blocked（44001）/
@@ -20,8 +20,9 @@
 //   - 验证：payout_account_change 缺摘要或形状不对（封闭对象 {payout_method: alipay, alipay_logon_id} / {payout_method: bank_card,
 //     card_no}）→ 20001 fields=[summary]；其余 action 带摘要 → 20001 fields=[summary]。签发的令牌记下 claim（action + 规范化摘要）。
 //   - 保存收款：令牌的 claim 不是 payout_account_change、或与请求体规范化后的账号不符 → 10003、不核销；相符才保存并核销。
-//   - 提现：照旧「不带令牌回 10003、带令牌成功」（D10-2108 Q5、D10-1667 过渡期）。
+//   - 提现：不要求、不签发也不核销二次验证令牌，重放同键同金额返回原单。
 import { ApiOutcome, ApiResult, TransportFailure, WalletContractPort } from 'core';
+import { parseStepUpAction } from 'generated';
 import { FakeAnswer } from './DebugFakeSearch';
 
 export const DEBUG_FAKE_WALLET_MARKER: string = 'COULI_FAKE_WALLET_SERVER_APP09_6b2f41';
@@ -110,7 +111,7 @@ export class DebugFakeWallet implements WalletContractPort {
   /**
    * 钱包类接口（/v1/wallet、/v1/withdrawals、/v1/me/payout-account、/v1/auth/step-up、step_up 发码、/v1/idempotency-keys）；其余为 null。
    * auth：请求的 Authorization（step_up 发码要会话）；phoneBound：本次请求账号的 getMe phone_bound（只在 step_up 发码时取；null = 未知）；
-   * idempotencyKey：请求的 Idempotency-Key（保存收款成功后同键重放回原结果）。
+   * idempotencyKey：请求的 Idempotency-Key（提现或保存收款成功后同键重放回原结果）。
    */
   static answer(url: string, method: string, body: string | null, stepUpToken: string | undefined,
     auth: string | undefined = undefined, phoneBound: (() => boolean | null) | null = null,
@@ -124,7 +125,7 @@ export class DebugFakeWallet implements WalletContractPort {
       return DebugFakeWallet.rules(url);
     }
     if (path.endsWith('/v1/withdrawals') && method === 'POST') {
-      return DebugFakeWallet.create(body, stepUpToken);
+      return DebugFakeWallet.create(body, idempotencyKey);
     }
     if (path.endsWith('/v1/withdrawals')) {
       return DebugFakeWallet.list();
@@ -157,6 +158,7 @@ export class DebugFakeWallet implements WalletContractPort {
   private static laborSigned: boolean = false;
   private static payoutBound: boolean = true;
   private static submitted: FakeWithdrawal | null = null;
+  private static readonly withdrawals: Map<string, FakeWithdrawal> = new Map<string, FakeWithdrawal>();
   /** amount_rejected 场景已拒绝的提交次数（D10-1668 起不分带不带 token）。 */
   private static amountRejects: number = 0;
 
@@ -264,7 +266,25 @@ export class DebugFakeWallet implements WalletContractPort {
     return new FakeAnswer(0, JSON.stringify(r), amount !== null && scene === 'slow_estimate' ? 3000 : 300);
   }
 
-  private static create(body: string | null, token: string | undefined): FakeAnswer {
+  private static create(body: string | null, key: string | undefined): FakeAnswer {
+    let amount: number = 0;
+    try {
+      const data = JSON.parse(body ?? '{}') as Record<string, Object>;
+      if (typeof data['amount_fen'] === 'number') {
+        amount = data['amount_fen'] as number;
+      }
+    } catch (_) {
+    }
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return new FakeAnswer(20001, '{"fields":["amount_fen"]}', 400);
+    }
+    if (key) {
+      const existing = DebugFakeWallet.withdrawals.get(key);
+      if (existing) {
+        return existing.amount === amount ? new FakeAnswer(0, existing.json(true), 200)
+          : new FakeAnswer(20901, '{}', 300);
+      }
+    }
     const scene: string = DebugFakeWallet.scene;
     if (scene === 'pending' || scene === 'pending_busy' || scene === 'pending_done') {
       // 结果未知（断连）：客户端进入待确认，不换键、不自动重发。
@@ -276,23 +296,16 @@ export class DebugFakeWallet implements WalletContractPort {
       return new FakeAnswer(30303, DebugFakeWallet.amountRejects === 1 ? '{"reason":"below_min"}'
         : '{"reason":"daily_count"}', 400);
     }
-    if (token === undefined || token.length === 0) {
-      return new FakeAnswer(10003, '{}', 400);
-    }
     if (scene === 'blocked') {
       return new FakeAnswer(44001, '{}', 400);
-    }
-    let amount: number = 1000;
-    try {
-      const b: Record<string, Object> = JSON.parse(body ?? '{}') as Record<string, Object>;
-      amount = typeof b['amount_fen'] === 'number' ? b['amount_fen'] as number : 1000;
-    } catch (e) {
-      amount = 1000;
     }
     DebugFakeWallet.serial++;
     const w: FakeWithdrawal = new FakeWithdrawal('W20261012' + (10000 + DebugFakeWallet.serial), 'PENDING_REVIEW',
       'manual', amount, amount, null, null, '2026-10-12T10:00:00+08:00', null);
     DebugFakeWallet.submitted = w;
+    if (key) {
+      DebugFakeWallet.withdrawals.set(key, w);
+    }
     return new FakeAnswer(0, w.json(true), 600);
   }
 
@@ -362,19 +375,22 @@ export class DebugFakeWallet implements WalletContractPort {
 
   private static stepUp(body: string | null): FakeAnswer {
     let code: string = '';
-    let action: string = 'withdraw';
+    let action: string = '';
     let hasSummary: boolean = false;
     let summary: string | null = null;
     try {
       const b: Record<string, Object> = JSON.parse(body ?? '{}') as Record<string, Object>;
       code = typeof b['code'] === 'string' ? b['code'] as string : '';
-      action = typeof b['action'] === 'string' ? b['action'] as string : 'withdraw';
+      action = typeof b['action'] === 'string' ? b['action'] as string : '';
       hasSummary = b['summary'] !== undefined;
       summary = hasSummary ? DebugFakeWallet.normalizedSummary(b['summary']) : null;
     } catch (e) {
       code = '';
     }
     // LOCK-harmony 段 3（D10-1635 ②、D10-1667）：改收款必须带形状正确的摘要；其余 action 不许带。
+    if (parseStepUpAction(action) === undefined) {
+      return new FakeAnswer(20001, '{"fields":["action"]}', 400);
+    }
     if (action === DebugFakeWallet.PAYOUT_ACTION ? summary === null : hasSummary) {
       return new FakeAnswer(20001, '{"fields":["summary"]}', 400);
     }
@@ -395,9 +411,14 @@ export class DebugFakeWallet implements WalletContractPort {
 
   /** step_up 发码（LOCK-harmony 段 3）：带 phone → 20001 [phone]；没有会话 → 10001；确认未绑手机 → 20001 [code]；其余成功。 */
   private static stepUpSms(body: string, auth: string | undefined, phoneBound: (() => boolean | null) | null): FakeAnswer {
+    let action: string = '';
     let hasPhone: boolean = false;
     try {
       const b: Object | null = JSON.parse(body) as Object | null;
+      const requested = b === null ? null : (b as Record<string, Object>)['action'];
+      if (typeof requested === 'string') {
+        action = requested as string;
+      }
       hasPhone = b !== null && typeof b === 'object' && (b as Record<string, Object>)['phone'] !== undefined;
     } catch (e) {
       hasPhone = false;
@@ -407,6 +428,9 @@ export class DebugFakeWallet implements WalletContractPort {
     }
     if (auth === undefined || auth.length === 0) {
       return new FakeAnswer(10001, '{}', 300);
+    }
+    if (parseStepUpAction(action) === undefined) {
+      return new FakeAnswer(20001, '{"fields":["action"]}', 300);
     }
     if (phoneBound !== null && phoneBound() === false) {
       return new FakeAnswer(20001, '{"fields":["code"]}', 300);
@@ -517,6 +541,7 @@ export class DebugFakeWallet implements WalletContractPort {
     DebugFakeWallet.laborSigned = false;
     DebugFakeWallet.payoutBound = scene !== 'unbound';
     DebugFakeWallet.submitted = null;
+    DebugFakeWallet.withdrawals.clear();
     DebugFakeWallet.claims.clear();
     DebugFakeWallet.payoutSaved.clear();
   }

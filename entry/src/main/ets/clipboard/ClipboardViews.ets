@@ -1,16 +1,56 @@
-import { ClipboardResultView } from 'core';
+import { ClipboardCandidates, ClipboardController, ClipboardResultView, ClipboardRules, SearchLookup } from 'core';
 import {
   ClipboardNotice, ClipboardPromptBar, CouliColors, CouliLayout, CouliSheetPanel, CouliSpacing, CouliTextModifier,
   CouliTypography, PasteEntry, PasteEntryStyle, ProductCard, ProductCardData, ProductCardVariant
 } from 'designsystem';
+import { HomeActions } from 'home';
 import { SearchPasteUi } from 'search';
 import { AppClipboard, ClipboardCardRow, ClipboardUiModel } from './AppClipboard';
+import { PromotionEntries } from '../share/PromotionEntries';
+import { RebateDeck } from '../home/RebateDeck';
+import { RebatePlatforms } from '../home/RebatePlatforms';
+import { AppRouting } from '../routing/AppRouting';
 import { ClipboardDraftTexts } from './ClipboardDraftTexts';
 
 const HOME_ENTRY: string = 'home';
+const HOME_NOTICE_ID: string = 'home_clipboard_notice';
 const SEARCH_ENTRY: string = 'search_typing';
 /** 系统分享提示条（ClipboardPromptView.KIND_SHARE）。 */
 const SHARE_KIND: string = 'share';
+
+/** 首页入口与搜索输入框共用。本地预览只显示数量，提交时按当前开关重新识别。 */
+export class LookupEntry {
+  static openLookup(): void {
+    AppRouting.shared.openInApp(ClipboardController.SEARCH_ROUTE, {});
+  }
+
+  static lookupHint(text: string): string {
+    const controller: ClipboardController | null = AppClipboard.shared.controller;
+    const lookup: SearchLookup | null = controller === null
+      ? ClipboardCandidates.lookup(text, ClipboardRules.defaults, []) : controller.lookupHint(text);
+    if (lookup === null) {
+      return '';
+    }
+    if (lookup.tooLong || lookup.overLimit || lookup.count === 0) {
+      return ClipboardDraftTexts.text(lookup.tooLong ? 'clipboard.lookup.too_long' :
+        (lookup.overLimit ? 'clipboard.lookup.limit' : 'clipboard.lookup.unrecognized'));
+    }
+    const vars: Map<string, string> = new Map<string, string>();
+    vars.set('count', lookup.count.toString());
+    const hints: string[] = [ClipboardDraftTexts.format('clipboard.lookup.batch', vars)];
+    if (lookup.repeated > 0) {
+      const duplicate = new Map<string, string>();
+      duplicate.set('repeat', lookup.repeated.toString());
+      hints.push(ClipboardDraftTexts.format('clipboard.lookup.duplicate', duplicate));
+    }
+    if (lookup.unsupported > 0) {
+      const skipped = new Map<string, string>();
+      skipped.set('skipped', lookup.unsupported.toString());
+      hints.push(ClipboardDraftTexts.format('clipboard.lookup.skipped', skipped));
+    }
+    return hints.join(' · ');
+  }
+}
 
 /** 多卡弹层（G09 没有专稿：按搜索卡样式列出；行内 error_code 的那条置灰并按码给动作，共性第 5 条）。 */
 @ComponentV2
@@ -18,6 +58,34 @@ struct ClipboardCardListSheet {
   @Local model: ClipboardUiModel = AppClipboard.shared.uiModel;
   /** 承载的 bindSheet 用系统把手（首页 H19）时不再画自绘把手。 */
   @Param systemHandle: boolean = false;
+
+  /** 识别结果独享的视图数据，平台购买开关改变时整组替换。 */
+  @Monitor('model.rows')
+  prepareCards(): void {
+    for (const row of this.model.rows) {
+      if (row.data !== null) {
+        row.data.searchResult = true;
+      }
+      if (row.limited !== null) {
+        row.limited.searchResult = true;
+      }
+    }
+  }
+
+  aboutToAppear(): void {
+    this.prepareCards();
+  }
+
+  private reviewTitle(): string {
+    const success: number = this.model.rows.filter((row: ClipboardCardRow): boolean => row.data !== null).length;
+    if (success < this.model.rows.length) {
+      const vars: Map<string, string> = new Map<string, string>();
+      vars.set('count', success.toString());
+      vars.set('failed', (this.model.rows.length - success).toString());
+      return ClipboardDraftTexts.format('clipboard.lookup.mixed', vars);
+    }
+    return this.single() ? ClipboardDraftTexts.text('clipboard.lookup.review') : this.model.resultText;
+  }
 
   @Builder
   rows() {
@@ -39,6 +107,12 @@ struct ClipboardCardListSheet {
           .onClick(() => {
             row.open();
           })
+          if (row.row.card?.['rebate_basis'] === 'no_rebate' && !(row.data as ProductCardData).rebateHidden
+            && !(row.data as ProductCardData).priceUnavailable) {
+            Text(ClipboardDraftTexts.text('clipboard.lookup.none'))
+              .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+              .width('100%')
+          }
           // 卡下一句口径（HomeClipboardCard-v3；取这张卡 disclaimer_keys 的第一句，即价格口径）；卡内的口径 i 照旧可点开全文。
           if ((row.data as ProductCardData).disclaimerLines.length > 0) {
             Text((row.data as ProductCardData).disclaimerLines[0])
@@ -70,7 +144,7 @@ struct ClipboardCardListSheet {
 
   build() {
     CouliSheetPanel({
-      title: this.model.resultText,
+      title: this.reviewTitle(),
       closeLabel: ClipboardDraftTexts.text('clipboard.card_list.close'),
       titleId: 'clipboard_card_list_title',
       closeKey: this.model.resultSerial,
@@ -163,8 +237,7 @@ export struct HomeClipboardPrompt {
 }
 
 /**
- * 首页常驻粘贴卡行（Main-v3 / HomeGuest-v3「粘贴查返利」，HM-07v H5）：一张卡、一个系统 PasteButton（只调底色与圆角，文字图标由系统给）；
- * 卡标题即按钮说明（clipboard.paste_hint，BR-ID-16）；无副标题。卡下是结果内联提示；识别卡半屏（bindSheet）挂在这一行，
+ * UI-r3 首页平台、返利卡组和会员动作。卡组仅有一个系统粘贴控件，结果浮层留在卡组外。
  * 状态由模型驱动（sheetFor(HOME_ENTRY)，onDisappear 交回 sheetCloseAction，列表按票据重建不改变这一口径）。
  */
 @ComponentV2
@@ -176,19 +249,55 @@ export struct HomeClipboardPaste {
     ClipboardCardListSheet({ systemHandle: true })
   }
 
+  /** 已见过的读剪贴板次数：只有点「粘贴」才会读，系统分享、分享条确认与【重试】都不读。 */
+  private reads: number = 0;
+  /** 已见过的最大编号（提示条与结果共用一个递增编号）。 */
+  private seen: number = 0;
+  private pasted: boolean = false;
+
+  aboutToAppear(): void {
+    this.reads = HomeClipboardPaste.readCount();
+    this.seen = Math.max(this.model.promptId, this.model.resultSerial);
+  }
+
+  private static readCount(): number {
+    return AppClipboard.shared.controller?.readCount ?? 0;
+  }
+
+  /** 点「粘贴」后把这次新出的结果卡或邀请条滚进可视区。@Monitor 在 apply 整段写完后才回调，读到的是本轮完整值。 */
+  @Monitor('model.busy', 'model.promptId', 'model.resultSerial')
+  revealPasted(): void {
+    const reads: number = HomeClipboardPaste.readCount();
+    if (reads !== this.reads) {
+      this.reads = reads;
+      // 登录页粘贴邀请码也读一次，但不置 busy，不算。
+      this.pasted = this.model.busy;
+      if (this.pasted) {
+        HomeActions.revealClipboard(null);
+      }
+    }
+    if (this.model.busy) {
+      return;
+    }
+    const pasted: boolean = this.pasted;
+    const before: number = this.seen;
+    this.pasted = false;
+    this.seen = Math.max(before, this.model.promptId, this.model.resultSerial);
+    const notice: number = this.model.noticeFor(HOME_ENTRY) ? this.model.resultSerial : 0;
+    const invite: number = this.model.promptEntry === HOME_ENTRY && this.model.promptKind !== SHARE_KIND
+      ? this.model.promptId : 0;
+    if (pasted && Math.max(notice, invite) > before) {
+      HomeActions.revealClipboard(notice > invite ? HOME_NOTICE_ID : '');
+    }
+  }
+
   build() {
     Column({ space: CouliSpacing.space3 }) {
-      PasteEntry({
-        entryStyle: PasteEntryStyle.CARD,
-        title: ClipboardDraftTexts.text('clipboard.paste_hint'),
-        disabled: this.model.blocked || this.model.busy,
-        entryId: 'home_paste_card',
-        onResult: (success: boolean) => {
-          AppClipboard.shared.pasteHome(success);
-        }
-      })
+      RebatePlatforms()
+      RebateDeck()
+      PromotionEntries()
       if (this.model.noticeFor(HOME_ENTRY)) {
-        resultNotice(this.model, 'home_clipboard_notice')
+        resultNotice(this.model, HOME_NOTICE_ID)
       }
     }
     .width('100%')
@@ -218,6 +327,15 @@ export struct SearchPasteArea {
   };
   @Local model: ClipboardUiModel = AppClipboard.shared.uiModel;
 
+  @Monitor('model.busy', 'model.blocked')
+  syncLookup(): void {
+    this.paste.lookupDisabled = this.model.resultActionsDisabled();
+  }
+
+  aboutToAppear(): void {
+    this.syncLookup();
+  }
+
   @Builder
   sheet() {
     ClipboardCardListSheet()
@@ -238,7 +356,13 @@ export struct SearchPasteArea {
           onClose: this.model.promptCloseAction()
         })
       }
-      if (this.paste.entryVisible) {
+      if (this.paste.lookupHint.length > 0) {
+        Text(this.model.busy ? ClipboardDraftTexts.text('clipboard.lookup.busy') : this.paste.lookupHint)
+          .id('search_lookup_summary')
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+          .width('100%')
+          .accessibilityLevel('yes')
+      } else if (this.paste.entryVisible) {
         PasteEntry({
           entryStyle: PasteEntryStyle.ROW,
           caption: ClipboardDraftTexts.text('clipboard.paste_entry.hint'),
@@ -255,7 +379,7 @@ export struct SearchPasteArea {
     }
     .width('100%')
     .constraintSize({ maxWidth: CouliLayout.maxContentWidth })
-    .padding(this.paste.entryVisible || this.model.noticeFor(SEARCH_ENTRY) || this.model.promptEntry === SEARCH_ENTRY
+    .padding(this.paste.entryVisible || this.paste.lookupHint.length > 0 || this.model.noticeFor(SEARCH_ENTRY) || this.model.promptEntry === SEARCH_ENTRY
       ? { left: CouliSpacing.space4, right: CouliSpacing.space4, top: CouliSpacing.space4 } : 0)
     .bindSheet(this.model.sheetFor(SEARCH_ENTRY), this.sheet(), {
       height: SheetSize.LARGE,

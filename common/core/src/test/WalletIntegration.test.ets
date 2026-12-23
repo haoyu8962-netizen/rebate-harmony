@@ -15,7 +15,7 @@ import {
   WalletSummaryView, WithdrawController, WithdrawPhase, WithdrawRecordsController, LocalDataCleanerRegistry,
   CleanReport, WithdrawRecordsGrouping, PayoutAccountForm, WalletMessage, PendingView
 } from '../../Index';
-import { RouteSpec } from 'generated';
+import { DefaultTexts, RouteSpec } from 'generated';
 import { Deferred, envelope, flush, header, Rig } from './NetworkTestRig';
 import { ParamStack, TAB_ROOTS } from './OrderIntegration.test';
 
@@ -205,9 +205,9 @@ export class WalletFixture {
     this.reply('/v1/auth/step-up', (r: TransportRequest) => (r.body ?? '').indexOf('"123456"') >= 0
       ? envelope(0, '{"step_up_token":"fixture-step-token","expire_at":"2026-10-12T10:35:00+08:00"}')
       : envelope(20002, '{}'));
-    this.reply('POST /v1/withdrawals', (r: TransportRequest) => header(r, 'X-Step-Up-Token') === undefined
-      ? envelope(10003, '{}') : envelope(0, withdrawal('W1', 'PENDING_REVIEW', 1000, '2026-10-12T10:30:00+08:00',
-        ',"channel_order_id":null')));
+    // D38：提现不要二次验证令牌，直接受理。
+    this.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(0, withdrawal('W1', 'PENDING_REVIEW', 1000,
+      '2026-10-12T10:30:00+08:00', ',"channel_order_id":null')));
     this.reply('/v1/withdrawals', (_r: TransportRequest) => envelope(0, '{"items":[' + [
       withdrawal('W3', 'FAILED', 800, '2026-10-08T11:30:00+08:00').replace('"fail_action":null',
         '"fail_action":"change_payout_account"'),
@@ -303,6 +303,52 @@ export async function openWithdraw(f: WalletFixture): Promise<WithdrawController
   c.onShown();
   await settle();
   return c;
+}
+
+export const PAYOUT_PUT: string = 'PUT /v1/me/payout-account';
+
+/**
+ * D38：提现不再二次验证，验证面板的场景改由收款账号页触发。打开还没绑定的收款账号页并填好支付宝表单；PUT 没带令牌回 10003、
+ * 带令牌保存成功（用例已自设 PUT 应答时不覆盖）。
+ */
+export async function payoutForm(f: WalletFixture, deps: WalletDeps = f.deps()): Promise<PayoutAccountController> {
+  f.reply('GET /v1/me/payout-account', (_r: TransportRequest) => envelope(0, '{}'));
+  if (!f.replies.has(PAYOUT_PUT)) {
+    f.reply(PAYOUT_PUT, (r: TransportRequest) => header(r, 'X-Step-Up-Token') === undefined
+      ? envelope(10003, '{}') : envelope(0, ALIPAY));
+  }
+  f.session.sync();
+  const p: PayoutAccountController = new PayoutAccountController(deps);
+  p.onShown();
+  await settle();
+  p.setField('alipay_logon_id', '13800135678');
+  p.setField('payee_name', '测试三');
+  return p;
+}
+
+/** 收款账号页保存到需要二次验证（STEP_UP，面板可开）。 */
+export async function payoutToStepUp(f: WalletFixture, deps: WalletDeps = f.deps()): Promise<PayoutAccountController> {
+  const p: PayoutAccountController = await payoutForm(f, deps);
+  expect(p.save()).assertTrue();
+  await settle();
+  expect(p.snapshot.phase).assertEqual(PayoutPhase.STEP_UP);
+  return p;
+}
+
+/** 契约字典里临时去掉一个键（模拟旧字典没有场景子键），跑完恢复。经实例的 constructor 取类（ArkTS 不许把类名当对象用）。 */
+export async function withoutBundledText(key: string, run: () => Promise<void>): Promise<void> {
+  const owner: Object = Reflect.get(new DefaultTexts(), 'constructor') as Object;
+  const all: Map<string, string> = Reflect.get(owner, 'texts') as Map<string, string>;
+  const less: Map<string, string> = new Map<string, string>(all);
+  less.delete(key);
+  Reflect.set(owner, 'texts', less);
+  try {
+    expect(DefaultTexts.text(key) === undefined).assertTrue();
+    await run();
+  } finally {
+    Reflect.set(owner, 'texts', all);
+  }
+  expect(DefaultTexts.text(key) === undefined).assertFalse();
 }
 
 /** 走完二次验证（发码 → 输入 123456 → 验证），返回面板执行器。 */
@@ -525,8 +571,10 @@ export default function walletIntegrationTest() {
     });
 
     // ---------------------------------------------------------------- 提交、二次验证、成功（AC-S2-62、G19）
-    it('AC_S2_62_submit_step_up_same_key_then_records_replaces_withdraw', 0, async () => {
+    it('AC_S2_62_withdraw_10003_keeps_key_then_confirm_success_records_replaces_withdraw', 0, async () => {
+      // D38：提现得到 10003 不开面板、不发码、不自动重发、不换键；用户再确认时沿用原键原体，成功后照旧以提现记录替换本页。
       const f: WalletFixture = new WalletFixture();
+      f.reply('POST /v1/withdrawals', (_r: TransportRequest) => TransportResponse.failed(TransportFailure.TIMEOUT));
       f.router.open(RouteRequest.of('Wallet', RouteSource.IN_APP));
       f.router.open(RouteRequest.of('Withdraw', RouteSource.IN_APP));
       const c: WithdrawController = await openWithdraw(f);
@@ -534,40 +582,71 @@ export default function walletIntegrationTest() {
       await settle();
       expect(c.submit()).assertTrue();
       await settle();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
+      expect(c.snapshot.phase).assertEqual(WithdrawPhase.PENDING);
       expect(f.count('POST /v1/withdrawals')).assertEqual(1);
       const firstKey: string | undefined = header(f.last('POST /v1/withdrawals'), 'Idempotency-Key');
       expect(firstKey !== undefined).assertTrue();
-      const s: StepUpController = await passStepUp(c);
-      // 发码：purpose=step_up、action=withdraw（不带号码）
-      const sms: Record<string, Object> = JSON.parse(f.last('/v1/auth/sms-codes').body ?? '{}') as Record<string, Object>;
-      expect(sms['purpose'] as string).assertEqual('step_up');
-      expect(sms['action'] as string).assertEqual('withdraw');
-      expect(sms['phone'] === undefined).assertTrue();
-      expect(s.open).assertFalse();
-      // 拿到 token 后沿用原键重放 1 次，带 X-Step-Up-Token，不进请求体
+      f.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(10003, '{}'));
+      expect(c.confirm(c.snapshot.pendingVersion)).assertTrue();
+      await settle();
       expect(f.count('POST /v1/withdrawals')).assertEqual(2);
+      expect(c.snapshot.phase).assertEqual(WithdrawPhase.PENDING);
+      expect((c.snapshot.pending as PendingView).key).assertEqual(firstKey as string);
+      expect(c.snapshot.pendingBusy).assertFalse();
+      expect((c.snapshot.banner as WalletMessage).textKey).assertEqual('error.50001');
+      expect(c.snapshot.stepUpAction).assertNull();
+      expect(c.createStepUp()).assertNull();
+      f.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(0, withdrawal('W1', 'PENDING_REVIEW', 1000,
+        '2026-10-12T10:30:00+08:00', ',"channel_order_id":null')));
+      expect(c.confirm(c.snapshot.pendingVersion)).assertTrue();
+      await settle();
+      expect(f.count('POST /v1/withdrawals')).assertEqual(3);
       const replay: TransportRequest = f.last('POST /v1/withdrawals');
       expect(header(replay, 'Idempotency-Key') as string).assertEqual(firstKey as string);
-      expect(header(replay, 'X-Step-Up-Token') as string).assertEqual('fixture-step-token');
+      expect(header(replay, 'X-Step-Up-Token') === undefined).assertTrue();
       expect(replay.body as string).assertEqual('{"amount_fen":1000}');
       // 成功：WithdrawRecords {withdrawal_id} 替换 Withdraw，钱包标记刷新
       expect(c.snapshot.phase).assertEqual(WithdrawPhase.DONE);
       expect(JSON.stringify(f.stack.names)).assertEqual('["Wallet","WithdrawRecords"]');
       expect(f.stack.topParams()['withdrawal_id'] as string).assertEqual('W1');
       expect(f.session.walletNeedsRefresh).assertTrue();
-      // token 已核销：再提交不复用
-      expect(f.session.tokens.take('withdraw', 'user-1', NOW)).assertNull();
+      expect(f.count('/v1/auth/sms-codes')).assertEqual(0);
+      expect(f.count('/v1/auth/step-up')).assertEqual(0);
       expect(f.rig.client.pendingFor('createWithdrawal')).assertNull();
     });
 
-    it('step_up_no_phone_wrong_code_and_separate_gates', 0, async () => {
+    it('D38_payout_step_up_replays_original_key_and_consumes_token', 0, async () => {
+      // 原 AC_S2_62 提现用例里二次验证的一半：改由仍需验证的改收款触发。
       const f: WalletFixture = new WalletFixture();
-      const c: WithdrawController = await openWithdraw(f);
-      c.fillQuick(1000, c.snapshot.version);
-      await settle();
-      c.submit();
-      await settle();
+      const p: PayoutAccountController = await payoutToStepUp(f);
+      expect(f.count(PAYOUT_PUT)).assertEqual(1);
+      const first: TransportRequest = f.last(PAYOUT_PUT);
+      const firstKey: string | undefined = header(first, 'Idempotency-Key');
+      expect(firstKey !== undefined).assertTrue();
+      const s: StepUpController = await passStepUp(p);
+      // 发码：purpose=step_up、action=payout_account_change（不带号码）
+      const sms: Record<string, Object> = JSON.parse(f.last('/v1/auth/sms-codes').body ?? '{}') as Record<string, Object>;
+      expect(sms['purpose'] as string).assertEqual('step_up');
+      expect(sms['action'] as string).assertEqual('payout_account_change');
+      expect(sms['phone'] === undefined).assertTrue();
+      expect(s.open).assertFalse();
+      // 拿到 token 后沿用原键重放 1 次，带 X-Step-Up-Token，不进请求体
+      expect(f.count(PAYOUT_PUT)).assertEqual(2);
+      const replay: TransportRequest = f.last(PAYOUT_PUT);
+      expect(header(replay, 'Idempotency-Key') as string).assertEqual(firstKey as string);
+      expect(header(replay, 'X-Step-Up-Token') as string).assertEqual('fixture-step-token');
+      expect(replay.body as string).assertEqual(first.body as string);
+      expect((replay.body as string).indexOf('fixture-step-token')).assertEqual(-1);
+      expect(p.snapshot.phase).assertEqual(PayoutPhase.VIEW);
+      // token 已核销：再保存不复用
+      expect(f.session.tokens.has('payout_account_change')).assertFalse();
+      expect(f.rig.client.pendingFor('savePayoutAccount')).assertNull();
+    });
+
+    it('step_up_no_phone_wrong_code_and_separate_gates', 0, async () => {
+      // D38：改由收款账号页触发（提现不再二次验证）。
+      const f: WalletFixture = new WalletFixture();
+      const c: PayoutAccountController = await payoutToStepUp(f);
       // G31：取不到本账号号码时不发码
       f.phone = null;
       const s0: StepUpController = c.createStepUp() as StepUpController;
@@ -589,11 +668,11 @@ export default function walletIntegrationTest() {
       expect(s.snapshot.code).assertEqual('');
       expect(s.snapshot.clearSeq).assertEqual(1);
       expect((s.snapshot.error as WalletMessage).textKey).assertEqual('error.20002');
-      // 关闭面板：回到 editing，本次键不再使用（从未结果未知，下次新键）
+      // 关闭面板：回到表单，本次键不再使用（从未结果未知，下次新键）
       s.close();
       c.stepUpClosed();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.EDITING);
-      expect(f.rig.client.pendingFor('createWithdrawal')).assertNull();
+      expect(c.snapshot.phase).assertEqual(PayoutPhase.FORM);
+      expect(f.rig.client.pendingFor('savePayoutAccount')).assertNull();
     });
 
     // ---------------------------------------------------------------- 结果未知与待确认（AC-S2-62 ⑦–⑳）

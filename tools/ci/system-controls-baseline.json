@@ -14,7 +14,6 @@
     "features/auth/src/main/ets/BindPhoneView.ets": 2,
     "features/auth/src/main/ets/LoginView.ets": 6,
     "features/home/src/main/ets/HomeCards.ets": 7,
-    "features/home/src/main/ets/HomeTabRoot.ets": 2,
     "features/home/src/main/ets/HomeTiles.ets": 1,
     "features/me/src/main/ets/AccountKit.ets": 1,
     "features/me/src/main/ets/MeKit.ets": 4,

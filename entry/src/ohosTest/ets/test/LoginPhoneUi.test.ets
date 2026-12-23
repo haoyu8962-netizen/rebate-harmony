@@ -70,7 +70,8 @@ const T_GET_CODE: string = '获取验证码';
 const T_BIND_COUNTDOWN: string = '秒后重新获取';
 const T_AGREE_SHEET: string = '同意并获取验证码';
 const T_AGREE_LOGIN: string = '同意并登录';
-const T_GO_BIND: string = '去绑定';
+const T_SKIP: string = '跳过';
+const ID_BIND_SKIP: string = 'bind_phone_skip';
 /** 协议句 login.agree.text 与两个链接文字（契约 texts.default.json / 草稿表原文）。 */
 const T_AGREE_TEXT: string = '我已阅读并同意《用户协议》和《隐私政策》，未注册的手机号验证后将自动注册凑狸账号';
 const T_LINK_AGREEMENT: string = '《用户协议》';
@@ -815,7 +816,7 @@ export default function loginPhoneUiTest() {
     });
 
     // ①（D10-1223 / 编排 14:27）：绑定手机号页「获取验证码 / N 秒后重新获取」是系统按钮（L2 CouliButton），320 + 200% 下放不下就换行，
-    // 折行时仍有按钮外观，不截断、不缩字，命中 ≥ 48vp；手机号框单行（判据 1）。经微信登录（假服务第三方新号）→【去绑定】进页，必须最后跑。
+    // 折行时仍有按钮外观，不截断、不缩字，命中 ≥ 48vp；手机号框单行（判据 1）。经微信登录（假服务第三方新号）进页，必须最后跑。
     it('loginphone_03_bind_send_is_system_button_wraps_hit48_not_truncated_w320_font200_light_dark', 0, async () => {
       await relaunchCold(defaultsDisplay());
       await openLogin();
@@ -829,21 +830,17 @@ export default function loginPhoneUiTest() {
         await (await settledNode(ON.text(T_AGREE_LOGIN), '「' + T_AGREE_LOGIN + '」')).click();
         await idle();
       }
-      const guide: Component | null = await maybe(ON.text(T_GO_BIND), 10000);
-      await need(guide !== null, 'LOGINPHONE_NO_BIND_GUIDE 微信登录后没有绑手机引导【' + T_GO_BIND + '】');
-      await (guide as Component).click();
+      // BR-INV-03 细则 ①（2026-10-18 起）：第三方新号直接进整页「绑定手机号」，不再弹窗；右上【跳过】关掉本页。
+      await need((await maybe(ON.id(ID_BIND_PHONE), 10000)) !== null, 'LOGINPHONE_NO_BIND_GUIDE 微信登录后没有进绑定手机号整页');
+      await need((await maybe(ON.text(T_SKIP))) !== null,
+        'LOGINPHONE_NO_BIND_SKIP 引导进入的绑定手机号页没有【' + T_SKIP + '】');
+      await hit48Of(ID_BIND_SKIP, '【' + T_SKIP + '】');
+      await (await node(ON.id(ID_BIND_SKIP), '【' + T_SKIP + '】')).click();
       await idle();
-      await node(ON.id(ID_BIND_PHONE), '绑定手机号页', 8000);
+      await need((await maybe(ON.id(ID_BIND_PHONE), 1000)) === null, 'LOGINPHONE_BIND_SKIP_STAYS 点【' + T_SKIP + '】后还在绑定手机号页');
       for (const mode of ['light', 'dark']) {
         await relaunchCold(display('2', '320', mode));
         await launch(display('2', '320', mode).with('couli_debug_open_route', 'BindPhone'));
-        if ((await maybe(ON.id(ID_BIND_PHONE), 6000)) === null) {
-          const again: Component | null = await maybe(ON.text(T_GO_BIND), 2000);
-          if (again !== null) {
-            await again.click();
-            await idle();
-          }
-        }
         await node(ON.id(ID_BIND_PHONE), mode + ' 绑定手机号页（200% / 320）', 8000);
         const right: number = layoutRightPx('320');
         const phone: Component = await node(ON.id(ID_BIND_PHONE), '绑定页手机号');

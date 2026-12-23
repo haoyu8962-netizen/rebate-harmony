@@ -3,11 +3,11 @@ import { CouliColors } from '../CouliColors';
 import { CouliComponentMetrics, CouliInteraction, CouliRadius, CouliSpacing } from '../CouliMetrics';
 import { CouliFontWeight, CouliTextStyle, CouliTypography } from '../CouliTypography';
 import {
-  CardAmountMask, PresaleDisplay, PriceTagContent, PriceTagModel, RebateKind, RebateTagContent,
+  BuyButtonModel, CardAmountMask, PresaleDisplay, PriceTagContent, PriceTagModel, RebateKind, RebateTagContent,
   RebateTagModel
 } from '../format/PriceModels';
 import { PriceTerms } from '../format/PriceTerms';
-import { CouliChip, CouliChipTone, PlatformBadge } from './Basics';
+import { CouliButton, CouliButtonSize, CouliChip, CouliChipTone, MatchBadge, PlatformBadge } from './Basics';
 import { LARGE_TEXT_SCALE } from '../logic/TextScale';
 import { productGridTwoColumnMinWidth } from '../logic/ProductGridLayout';
 import { CouliFontScale } from './FontScale';
@@ -124,13 +124,13 @@ export class ProductCardA11y {
     // 时价格读法不出现，按标签行位置读这一个（Codex r1 S3）。
     const presale: string | null = data.price.presaleLabel;
     const priceSpoken: boolean = !data.priceUnavailable && data.rebate.kindRaw !== 'unknown';
-    const tags: string[] = ProductCardTags.compose(data.tags, data.price)
+    const tags: string[] = ProductCardTags.compose(data.visibleTags(), data.price)
       .filter((t: ProductTag): boolean => !(priceSpoken && presale !== null && t.label === presale))
       .map((t: ProductTag): string => t.label.trim());
-    return ProductCardA11y.spoken(data, null, tags);
+    return ProductCardA11y.spoken(data, null, tags, data.quoteOnButton());
   }
 
-  private static spoken(data: ProductCardData, adLabel: string | null, tags: string[]): string {
+  private static spoken(data: ProductCardData, adLabel: string | null, tags: string[], onButton: boolean = false): string {
     const parts: string[] = [];
     const ad: string = adLabel === null ? '' : adLabel.trim();
     if (ad.length > 0) {
@@ -149,10 +149,17 @@ export class ProductCardA11y {
         parts.push(data.rebate.spokenText);
       }
     } else {
-      parts.push(PriceTagModel.spoken(data.price, true, PresaleDisplay.INLINE));
-      if (!data.rebateHidden && data.rebate.kindRaw !== 'none') {
+      parts.push(PriceTagModel.spoken(data.price, !onButton && data.agentMatch === null, PresaleDisplay.INLINE));
+      if (onButton && data.couponSpoken.length > 0) {
+        parts.push(data.couponSpoken);
+      }
+      if (!onButton && data.agentMatch === null && !data.rebateHidden && data.rebate.kindRaw !== 'none') {
         parts.push(CardAmountMask.rebate(data.rebate, data.amountHidden).spokenText);
       }
+    }
+    if (data.agentMatch !== null) {
+      parts.push(data.agentMatch);
+      parts.push(data.agentSpec);
     }
     return parts.filter((p: string): boolean => p.length > 0).join(PriceTerms.comma);
   }
@@ -174,6 +181,10 @@ export class ProductCardData {
   /** 平台标识键（契约 card.platform 原值，如 taobao / jd / pdd）；F-X-05a：标题前徽标按它取内置官方图标。 */
   platformCode: string = '';
   platformLabel: string = '';
+  /** null 表示普通商品卡，空字符串表示本张 AI 卡没有匹配标记。 */
+  agentMatch: string | null = null;
+  agentSpec: string = '';
+  agentUnconfirmed: boolean = false;
   title: string = '';
   /** 图片占位里的文字（字段为空、加载中、加载失败时显示）。 */
   imageLabel: string = '';
@@ -188,6 +199,29 @@ export class ProductCardData {
   specNote: string | null = null;
   /** 按钮动词（cta.text_key）。 */
   buyBase: string = '';
+  /** 搜索独占的视图数据启用。展示时再核对当前遮罩、动作覆盖和可用状态。 */
+  searchResult: boolean = false;
+  quotedAction: string = '';
+  plainAction: string = '';
+  couponToken: string = '';
+  couponSpoken: string = '';
+
+  quoteOnButton(): boolean {
+    return this.searchResult && this.quotedAction.length > 0 && this.buyBase === this.quotedAction
+      && this.buyState === BuyButtonState.NORMAL && !this.amountHidden && !this.rebateHidden
+      && !this.priceUnavailable && this.rebate.kind === RebateKind.AMOUNT;
+  }
+
+  buttonBase(): string {
+    return this.searchResult && this.quotedAction.length > 0 && this.buyBase === this.quotedAction
+      && !this.quoteOnButton() ? this.plainAction : this.buyBase;
+  }
+
+  visibleTags(): ProductTag[] {
+    return this.quoteOnButton() && this.couponToken.length > 0
+      ? this.tags.filter((tag: ProductTag): boolean => tag.label.trim() !== PriceTerms.hasCouponTag) : this.tags;
+  }
+
   buyState: BuyButtonState = BuyButtonState.NORMAL;
   /** buyState=RETRY_LATER 时的按钮文字；空串用 PriceTerms.retryLater「稍后再试」（BR-TEXT-14）。 */
   retryText: string = '';
@@ -231,6 +265,8 @@ export struct ProductCard {
   @Param variant: ProductCardVariant = ProductCardVariant.LIST;
   /** 网格卡也画购买按钮（Agent 卡片 layout=grid 时要能直接购买，03 §7.4；首页等网格默认不画）。 */
   @Param showBuy: boolean = false;
+  /** 只读清单用静态返利区，保留说明与整卡进详情。搜索和 AI 保持原购买操作。 */
+  @Param readOnlyList: boolean = false;
   /**
    * 网格卡放在首页段卡（白卡）里（HM-07v H11 / H-V08）：不再画自己的白底、阴影与内边距（卡套卡），只留内容；默认 false 不变。
    */
@@ -324,7 +360,8 @@ export struct ProductCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
       // 标题组整体读「平台，标题」：徽标自身对读屏隐藏，平台名不重复读（F-X-05a V2）。
-      PlatformBadge({ label: this.data.platformLabel, platform: this.data.platformCode })
+      PlatformBadge({ label: this.data.platformLabel, platform: this.data.platformCode,
+        titleBadge: this.variant === ProductCardVariant.AI })
         .accessibilityLevel('no-hide-descendants')
         .margin({ top: style === TextStyleKind.LARGE ? 2 : 0 })
         .onAreaChange((_old: Area, now: Area) => {
@@ -342,10 +379,10 @@ export struct ProductCard {
 
   @Builder
   tagRow() {
-    if (ProductCardTags.compose(this.data.tags, this.data.price).length > 0) {
+    if (ProductCardTags.compose(this.data.visibleTags(), this.data.price).length > 0) {
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(CouliSpacing.space1),
         cross: LengthMetrics.vp(CouliSpacing.space1) } }) {
-        ForEach(ProductCardTags.compose(this.data.tags, this.data.price), (tag: ProductTag) => {
+        ForEach(ProductCardTags.compose(this.data.visibleTags(), this.data.price), (tag: ProductTag) => {
           CouliChip({ label: tag.label, tone: tag.tone, icon: tag.icon })
         }, (tag: ProductTag, index: number) => index + tag.label)
       }
@@ -400,18 +437,41 @@ export struct ProductCard {
 
   @Builder
   buyButton() {
-    BuyButton({
-      base: this.data.buyBase,
-      rebate: this.data.rebate,
-      amountHidden: this.data.amountHidden,
-      context: this.context(),
-      state: this.data.buyState,
-      retryText: this.data.retryText,
-      compact: this.variant !== ProductCardVariant.LARGE,
-      onTap: () => {
-        this.onBuy();
+    if (this.data.quoteOnButton()) {
+      CouliButton({
+        text: this.rebate().text,
+        accessibilityName: BuyButtonModel.spoken(this.data.buyBase, this.data.rebate, this.data.amountHidden, this.context()),
+        buttonSize: CouliButtonSize.COMPACT,
+        fullWidth: this.variant === ProductCardVariant.GRID,
+        onTap: () => this.onBuy()
+      })
+    } else {
+      BuyButton({
+        base: this.variant === ProductCardVariant.AI && this.data.rebate.kindRaw === 'login' && !this.data.rebateHidden
+          ? this.data.rebate.text : this.data.buttonBase(),
+        rebate: this.data.rebate,
+        amountHidden: this.data.amountHidden,
+        context: this.context(),
+        state: this.data.buyState,
+        retryText: this.data.retryText,
+        compact: this.variant !== ProductCardVariant.LARGE,
+        onTap: () => {
+          this.onBuy();
+        }
+      })
+    }
+  }
+
+  @Builder
+  quotePrice(size: PriceTagSize) {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(CouliSpacing.space1), cross: LengthMetrics.vp(CouliSpacing.space1) } }) {
+      PriceTag({ content: this.data.price, tagSize: size, presale: PresaleDisplay.EXTERNAL })
+      if (this.data.couponToken.length > 0) {
+        CouliChip({ label: this.data.couponToken, tone: CouliChipTone.OUTLINE })
       }
-    })
+    }
+    this.notes(CouliTypography.caption)
   }
 
   /** 价格行 + 副行。 */
@@ -430,12 +490,30 @@ export struct ProductCard {
               presale: PresaleDisplay.EXTERNAL
             })
           }
-          RebateTag({ content: this.rebate(), tagSize: RebateTagSize.SMALL, inList: true })
+          if (this.variant !== ProductCardVariant.AI) {
+            RebateTag({ content: this.rebate(), tagSize: RebateTagSize.SMALL, inList: true })
+          }
+        }
+        if (this.variant === ProductCardVariant.AI) {
+          if ((this.data.agentMatch ?? '').length > 0) {
+            MatchBadge({ text: this.data.agentMatch ?? '', unconfirmed: this.data.agentUnconfirmed })
+          }
+          if (this.data.agentSpec.length > 0) {
+            Text(this.data.agentSpec)
+              .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
+          }
         }
       }
-
       if (!this.noPrice()) {
-        this.subLines()
+        if (this.variant !== ProductCardVariant.AI) {
+          this.subLines()
+        } else {
+          this.notes(CouliTypography.caption)
+        }
+      } else if (this.variant === ProductCardVariant.AI && this.amountUnknown()
+        && !this.data.priceUnavailable && !this.data.rebateHidden) {
+        Text(this.data.rebate.text)
+          .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
       }
     }
     .alignItems(HorizontalAlign.Start)
@@ -474,7 +552,11 @@ export struct ProductCard {
 
         this.tagRow()
         if (!this.widePrice()) {
-          this.priceBlock()
+          if (this.data.quoteOnButton()) {
+            this.quotePrice(PriceTagSize.LIST)
+          } else {
+            this.priceBlock()
+          }
         }
       }
       .alignItems(HorizontalAlign.Start)
@@ -485,7 +567,11 @@ export struct ProductCard {
 
     // 大字号：价格区占整卡宽（金额段不拆、不裁切，放不下时整块换行；Android 第 2 轮评审，三端统一）。
     if (this.widePrice()) {
-      this.priceBlock()
+      if (this.data.quoteOnButton()) {
+        this.quotePrice(PriceTagSize.LIST)
+      } else {
+        this.priceBlock()
+      }
     }
   }
 
@@ -533,11 +619,13 @@ export struct ProductCard {
           }
           .flexGrow(1)
         }
-        Row() {
-          this.buyButton()
+        if (!this.readOnlyList) {
+          Row() {
+            this.buyButton()
+          }
+          .flexGrow(1)
+          .justifyContent(FlexAlign.End)
         }
-        .flexGrow(1)
-        .justifyContent(FlexAlign.End)
       }
       .constraintSize({ minHeight: CouliInteraction.minTouchTarget - CouliSpacing.space1 })
     }
@@ -590,7 +678,9 @@ export struct ProductCard {
     if (this.data.priceUnavailable) {
       this.unavailableNote(CouliTypography.caption)
     }
-    if (!this.noPrice()) {
+    if (this.data.quoteOnButton()) {
+      this.quotePrice(PriceTagSize.AI)
+    } else if (!this.noPrice()) {
       PriceTag({ content: this.data.price, tagSize: PriceTagSize.AI, presale: PresaleDisplay.EXTERNAL })
       this.subLines()
     }
@@ -623,14 +713,14 @@ export struct ProductCard {
         .accessibilityText(ProductCardA11y.cellLabel(this.data))
       }
 
-      if (!this.noPrice() && !this.showsRebate()) {
+      if (!this.noPrice() && (!this.showsRebate() || this.data.quoteOnButton())) {
         // 不显示返利块（暂无返利、平台 not_launched）时，价格口径 i 仍保留在价格副行下（BR-PRICE-03；APP-11v Android 评审 r1 S1）。
         Row() {
           this.gridInfo()
         }
         .padding({ left: CouliSpacing.space3 })
       }
-      if (this.showsRebate()) {
+      if (this.showsRebate() && !this.data.quoteOnButton()) {
         // 窄卡返利块两行（GUIDE §6）：「钟表 + 预估返 + 口径 i」一行、金额一行（H-V08：i 进返利块首行，命中区 48 不撑高行）。
         GridRebateBlock({
           content: this.rebate(),

@@ -66,7 +66,7 @@ export class AgentFeedback {
     const d: AgentOpDecision = AgentTransportErrorPolicy.decideResult(op, r);
     let message: string = '';
     if (r.code === 30504) {
-      message = AgentDraftTexts.text('agent.draft.action_failed');
+      message = AgentDraftTexts.text('agent.action_failed');
     } else if (d.action === 'unified_error' || d.action === 'network_error' || d.action === 'action_failed') {
       message = d.text;
     }
@@ -256,8 +256,8 @@ export class AgentReportCheck {
 
 export class AgentReport {
   /** AgentReport 稿五个原因（逐字，草稿表 TODO(N-38)）。 */
-  static readonly REASON_KEYS: string[] = ['agent.draft.report.reason.misleading', 'agent.draft.report.reason.illegal',
-    'agent.draft.report.reason.vulgar', 'agent.draft.report.reason.infringe', 'agent.draft.report.reason.other'];
+  static readonly REASON_KEYS: string[] = ['agent.report.reason.misleading', 'agent.report.reason.illegal',
+    'agent.report.reason.vulgar', 'agent.report.reason.infringe', 'agent.report.reason.other'];
   static readonly MAX_CODE_POINTS: number = 200;
 
   static reasons(): string[] {
@@ -270,7 +270,7 @@ export class AgentReport {
       return new AgentReportCheck(AgentReportCheck.NO_REASON, '', 0);
     }
     const extra: string = supplement.trim();
-    const text: string = extra.length > 0 ? reason + AgentDraftTexts.text('agent.draft.report.joiner') + extra : reason;
+    const text: string = extra.length > 0 ? reason + '：' + extra : reason;
     const n: number = AgentJson.codePoints(text);
     if (n > AgentReport.MAX_CODE_POINTS) {
       return new AgentReportCheck(AgentReportCheck.TOO_LONG, '', n);
@@ -333,7 +333,7 @@ export class AgentReport {
       }
       const res: AgentReportOutcome = state.result(r);
       if (res.success) {
-        toast = AgentDraftTexts.text('agent.draft.report.toast');
+        toast = AgentDraftTexts.text('agent.report.toast');
       } else if (res.failure !== null) {
         AgentFeedback.failureJson(o, res.failure as AgentActionFailure, owner, gateWrites);
       }
@@ -394,7 +394,7 @@ export class AgentReport {
     o['reported'] = state.reported;
     o['entryVisible'] = state.entryVisible(visible);
     if (state.reported) {
-      o['label'] = AgentDraftTexts.text('agent.draft.report.reported');
+      o['label'] = AgentDraftTexts.text('agent.report.reported');
     }
     o['toast'] = toast;
     o['reasonInlineError'] = state.inlineError;

@@ -1,5 +1,5 @@
 import {
-  MePhase, MeRecord, PendingWithdrawals, RiskLayout, RiskNoticeController, RiskNoticeSnapshot, WalletDraftTexts,
+  DataCopies, MePhase, MeRecord, PendingWithdrawals, RiskLayout, RiskNoticeController, RiskNoticeSnapshot, WalletDraftTexts,
   WithdrawalText
 } from 'core';
 import { CouliAnnounce, CouliButton, CouliColors, CouliFormat, CouliSpacing, ErrorState, PriceTerms } from 'designsystem';
@@ -10,6 +10,8 @@ type JSONValue = Object | null;
 
 /** 封禁 / 冻结说明的出口（entry 接 Router、统一客服出口、已有的 logout()）。 */
 export class RiskNoticeConfig {
+  copies: DataCopies | null = null;
+  openCopies: () => void = () => {};
   readonly controller: RiskNoticeController;
   texts: MeTexts = new DraftMeTexts();
   now: () => number = Date.now;
@@ -273,6 +275,12 @@ export struct RiskNoticeView {
             onTap: () => this.config.open('Appeal', {})
           })
         }
+      }
+      if (this.config.copies !== null && this.config.copies.items.length > 0 && !this.model.blocked) {
+        MeLink({
+          text: this.t('risk_notice.data_copy_entry'), linkId: 'risk_data_copy',
+          onTap: () => this.config.openCopies()
+        })
       }
       if (this.banned() || (this.model.view === null && this.model.phase === MePhase.ERROR)) {
         // banned 场景下【退出登录】与联系客服始终可用（读取失败时也显示）。

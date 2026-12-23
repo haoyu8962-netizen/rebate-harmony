@@ -1,13 +1,15 @@
+import { HuaweiAccountAuth, HuaweiAccountKit } from './HuaweiAccountKit';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AppConfig, GuardDecisionKind, LastLoginMethodStore, PreferencesLastLoginMethodBackend, ApiClient, BindPhoneForm,
+  AppConfig, InviteBackfill, InviteOptions, PURCHASE_PENDING_ACTION, GuardDecisionKind, LastLoginMethodStore, PreferencesLastLoginMethodBackend, ApiClient, BindPhoneForm,
   BindPhoneHost, BindPhoneRecheck, BindPhoneService, ConfigStore, LoginOutcome, LoginService,
   OAuthLoginOutcome, OAuthLoginRoute, OAuthLoginService, OAuthProvider, PhoneBindingState, RouterLoginHost, RoutePolicy,
-  PrivacyDecision, QuickLoginDeps, QuickLoginFlow, SessionState, SessionTokens, Router, StackNavigator, UpdateCheckStatus
+  HuaweiAccountRules, HuaweiQuickLoginPort, PrivacyDecision, QuickLoginDeps, QuickLoginFlow, SessionState, SessionTokens, Router, StackNavigator, UpdateCheckStatus
 } from 'core';
 import { CouliDialog, CouliDialogOptions, CouliToast } from 'designsystem';
 import { BindPhonePageConfig, LoginPageConfig, LoginTexts } from 'auth';
+import { BundledLegal } from '../privacy/BundledLegal';
 import { AppPrivacy } from '../privacy/AppPrivacy';
 import { AppPendingInvite } from '../invite/AppPendingInvite';
 import { AppClientCore } from '../clientcore/AppClientCore';
@@ -142,6 +144,10 @@ export class AppLogin {
     }
     const service: LoginService = new LoginService(client, tokens, this.host);
     service.pendingInvite = AppPendingInvite.shared;
+    service.guestPreference = (): Record<string, Object> | null => AppLogin.guestPreference();
+    service.onPersonalization = (off: boolean): void => AppLogin.onPersonalization(off);
+    service.inviteStepAllowed = (): boolean => AppLogin.backfillFactory !== null
+      && AppRouting.shared.router.pendingAction(PURCHASE_PENDING_ACTION) === null;
     service.lastLoginMethod = this.lastMethod;
     // R2-01：登录页确定出栈（关闭、清栈、强更替换导航栈）的同步出口立即作废本次尝试；系统返回由页面 onWillDisappear 兜住。
     this.host.watchLoginPage(service);
@@ -156,6 +162,12 @@ export class AppLogin {
   /**
    * FU-HM-0720（APP-05b 共性 20）：绑手机成功后的那一轮 getMe 交给「我的」共享资料（AppMe 组合时接上 MeSession；之前不推进、不写）。
    */
+  static guestPreference: () => Record<string, Object> | null = (): Record<string, Object> | null => null;
+  static onPersonalization: (off: boolean) => void = (_off: boolean): void => {};
+  static backfillFactory: (() => InviteBackfill) | null = null;
+  private guideAccount: string | null = null;
+  private boundWithGuide: string | null = null;
+
   static meReadAdvance: () => number = (): number => -1;
   static meLoaded: (account: string, me: Record<string, Object>, generation: number) => void =
     (_a: string, _m: Record<string, Object>, _g: number): void => {
@@ -185,10 +197,14 @@ export class AppLogin {
     if (login === null || client === null) {
       return null;
     }
-    const oauth: OAuthLoginService = new OAuthLoginService(client, login, [BuildVariant.wechatAdapter(), BuildVariant.huaweiAdapter()],
+    const huawei = HuaweiAccountRules.ordinaryLive() ? new HuaweiAccountAuth((): boolean =>
+      AppPrivacy.shared.decision === PrivacyDecision.CONSENTED && AppPrivacy.shared.credentialsReadable()) :
+      BuildVariant.huaweiAdapter();
+    const oauth: OAuthLoginService = new OAuthLoginService(client, login, [BuildVariant.wechatAdapter(), huawei],
       this.phoneBinding);
     // /v1/config.invite.bind_phone_guide（缺省 on，BR-INV-21）。
-    oauth.guideEnabled = (): boolean => AppLogin.inviteFlag('bind_phone_guide');
+    oauth.guideEnabled = (): boolean => AppLogin.inviteFlag('bind_phone_guide')
+      && AppRouting.shared.router.pendingAction(PURCHASE_PENDING_ACTION) === null;
     this.oauth = oauth;
     return oauth;
   }
@@ -205,6 +221,7 @@ export class AppLogin {
     }
     const service: BindPhoneService = new BindPhoneService(client, login.deadlines, this.phoneBinding,
       new AppBindPhoneHost());
+    service.login = login;
     // APP-13a harmony-review-r1 R1-03、R1-04、R1-08：与换号共用 phoneGate、getMe 读取闸门与内存 token（AccountSession 一份）。
     service.accountPort = AppAccount.shared.session;
     service.forceUpdate = (): void => AppUpdate.shared.onServerForced();
@@ -268,18 +285,22 @@ export class AppLogin {
     }
     const config: LoginPageConfig = new LoginPageConfig(service, this.texts);
     config.restricted = restricted;
+    config.rewardFen = (): number | null => InviteOptions.parse(AppClientCore.shared.config?.value('invite') ?? null).rewardFen;
     config.sessionExpired = this.sessionExpiredPending;
     this.sessionExpiredPending = false;
     // 普通华为由适配器与首屏决策给出，停用旧的无动作占位按钮；布局留在视觉闸后。
     config.showThirdPartySlot = false;
     // 第三方登录（APP-05b）：按钮由适配器决定（Release 微信适配器不可用 → 不显示）。
     config.oauth = this.oauthService();
+    const legal = BundledLegal.versions();
+    service.setPresentedLegal(legal);
+    config.oauth?.setPresentedLegal(legal);
     config.onOAuthLoggedIn = (outcome: OAuthLoginOutcome): void => {
       this.lastProvider = OAuthProvider.WECHAT;
       if (outcome.routeRaw === OAuthLoginRoute.BIND_PHONE_GUIDE) {
         this.guideHolding = true;
-        // 等登录页出栈、页面同步之后再弹（同邀请结果）。
-        setTimeout(() => this.showBindPhoneGuide(), 350);
+        this.guideAccount = AppNetwork.client?.sessionAccount() ?? null;
+        this.showBindPhoneGuide();
       }
     };
     config.onClose = (): void => {
@@ -296,6 +317,9 @@ export class AppLogin {
     config.onAgreement = (type: string): void => {
       const params: Record<string, Object> = {};
       params['type'] = type;
+      if (type === 'privacy' || type === 'agreement') {
+        params['version'] = type === 'privacy' ? legal.privacy : legal.agreement;
+      }
       if (restricted) {
         AppRouting.shared.openFromForceUpdatePage(AGREEMENT_ROUTE, params);
       } else {
@@ -304,13 +328,30 @@ export class AppLogin {
     };
     config.onCustomerService = (): void => AppLogin.openCustomerService();
     config.onLoggedIn = (outcome: LoginOutcome): void => {
-      this.showInviteResult(outcome);
+      if (outcome.offerInvite) {
+        this.offerBackfill(outcome.inviteCode, false);
+      } else {
+        this.showInviteResult(outcome);
+      }
     };
     const client: ApiClient | null = AppNetwork.client;
     if (client !== null) {
-      const deps: QuickLoginDeps = new QuickLoginDeps(BuildVariant.huaweiQuickLogin(), client, service, config.oauth,
-        (): boolean => BuildVariant.huaweiQuickLoginCapable(),
-        (): boolean => AppPrivacy.shared.decision === PrivacyDecision.CONSENTED && AppPrivacy.shared.credentialsReadable());
+      const consented = (): boolean => AppPrivacy.shared.decision === PrivacyDecision.CONSENTED
+        && AppPrivacy.shared.credentialsReadable();
+      const alternate: boolean = BuildVariant.huaweiQuickLoginCapable();
+      const available = (): boolean => alternate === BuildVariant.huaweiQuickLoginCapable()
+        && (alternate || HuaweiAccountRules.live());
+      const port: HuaweiQuickLoginPort = alternate ? BuildVariant.huaweiQuickLogin() :
+        new HuaweiAccountKit((): boolean => consented() && available());
+      config.quickPort = port;
+      config.quickAction = BuildVariant.alternateQuickAction(port);
+      config.releaseQuick = (): void => {
+        if (port instanceof HuaweiAccountKit) {
+          port.release();
+        }
+      };
+      const deps: QuickLoginDeps = new QuickLoginDeps(port, client, service, config.oauth, available, consented);
+      deps.legal = legal;
       deps.restricted = restricted;
       deps.clock = config.clock;
       deps.pageFlow = config.pageFlow;
@@ -322,7 +363,7 @@ export class AppLogin {
 
   /**
    * 登录成功后的邀请绑定结果（LoginInviteBound / LoginInviteFailed；BR-INV-06 细则）：bound → 轻提示；failed → 弹窗，
-   * 【去补填】打开「我的」（补填页另有任务）；ignored_existing_user 不提示。不改变登录后的路由计划（AFTER-03）。
+   * 【去补填】打开「我的」；ignored_existing_user 不提示。不改变登录后的路由计划（AFTER-03）。
    */
   private showInviteResult(outcome: LoginOutcome): void {
     const ui: UIContext | null = this.ui;
@@ -349,28 +390,57 @@ export class AppLogin {
     setTimeout(() => CouliDialog.open(ui, options), 350);
   }
 
-  /**
-   * LoginBindPhoneGuide（BR-INV-03 细则 ①）：第三方新号登录成功后一次、可跳过。【去绑定】进 BindPhone；【暂不】、点遮罩或系统
-   * 返回 → 继续执行登录前登记的待办。TODO(N-29) INVITE-STATE：购买触发的登录应换用 body_before_buy 并记 ② 已读，需要购买
-   * pending_action 的识别与 tips 接口，本任务未接；先用通用正文。
-   */
+  /** 非购买的新号直接进可跳过的整页。跳过、返回、未能导航均恢复原待办。 */
   private showBindPhoneGuide(): void {
-    const ui: UIContext | null = this.ui;
-    if (ui === null) {
+    if (!this.guideHolding || this.guideAccount === null || AppNetwork.client?.sessionAccount() !== this.guideAccount
+      || AppRouting.shared.router.pendingAction(PURCHASE_PENDING_ACTION) !== null
+      || AppRouting.shared.openInApp(RoutePolicy.BIND_PHONE).kind !== GuardDecisionKind.OPEN) {
       this.releaseHeldPending();
+    }
+  }
+
+  /** 只在登录成功的那一次查资格。旧请求回来时不可盖住用户刚打开的页面。 */
+  private async offerBackfill(failedCode: number | null, afterBind: boolean): Promise<void> {
+    const client = AppNetwork.client;
+    const account = client?.sessionAccount() ?? null;
+    const generation = client?.sessionGenerationId() ?? -1;
+    const service = this.loginService();
+    const factory = AppLogin.backfillFactory;
+    const current = (): boolean => client !== null && account !== null && client === AppNetwork.client
+      && generation === client.sessionGenerationId() && account === client.sessionAccount();
+    const resume = (): void => {
+      if (current()) {
+        if (afterBind) {
+          AppRouting.shared.router.prerequisiteCompleted();
+        } else if (service?.pendingHeld()) {
+          service.resumeHeldPending();
+        }
+      }
+    };
+    if (!current() || factory === null || AppRouting.shared.router.pendingAction(PURCHASE_PENDING_ACTION) !== null) {
+      resume();
       return;
     }
-    const options: CouliDialogOptions = new CouliDialogOptions();
-    options.title = LoginDraftTexts.text('invite.bind_phone_guide.title');
-    options.message = LoginDraftTexts.text('invite.bind_phone_guide.body');
-    options.primaryText = LoginDraftTexts.text('invite.bind_phone_guide.go');
-    options.secondaryText = LoginDraftTexts.text('invite.bind_phone_guide.skip');
-    options.onPrimary = (): void => {
-      AppRouting.shared.openInApp(RoutePolicy.BIND_PHONE);
-    };
-    options.onSecondary = (): void => this.releaseHeldPending();
-    options.onDismissed = (): void => this.releaseHeldPending();
-    CouliDialog.open(ui, options);
+    const page = factory();
+    const mark = AppNetwork.navigationMark();
+    const available = await page.load();
+    const eligible = available && page.active && page.eligible;
+    page.leave();
+    if (!eligible || !current() || AppNetwork.navigationMark() !== mark
+      || AppRouting.shared.router.pendingAction(PURCHASE_PENDING_ACTION) !== null) {
+      if (current() && failedCode !== null && this.ui !== null) {
+        CouliToast.show(this.ui, LoginDraftTexts.text('login.invite_failed.body'));
+      }
+      resume();
+      return;
+    }
+    const params: Record<string, Object> = {};
+    params['source'] = 'login';
+    AppPendingInvite.stage(generation, afterBind ? AppPendingInvite.shared.peek() : null, failedCode, resume);
+    if (AppRouting.shared.openInApp('InviteBackfill', params).kind !== GuardDecisionKind.OPEN) {
+      AppPendingInvite.drop(generation);
+      resume();
+    }
   }
 
   /** 引导结束、未绑定就离开绑手机页：恢复登录时保留的待办（Router 守卫照常判定，敏感操作不自动恢复）。 */
@@ -378,8 +448,13 @@ export class AppLogin {
     if (!this.guideHolding) {
       return;
     }
+    const owner = this.guideAccount;
     this.guideHolding = false;
-    this.loginService()?.resumeHeldPending();
+    this.guideAccount = null;
+    if (owner !== null && AppNetwork.client?.sessionAccount() === owner) {
+      AppPendingInvite.shared.clear();
+      this.loginService()?.resumeHeldPending();
+    }
   }
 
   /**
@@ -389,6 +464,8 @@ export class AppLogin {
    */
   phoneBound(): void {
     this.guideHolding = false;
+    this.boundWithGuide = this.guideAccount;
+    this.guideAccount = null;
     // R2-02：绑定完成——明确释放暂缓。
     this.loginService()?.endHold();
     AppRouting.shared.stateChanged(false);
@@ -396,6 +473,12 @@ export class AppLogin {
 
   /** 原页面许可仍有效时的绑定成功（页面已只退出自己那一个导航实例）：按「完成前置」恢复待办（R3-03）。 */
   bindPageCompleted(): void {
+    const account = this.boundWithGuide;
+    this.boundWithGuide = null;
+    if (account !== null && AppNetwork.client?.sessionAccount() === account) {
+      this.offerBackfill(null, true);
+      return;
+    }
     AppRouting.shared.router.prerequisiteCompleted();
   }
 
@@ -468,6 +551,7 @@ export class AppLogin {
     }
     const config: BindPhonePageConfig = new BindPhonePageConfig(service, this.texts);
     config.providerName = LoginDraftTexts.text('login.provider.' + this.lastProvider);
+    config.skippable = this.guideHolding;
     // F-HM-31：onClose（只退出本实例 + 恢复暂缓）、onRecheckBound 与 R3-03 的 onBound（出栈本实例 + 恢复待办）都由 AppBindPhonePage
     // 按本页导航实例接上，不按路由名移除。
     config.recheck = (form: BindPhoneForm): void => this.recheckPhoneBinding(form, config);
@@ -487,7 +571,22 @@ export class AppLogin {
   }
 
   /** 设置页【退出登录】确认之后。返回 true = 已回到游客。 */
+  /** 合并成功是一次新登录，原账号下的邀请、绑号引导与待办不转给目标账号。 */
+  mergedAccount(relogin: boolean): void {
+    AppPendingInvite.clear();
+    this.guideAccount = null;
+    this.boundWithGuide = null;
+    this.guideHolding = false;
+    if (relogin && AppNetwork.client?.sessionAccount() === null) {
+      AppRouting.shared.openInApp('Login');
+    }
+  }
+
   async logout(): Promise<boolean> {
+    AppPendingInvite.clear();
+    this.guideAccount = null;
+    this.boundWithGuide = null;
+    this.guideHolding = false;
     const service: LoginService | null = this.loginService();
     if (service === null) {
       return false;

@@ -139,12 +139,12 @@ export default function lockHarmonySeg3FakeTest() {
       expect(r.fields).assertEqual('code');
     });
 
-    // 依据：有会话、已绑手机、不带 phone 的 step_up 发码照常成功（resend_after_sec 60）；四个 action 都一样。
+    // 依据：有会话、已绑手机、不带 phone 的 step_up 发码照常成功（resend_after_sec 60）；仍需验证的三个 action 都一样（提现见 s3f_11，D38）。
     // 先红：绿（防改错）。防新规则把正常发码也拦掉。
     it('s3f_4_step_up_sms_member_bound_without_phone_succeeds', 0, async () => {
       resetFakes();
       const server: DebugFakeServer = new DebugFakeServer();
-      const actions: string[] = ['withdraw', 'payout_account_change', 'phone_change', 'account_deletion'];
+      const actions: string[] = ['payout_account_change', 'phone_change', 'account_deletion'];
       for (const a of actions) {
         const r: Reply = await call(server, 'POST', SMS_PATH, smsBody(a));
         expect(a + ':' + r.code).assertEqual(a + ':0');
@@ -185,12 +185,12 @@ export default function lockHarmonySeg3FakeTest() {
       expect((await tokenFor(server, 'payout_account_change', CARD_SUMMARY)).length > 0).assertTrue();
     });
 
-    // 依据：D10-1667：withdraw / phone_change / account_deletion 带摘要 → 20001；不带照常成功。
+    // 依据：D10-1667：phone_change / account_deletion 带摘要 → 20001；不带照常成功。
     // 先红：带摘要那半红（HEAD 回 0）；不带的半段是防改错。
     it('s3f_7_verify_other_actions_with_summary_20001_without_ok', 0, async () => {
       resetFakes();
       const server: DebugFakeServer = new DebugFakeServer();
-      const actions: string[] = ['withdraw', 'phone_change', 'account_deletion'];
+      const actions: string[] = ['phone_change', 'account_deletion'];
       for (const a of actions) {
         const r: Reply = await call(server, 'POST', STEP_UP_PATH, verifyBody(a, ALIPAY_A));
         expect(a + ':' + r.code).assertEqual(a + ':20001');
@@ -212,15 +212,15 @@ export default function lockHarmonySeg3FakeTest() {
       expect(ok.code).assertEqual(0);
     });
 
-    // 依据：同上，银行卡按将要 PUT 的原样比对通过；别的 action 的令牌（withdraw）不能用来保存收款（claim 不符）。
+    // 依据：同上，银行卡按将要 PUT 的原样比对通过；别的 action 的令牌（phone_change）不能用来保存收款（claim 不符）。
     // 先红：后半段红（HEAD 不看令牌归属，回 0）。
-    it('s3f_9_save_payout_bank_card_matches_and_withdraw_token_rejected', 0, async () => {
+    it('s3f_9_save_payout_bank_card_matches_and_other_action_token_rejected', 0, async () => {
       resetFakes();
       const server: DebugFakeServer = new DebugFakeServer();
       const card: string = await tokenFor(server, 'payout_account_change', CARD_SUMMARY);
       expect((await call(server, 'PUT', PAYOUT_PATH, PUT_CARD, BEARER, card)).code).assertEqual(0);
-      const w: string = await tokenFor(server, 'withdraw', null);
-      expect((await call(server, 'PUT', PAYOUT_PATH, PUT_A, BEARER, w)).code).assertEqual(10003);
+      const other: string = await tokenFor(server, 'phone_change', null);
+      expect((await call(server, 'PUT', PAYOUT_PATH, PUT_A, BEARER, other)).code).assertEqual(10003);
     });
 
     // 依据：保存不带令牌照旧 10003（DebugFakeWallet.ets:300-302）。
@@ -231,16 +231,17 @@ export default function lockHarmonySeg3FakeTest() {
       expect((await call(server, 'PUT', PAYOUT_PATH, PUT_A)).code).assertEqual(10003);
     });
 
-    // ================================================================ 提现（seg3-brief 6 第 4 条，D10-2108 Q5）
+    // ================================================================ 提现（D38，取代 seg3-brief 6 第 4 条的过渡期口径）
 
-    // 依据：Q5 / D10-1667 过渡期：提现不带令牌 → 10003；带 withdraw 令牌（不带摘要签发）→ 成功。
-    // 先红：绿（防改错）。防假服务把提现改成「不要令牌」或要求摘要。
-    it('s3f_11_withdraw_without_token_10003_with_withdraw_token_ok', 0, async () => {
+    // 依据：D38：提现不再做短信二次验证。不带令牌直接受理；withdraw 的发码与验证都拒收（20001 [action]）。
+    it('s3f_11_withdraw_succeeds_without_token_and_step_up_refused', 0, async () => {
       resetFakes();
       const server: DebugFakeServer = new DebugFakeServer();
-      expect((await call(server, 'POST', '/v1/withdrawals', '{"amount_fen":1000}')).code).assertEqual(10003);
-      const tok: string = await tokenFor(server, 'withdraw', null);
-      expect((await call(server, 'POST', '/v1/withdrawals', '{"amount_fen":1000}', BEARER, tok)).code).assertEqual(0);
+      expect((await call(server, 'POST', '/v1/withdrawals', '{"amount_fen":1000}')).code).assertEqual(0);
+      const sms: Reply = await call(server, 'POST', SMS_PATH, smsBody('withdraw'));
+      expect(sms.code + ':' + sms.fields).assertEqual('20001:action');
+      const verify: Reply = await call(server, 'POST', STEP_UP_PATH, verifyBody('withdraw', null));
+      expect(verify.code + ':' + verify.fields).assertEqual('20001:action');
     });
 
     // ================================================================ Me（seg3-brief 6 第 5 条）

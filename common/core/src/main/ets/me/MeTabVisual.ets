@@ -97,7 +97,7 @@ export class MeGridGroups {
       const c: MeRecord = raw as MeRecord;
       const item: Object | null | undefined = c['item'];
       const group: Object | null | undefined = c['group'];
-      if (typeof item === 'string' && typeof group === 'string' && MeDraftTexts.gridKey(item as string) !== null) {
+      if (typeof item === 'string' && typeof group === 'string' && MeDraftTexts.gridKey(item as string, view['loginPrompt'] === false) !== null) {
         groups.add(group as string);
       }
     }

@@ -35,7 +35,9 @@ export class MeDeps {
   level: () => string = () => MeLevel.GUEST;
   /** 会话作用域（full / deletion_only；读不出按 full）：deletion_only 时「我的」Tab 不自动读 /v1/me（FU-HM-0721 R1-01）。 */
   sessionScope: () => string = () => SessionScope.FULL;
-  /** G01、G02 的待定接口（Release 为 null）。 */
+  /** 只有完整登录且消息中心可用时才读取未读数。 */
+  messagesAvailable: () => boolean = (): boolean => false;
+  /** 昵称与服务通知的页面端口。 */
   contract: MeContractPort | null = null;
   /** 10405：服务端已判定强更（进已有强更分流）。 */
   forceUpdate: () => void = () => {
@@ -176,6 +178,7 @@ export function memberSubPageAllowed(d: MeDeps, identity: string): boolean {
 // ---------------------------------------------------------------- 「我的」Tab
 
 export class MeTabSnapshot {
+  unreadCount: number = 0;
   phase: string = MePhase.IDLE;
   level: string = MeLevel.GUEST;
   account: string | null = null;
@@ -287,6 +290,7 @@ export class MeTabController implements MeSessionAware {
     this.boundScope = this.d.scope();
     this.state.identity = this.boundScope;
     this.state.me = null;
+    this.state.unreadCount = 0;
     this.state.account = null;
     this.state.error = null;
     this.state.refreshError = null;
@@ -361,6 +365,7 @@ export class MeTabController implements MeSessionAware {
       this.current = -1;
       this.cancelReads();
       s.me = null;
+      s.unreadCount = 0;
       s.account = null;
       s.error = null;
       s.refreshError = null;
@@ -378,6 +383,7 @@ export class MeTabController implements MeSessionAware {
       this.current = -1;
       s.account = null;
       s.me = null;
+      s.unreadCount = 0;
       s.error = null;
       s.refreshError = null;
       s.refreshing = false;
@@ -387,6 +393,7 @@ export class MeTabController implements MeSessionAware {
     }
     if (s.account !== account) {
       s.me = null;
+      s.unreadCount = 0;
       s.account = account;
     }
     const cached: MeRecord | null = this.d.session.snapshotFor(account);
@@ -433,6 +440,7 @@ export class MeTabController implements MeSessionAware {
         s.error = null;
         s.refreshError = null;
         this.emit();
+        this.loadUnread(seq, account);
         return;
       }
       const failure: MeFailure = this.d.readFailure(result);
@@ -441,6 +449,34 @@ export class MeTabController implements MeSessionAware {
         return;
       }
       this.fail(failure, hasContent || s.me !== null);
+    });
+  }
+
+  private loadUnread(seq: number, account: string): void {
+    const scope = this.boundScope;
+    const owner = (): boolean => seq === this.current && this.d.scope() === scope && this.d.account() === account
+      && this.d.sessionScope() === SessionScope.FULL && this.d.level() === MeLevel.MEMBER && this.d.messagesAvailable();
+    if (!owner()) {
+      return;
+    }
+    const req = new ApiRequest('getUnreadMessageCount');
+    req.owner = owner;
+    req.sendAllowed = this.d.session.readGate.sendAllowed;
+    this.owners.push(owner);
+    this.d.api.request(req).then((result: ApiResult): void => {
+      this.owners = this.owners.filter((entry: () => boolean): boolean => entry !== owner);
+      if (!owner()) {
+        return;
+      }
+      const raw = result.data['unread_count'];
+      const count = result.ok && typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw as number : 0;
+      if (this.state.unreadCount !== count) {
+        this.state.unreadCount = count;
+        this.emit();
+      }
+      if (!result.ok) {
+        this.d.readFailure(result);
+      }
     });
   }
 
@@ -777,7 +813,7 @@ export class NotifySettingsController implements MeSessionAware {
       s.systemRaw = 'unavailable';
     }
     const contract: MeContractPort | null = this.d.contract;
-    if (contract === null || this.reads.left) {
+    if (contract === null || this.reads.left || s.saving) {
       this.emit();
       return;
     }
@@ -815,7 +851,7 @@ export class NotifySettingsController implements MeSessionAware {
   toggle(target: boolean, identity: string): boolean {
     const s: NotifySnapshot = this.state;
     const contract: MeContractPort | null = this.d.contract;
-    if (contract === null || this.reads.left || s.saving || s.serviceOn === null
+    if (contract === null || this.reads.left || s.loading || s.saving || s.serviceOn === null
       || !identityValid(this.d, identity, this.identity)) {
       return false;
     }

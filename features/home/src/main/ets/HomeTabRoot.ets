@@ -14,11 +14,9 @@ import {
 } from './HomeCards';
 import { HomeScreenModel, HomeScreenPort } from './HomeScreenModel';
 
-/**
- * 固定搜索行里入口与【问 AI】的左右内边距、入口图标与文字间距（vp）：376vp 设备比画板窄 14vp，各收 2vp（画板 12 / 8），
- * 让占位「搜商品名，或粘贴商品链接」在 376 宽单行放下（放不下时照常折行，不截断）。
- */
-const SEARCH_INSET: number = 10;
+/** 结果卡插入后等一次布局再量位置。 */
+const REVEAL_DELAY_MS: number = 100;
+/** 胶囊左侧图标与占位提示的间隔，操作标签与搜索入口共用一次点击与读屏。 */
 const SEARCH_ICON_GAP: number = 6;
 /** 搜索占位最多显示的行数（评审 r1 R1-03；三端口径见交回「评审 r1 修复」）。 */
 export const SEARCH_PLACEHOLDER_MAX_LINES: number = 2;
@@ -145,6 +143,10 @@ export class HomeActions {
   };
   static clipboardPrompt: WrappedBuilder<[]> | null = null;
   static clipboardPaste: WrappedBuilder<[]> | null = null;
+  static readonly NO_REVEAL: (noticeId: string | null) => void = (_noticeId: string | null) => {
+  };
+  /** 点「粘贴」后把结果滚进可视区：刚点时传 null 开始等；结果到了传结果卡 id；邀请条在列表最前，传空串滚到顶。 */
+  static revealClipboard: (noticeId: string | null) => void = HomeActions.NO_REVEAL;
   static model: HomeScreenModel = new HomeScreenModel();
   static basicNotice: WrappedBuilder<[]> | null = null;
   static footer: WrappedBuilder<[]> | null = null;
@@ -194,6 +196,11 @@ export struct HomeTabRoot {
   @Local askAiVisible: boolean = AgentEntryVisibility.shared.visible;
   private unsubscribeAskAi: (() => void) | null = null;
   private refreshSeq: number = 0;
+  /** 本实例登记到 HomeActions 的滚动回调，销毁时只解除自己的。 */
+  private revealHandler: ((noticeId: string | null) => void) | null = null;
+  /** 在等粘贴结果；用户一拖动或首页不可见就作废。 */
+  private revealWaiting: boolean = false;
+  private revealTimer: number = -1;
   private scroller: Scroller = new Scroller();
   /** 首页根视图宽（vp，onAreaChange 量到）：内容列宽由 ContentColumn 纯函数定（≥600 限宽 600 居中，D3 / D10-405）。 */
   @Local rootWidth: number = 0;
@@ -313,43 +320,50 @@ export struct HomeTabRoot {
       Row({ space: SEARCH_ICON_GAP }) {
         CouliIcon({ name: 'search', iconSize: 20, color: CouliColors.textSecondary })
         Text(HomeDraftTexts.text('search.placeholder'))
-          .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textSecondary))
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
           // 评审 r1 R1-03：占位只是提示（不是金额或按钮字，03 §10.4 的「不截断」不约束它），大字号下最多 2 行、末尾省略，
           // 固定搜索行不至于吃掉四分之一屏；入口仍是按钮语义，读屏名是完整占位（accessibilityText）。
           .maxLines(SEARCH_PLACEHOLDER_MAX_LINES)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
+        Text(HomeDraftTexts.text('home.lookup.action'))
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.buttonPrimaryDefaultText,
+            CouliFontWeight.semibold))
+          .padding({ left: CouliSpacing.space3, right: CouliSpacing.space3, top: CouliSpacing.space2,
+            bottom: CouliSpacing.space2 })
+          .borderRadius(CouliRadius.pill)
+          .backgroundColor(CouliColors.buttonPrimaryDefaultBackground)
+          .accessibilityLevel('no')
       }
       .layoutWeight(1)
       .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
-      .padding({ left: SEARCH_INSET, right: SEARCH_INSET })
-      .borderRadius(CouliRadius.button)
-      .border({ width: 1, color: CouliColors.borderControl })
-      .backgroundColor(CouliColors.backgroundSurface)
+      .padding({ left: CouliSpacing.space4, right: CouliSpacing.space1, top: CouliSpacing.space1,
+        bottom: CouliSpacing.space1 })
+      .borderRadius(CouliRadius.pill)
+      .backgroundColor(CouliColors.backgroundMuted)
       .id('home_search_entry')
       .accessibilityGroup(true)
-      .accessibilityText(HomeDraftTexts.text('search.placeholder'))
+      .accessibilityText(HomeDraftTexts.text('home.lookup.action') + ' ' + HomeDraftTexts.text('search.placeholder'))
       .accessibilityRole(AccessibilityRoleType.BUTTON)
       .focusable(true)
       .focusBox(CouliFocus.box)
+      .clickEffect({ level: ClickEffectLevel.LIGHT })
       .onClick(() => HomeActions.openSearch())
       // G56（FU-HM-0715）：agent.entry.visible=false 时与底部 AI 助手 Tab 一起隐藏（搜索框占满一行）。
       if (this.askAiVisible) {
-        Row({ space: CouliSpacing.space1 }) {
-          CouliIcon({ name: 'chat', iconSize: 20, color: CouliColors.brandEmphasis })
-          Text(HomeDraftTexts.text('home.ask_ai'))
-            .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.brandEmphasis,
-              CouliFontWeight.semibold))
+        Row() {
+          CouliIcon({ name: 'chat', iconSize: 24, color: CouliColors.textPrimary })
         }
         .constraintSize({ minHeight: CouliInteraction.minTouchTarget, minWidth: CouliInteraction.minTouchTarget })
-        .padding({ left: SEARCH_INSET, right: SEARCH_INSET })
-        .borderRadius(CouliRadius.button)
-        .backgroundColor(CouliColors.brandSubtle)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(CouliRadius.pill)
+        .focusable(true)
         .id('home_ask_ai')
         .accessibilityGroup(true)
         .accessibilityText(HomeDraftTexts.text('home.ask_ai'))
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .focusBox(CouliFocus.box)
+        .clickEffect({ level: ClickEffectLevel.LIGHT })
         .onClick(() => this.model.port.askAi())
       }
     }
@@ -483,13 +497,73 @@ export struct HomeTabRoot {
 
   aboutToAppear(): void {
     this.syncPopupDialog();
+    if (!this.preview) {
+      this.revealHandler = (noticeId: string | null): void => this.revealClipboard(noticeId);
+      HomeActions.revealClipboard = this.revealHandler;
+    }
     this.unsubscribeAskAi = AgentEntryVisibility.shared.subscribe((visible: boolean): void => {
       this.askAiVisible = visible;
     });
     this.askAiVisible = AgentEntryVisibility.shared.refresh();
   }
 
+  /** 新首页的查返利卡在首屏中下部，大字号或会员入口多时结果会落在屏外。等这一帧布局完再量，已完整可见时不动。 */
+  private revealClipboard(noticeId: string | null): void {
+    const waiting: boolean = this.revealWaiting;
+    this.cancelReveal();
+    if (noticeId === null) {
+      this.revealWaiting = true;
+      return;
+    }
+    if (!waiting) {
+      return;
+    }
+    if (noticeId.length === 0) {
+      this.scroller.scrollEdge(Edge.Top);
+      return;
+    }
+    this.revealTimer = setTimeout(() => {
+      this.revealTimer = -1;
+      try {
+        const ui: UIContext = this.getUIContext();
+        const notice = ui.getComponentUtils().getRectangleById(noticeId);
+        const list = ui.getComponentUtils().getRectangleById('home_list');
+        const below: number = notice.windowOffset.y + notice.size.height - list.windowOffset.y - list.size.height;
+        // 底下多留一点间距；比可视区还高时只滚到它的顶边。
+        const delta: number = Math.min(below + ui.vp2px(CouliSpacing.space3), notice.windowOffset.y - list.windowOffset.y);
+        if (notice.size.height > 0 && below > 0 && delta > 0) {
+          this.scroller.scrollTo({
+            xOffset: 0, yOffset: this.scroller.currentOffset().yOffset + ui.px2vp(delta), animation: true
+          });
+        }
+      } catch (_) {
+        // 结果已被清掉或首页已离开：不滚。
+      }
+    }, REVEAL_DELAY_MS);
+  }
+
+  private cancelReveal(): void {
+    this.revealWaiting = false;
+    if (this.revealTimer >= 0) {
+      clearTimeout(this.revealTimer);
+      this.revealTimer = -1;
+    }
+  }
+
+  /** 切 Tab、进子页、退后台：不再滚动看不见的首页。 */
+  @Monitor('model.active')
+  onActiveChanged(): void {
+    if (!this.model.active) {
+      this.cancelReveal();
+    }
+  }
+
   aboutToDisappear(): void {
+    this.cancelReveal();
+    if (this.revealHandler !== null && HomeActions.revealClipboard === this.revealHandler) {
+      HomeActions.revealClipboard = HomeActions.NO_REVEAL;
+    }
+    this.revealHandler = null;
     const off: (() => void) | null = this.unsubscribeAskAi;
     this.unsubscribeAskAi = null;
     if (off !== null) {
@@ -553,6 +627,7 @@ export struct HomeTabRoot {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .onScrollStart(() => {
+        this.cancelReveal();
         this.model.port.interacted(t);
       })
       .onReachEnd(() => {
@@ -631,6 +706,7 @@ export struct HomeTabRoot {
       this.rootWidth = now.width as number;
     })
     // 全局置灰只作用于首页根视图（03 §6.2 第 8 步，G27）。
+    .backgroundColor(CouliColors.backgroundSurface)
     .grayscale(this.model.grayscale ? 1 : 0)
   }
 }

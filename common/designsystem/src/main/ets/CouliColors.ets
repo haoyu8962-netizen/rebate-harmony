@@ -33,6 +33,10 @@ export class CouliColors {
   static readonly brandPrimary: Resource = res('brand.primary');
   static readonly brandEmphasis: Resource = res('brand.emphasis');
   static readonly brandSecondary: Resource = res('brand.secondary');
+  static platformTag(platform: string): Resource {
+    return res('platform.tag.' + platform);
+  }
+
   static readonly brandSubtle: Resource = res('brand.subtle');
   static readonly backgroundCanvas: Resource = res('background.canvas');
   static readonly backgroundAdminCanvas: Resource = res('background.admin-canvas');

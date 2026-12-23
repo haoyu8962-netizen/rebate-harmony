@@ -1,6 +1,6 @@
 // 生成物，禁止手改；来源 contract.lock（tools/codegen/gen.py 生成）
 
-// 埋点事件（APP-03b）：specs/events.yaml（version 6）的事件构造函数与枚举字段类型。03 §4.7、拍板第二批 TECH-21：
+// 埋点事件（APP-03b）：specs/events.yaml（version 7）的事件构造函数与枚举字段类型。03 §4.7、拍板第二批 TECH-21：
 // 业务代码只能调用 ClientEvents 的生成函数；事件族（families）随各自任务补。字段名禁用规则见 gen.py FORBIDDEN_EVENT_FIELD。
 
 /** 事件字段的取值类型（events.yaml 的 string / integer / boolean / enum）。 */
@@ -177,10 +177,31 @@ export enum EventAgentStreamLimitKind {
   FRAMES = 'frames'
 }
 
+/** events.yaml share_copy.kind：复制的种类：完整文案、只复制口令、只复制链接；只记种类，不带内容 */
+export enum EventShareCopyKind {
+  FULL_TEXT = 'full_text',
+  TPWD_ONLY = 'tpwd_only',
+  LINK_ONLY = 'link_only'
+}
+
+/** events.yaml share_handoff.handoff_channel：交接渠道（03 §4.7 的 channel）：系统分享面板、微信会话、微信朋友圈；公共字段 channel 是安装渠道，不复用 */
+export enum EventShareHandoffHandoffChannel {
+  SYSTEM = 'system',
+  WECHAT_SESSION = 'wechat_session',
+  WECHAT_TIMELINE = 'wechat_timeline'
+}
+
+/** events.yaml share_handoff.result：handed_off 已交给系统或微信；failed 明确失败；cancelled 用户取消 */
+export enum EventShareHandoffResult {
+  HANDED_OFF = 'handed_off',
+  FAILED = 'failed',
+  CANCELLED = 'cancelled'
+}
+
 /** specs/events.yaml 的事件构造函数（静态方法名为事件名的小驼峰）。 */
 export class ClientEvents {
   /** 全部事件名（契约顺序）。 */
-  static readonly names: string[] = ['link_jump', 'external_page_union_host', 'external_page_nav_host', 'external_page_blocked_nav', 'route_entry_blocked', 'route_params_dropped', 'bridge_call', 'sdui_card_error', 'agent_stream_seq_gap', 'agent_stream_frame_too_large', 'agent_stream_limit', 'agent_stream_unknown_event', 'app_launch', 'page_view', 'exposure', 'click', 'search', 'convert', 'h5_white_screen'];
+  static readonly names: string[] = ['link_jump', 'external_page_union_host', 'external_page_nav_host', 'external_page_blocked_nav', 'route_entry_blocked', 'route_params_dropped', 'bridge_call', 'sdui_card_error', 'agent_stream_seq_gap', 'agent_stream_frame_too_large', 'agent_stream_limit', 'agent_stream_unknown_event', 'share_generate', 'share_copy', 'share_save_images', 'share_handoff', 'share_cancel', 'app_launch', 'page_view', 'exposure', 'click', 'search', 'convert', 'h5_white_screen'];
 
   /** link_jump：外跳的每一步结果（BR-ATTR-27 ③；BR-ATTR-21 细则「待跟单卡按实际外跳选」）；另记百川初始化失败（BR-ATTR-27 淘宝行，result=failed 且 failure_reason=sdk_init_failed）（规划/03 §4.5、§4.7、§6.2 第 9 条；04 §6.4 POST /v1/events；08 BR-ATTR-21、BR-ATTR-27；编排裁定 D10-1470 ③ ④） */
   static linkJump(page: string, phase: EventLinkJumpPhase, unionPlatform: EventLinkJumpUnionPlatform, step: EventLinkJumpStep, result: EventLinkJumpResult, attemptId: string | null = null, linkId: string | null = null, failureReason: EventLinkJumpFailureReason | null = null, sdkOpenBy: EventLinkJumpSdkOpenBy | null = null, sdkErrorCode: string | null = null, durationMs: number | null = null, installed: EventLinkJumpInstalled | null = null, spm: string | null = null, traceId: string | null = null): ClientEvent {
@@ -292,7 +313,7 @@ export class ClientEvents {
     return new ClientEvent(EVENT_KEY, 'bridge_call', page, spm, traceId, fields);
   }
 
-  /** sdui_card_error：SDUI 卡片解码失败，只丢弃这一项（规划/03 §6 解码隔离）（规划/03 §6、§7.2、§4.7「诊断字段」） */
+  /** sdui_card_error：SDUI 卡片解码失败，只丢弃这一项（规划/03 §6 解码隔离）；另记首页首屏核心运营块缺失（reason=block_missing）：配置下发了约定的核心运营块，但因解码失败或被全部过滤，首屏实际没有渲染（03 §4.7，2026-11-26 RA-06）（规划/03 §6、§7.2、§4.7「诊断字段」「分享分步埋点与首屏核心块缺失诊断」） */
   static sduiCardError(page: string, type: string, reason: string, schemaVersion: string, bridgeVersion: string, configVersion: string, h5Release: string, version: number | null = null, pageVersion: number | null = null, spm: string | null = null, traceId: string | null = null): ClientEvent {
     if (version !== null && !Number.isInteger(version)) {
       throw new Error('sdui_card_error.version 必须是整数');
@@ -388,6 +409,57 @@ export class ClientEvents {
     fields.set('h5_release', h5Release);
     fields.set('type', type);
     return new ClientEvent(EVENT_KEY, 'agent_stream_unknown_event', page, spm, traceId, fields);
+  }
+
+  /** share_generate：分享页生成分享内容这一步的结果（只记客户端观测到的动作，不推导对方已收到或已发送）；端别用公共字段 platform；不带完整推广 URL、口令、推广位或文案原文（规划/03 §4.7「分享分步埋点与首屏核心块缺失诊断」（2026-11-26 RA-06）） */
+  static shareGenerate(page: string, result: string, spm: string | null = null, traceId: string | null = null): ClientEvent {
+    const fields: Map<string, ClientEventValue> = new Map<string, ClientEventValue>();
+    fields.set('result', result);
+    return new ClientEvent(EVENT_KEY, 'share_generate', page, spm, traceId, fields);
+  }
+
+  /** share_copy：分享页复制这一步（只记客户端观测到的动作）；端别用公共字段 platform；不带复制的文案、链接或口令原文（规划/03 §4.7「分享分步埋点与首屏核心块缺失诊断」（2026-11-26 RA-06）） */
+  static shareCopy(page: string, kind: EventShareCopyKind, spm: string | null = null, traceId: string | null = null): ClientEvent {
+    const fields: Map<string, ClientEventValue> = new Map<string, ClientEventValue>();
+    fields.set('kind', kind);
+    return new ClientEvent(EVENT_KEY, 'share_copy', page, spm, traceId, fields);
+  }
+
+  /** share_save_images：分享页保存图片这一步的结果计数（只记客户端观测到的动作）；不带图片地址或内容（规划/03 §4.7「分享分步埋点与首屏核心块缺失诊断」（2026-11-26 RA-06）） */
+  static shareSaveImages(page: string, total: number, succeeded: number, failed: number, cancelled: number, spm: string | null = null, traceId: string | null = null): ClientEvent {
+    if (total !== null && !Number.isInteger(total)) {
+      throw new Error('share_save_images.total 必须是整数');
+    }
+    if (succeeded !== null && !Number.isInteger(succeeded)) {
+      throw new Error('share_save_images.succeeded 必须是整数');
+    }
+    if (failed !== null && !Number.isInteger(failed)) {
+      throw new Error('share_save_images.failed 必须是整数');
+    }
+    if (cancelled !== null && !Number.isInteger(cancelled)) {
+      throw new Error('share_save_images.cancelled 必须是整数');
+    }
+    const fields: Map<string, ClientEventValue> = new Map<string, ClientEventValue>();
+    fields.set('total', total);
+    fields.set('succeeded', succeeded);
+    fields.set('failed', failed);
+    fields.set('cancelled', cancelled);
+    return new ClientEvent(EVENT_KEY, 'share_save_images', page, spm, traceId, fields);
+  }
+
+  /** share_handoff：分享页把内容交给系统分享面板或微信这一步的结果（只记客户端观测到的动作，不推导对方已收到或已发送；直连微信 SDK 时以 SDK 返回值判定，不以未抛异常判定）；不带完整推广 URL、口令、推广位或文案原文（规划/03 §4.7「分享分步埋点与首屏核心块缺失诊断」（2026-11-26 RA-06）） */
+  static shareHandoff(page: string, handoffChannel: EventShareHandoffHandoffChannel, result: EventShareHandoffResult, spm: string | null = null, traceId: string | null = null): ClientEvent {
+    const fields: Map<string, ClientEventValue> = new Map<string, ClientEventValue>();
+    fields.set('handoff_channel', handoffChannel);
+    fields.set('result', result);
+    return new ClientEvent(EVENT_KEY, 'share_handoff', page, spm, traceId, fields);
+  }
+
+  /** share_cancel：用户在分享流程中途取消（只记客户端观测到的动作）；不带完整推广 URL、口令、推广位或文案原文（规划/03 §4.7「分享分步埋点与首屏核心块缺失诊断」（2026-11-26 RA-06）） */
+  static shareCancel(page: string, stage: string, spm: string | null = null, traceId: string | null = null): ClientEvent {
+    const fields: Map<string, ClientEventValue> = new Map<string, ClientEventValue>();
+    fields.set('stage', stage);
+    return new ClientEvent(EVENT_KEY, 'share_cancel', page, spm, traceId, fields);
   }
 
   /** app_launch：App 启动（字段待定）（规划/03 §4.7） */

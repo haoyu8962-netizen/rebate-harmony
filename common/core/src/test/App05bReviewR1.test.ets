@@ -224,6 +224,58 @@ export default function app05bReviewR1Test() {
       expect(feedback.descKey).assertNull();
     });
 
+    // 设备还没注册成功（首次打开时断网，退避重试中）：请求没发出，三个入口都要有提示，不能点了没反应。
+    it('device_not_ready_is_told_to_the_user_on_every_login_entry', 0, async () => {
+      const guest: OAuthFixture = new OAuthFixture();
+      guest.rig.credentials.device = null;
+      guest.rig.credentials.secret = null;
+      const sent: SendCodeOutcome = await guest.service.sendCode('13800138000');
+      expect(sent.stateRaw).assertEqual('service_error');
+      expect(sent.textKey).assertEqual('error.50001');
+      expect(guest.rig.server.count('/v1/auth/sms-codes')).assertEqual(0);
+      const wechat: OAuthLoginOutcome = await loginWechat(guest, 'code-device');
+      expect(AuthFeedback.ofOAuth(wechat).kind).assertEqual(AuthFeedback.TOAST);
+      expect(wechat.textKey).assertEqual('error.50001');
+      expect(guest.rig.server.count('/v1/auth/login/wechat')).assertEqual(0);
+      const member: OAuthFixture = new OAuthFixture(OAuthFixture.session('user-1'));
+      member.rig.credentials.device = null;
+      member.rig.credentials.secret = null;
+      const bind: SendCodeOutcome = await member.bind.sendCode('13800138000');
+      expect(AuthFeedback.ofBindSend(bind).kind).assertEqual(AuthFeedback.TOAST);
+      expect(bind.textKey).assertEqual('error.50001');
+      expect(member.rig.server.count('/v1/auth/sms-codes')).assertEqual(0);
+    });
+
+    // 微信授权已成功、提交登录前设备凭据才失效：同样要提示；这次尝试已用掉，设备恢复后重点一次取新尝试能登录。
+    it('device_lost_after_wechat_authorized_is_told_and_next_tap_logs_in', 0, async () => {
+      const f: OAuthFixture = new OAuthFixture();
+      const running: Promise<OAuthLoginOutcome> = f.oauth.loginWith(OAuthProvider.WECHAT, CONSENT_AT);
+      await flush();
+      // 授权尝试已取到、微信已拉起。
+      expect(f.count('/v1/auth/oauth-attempts')).assertEqual(1);
+      expect(f.adapter.nonces.length).assertEqual(1);
+      const device: string | null = f.rig.credentials.device;
+      const secret: string | null = f.rig.credentials.secret;
+      f.rig.credentials.device = null;
+      f.rig.credentials.secret = null;
+      answerWithNonce(f, 'code-lost');
+      const lost: OAuthLoginOutcome = await running;
+      // 走到了提交边界，请求被本地拒绝、没有发出。
+      expect(f.oauth.session.submitted.length).assertEqual(1);
+      expect(f.count('/v1/auth/login/wechat')).assertEqual(0);
+      expect(AuthFeedback.ofOAuth(lost).kind).assertEqual(AuthFeedback.TOAST);
+      expect(lost.stateRaw).assertEqual('service_error');
+      expect(lost.textKey).assertEqual('error.50001');
+      expect(f.rig.client.sessionAccount()).assertNull();
+      expect(f.oauth.busy).assertFalse();
+      f.rig.credentials.device = device;
+      f.rig.credentials.secret = secret;
+      const again: OAuthLoginOutcome = await loginWechat(f, 'code-again');
+      expect(again.stateRaw).assertEqual(OAuthLoginOutcome.LOGGED_IN);
+      expect(f.count('/v1/auth/oauth-attempts')).assertEqual(2);
+      expect(f.count('/v1/auth/login/wechat')).assertEqual(1);
+    });
+
     // ---------------------------------------------------------------- R1-06 字段错误落到字段（播报 + 焦点）
     it('r1_06_code_and_phone_errors_map_to_field_feedback', 0, async () => {
       const f: OAuthFixture = new OAuthFixture(OAuthFixture.session('user-1'));

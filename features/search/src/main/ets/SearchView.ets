@@ -1,15 +1,17 @@
+import { CodePoints } from 'core';
+import { SearchResultLayout } from './SearchResultLayout';
 import { common } from '@kit.AbilityKit';
 import { KeyboardAvoidMode, LengthMetrics, window } from '@kit.ArkUI';
 import {
   PURCHASE_NOT_LAUNCHED, PURCHASE_ON, ScrollKeeperHost, SearchController, SearchDraft, SearchErrorText, SearchLayout,
   SearchPageLife, SearchPageRecord, SearchPhase, SearchResultView, SearchRows, SearchScrollKeeper, SearchSnapshot,
-  SearchTextFormatter, ViewportTop
+  SearchTextFormatter, SlotItem, SlotReader, SlotSnapshot, ViewportTop
 } from 'core';
 import {
   CouliButton, CouliButtonSize, CouliLayout, CouliButtonVariant, CouliColors, CouliFocus, CouliFontWeight, CouliFormat, CouliIcon,
   CouliInteraction, CouliRadius, CouliSpacing, CouliTextModifier, CouliTypography, DisclaimerFooter, DisclaimerMode,
   EmptyState, ErrorState, ProductCard, ProductCardData, ProductCardKeys, ProductCardMapper, ProductCardTexts,
-  ProductCardVariant, SkeletonProductCard, CouliAnnounce, CouliFocusReturn, SearchDisclaimers, StepUpPanelFit, couliSymbol
+  CouliFontScale, ProductGridLayout, ProductCardMeasure, ProductCardVariant, SkeletonProductCard, CouliAnnounce, CouliFocusReturn, SearchDisclaimers, StepUpPanelFit, couliSymbol
 } from 'designsystem';
 
 /**
@@ -22,7 +24,10 @@ export class SearchKeys {
   /** FU-HM-A11Y-13：搜索框读屏标签（草稿键，待定稿）。 */
   static readonly INPUT_LABEL: string = 'search.input_label';
   static readonly CLEAR: string = 'search.clear';
+  static readonly LOOKUP: string = 'search.lookup';
   static readonly SUBMIT: string = 'search.submit';
+  static readonly LAYOUT_GRID: string = 'search.layout.grid';
+  static readonly LAYOUT_LIST: string = 'search.layout.list';
   static readonly FILTER_COUPON: string = 'search.filter.coupon';
   static readonly FILTER_PRICE: string = 'search.filter.price';
   static readonly FILTER_RANGE: string = 'search.filter.price_range';
@@ -38,6 +43,7 @@ export class SearchKeys {
   static readonly EMPTY_MESSAGE: string = 'search.empty.message';
   static readonly FALLBACK_TITLE: string = 'search.fallback.title';
   static readonly FALLBACK_NOTE: string = 'search.fallback.note';
+  static readonly HOT_TITLE: string = 'search.hot_words.title';
   static readonly HISTORY_TITLE: string = 'search.history.title';
   static readonly HISTORY_CLEAR: string = 'search.history.clear';
   static readonly LOAD_MORE: string = 'search.load_more';
@@ -102,10 +108,13 @@ export class SearchPurchaseUi {
 @ObservedV2
 export class SearchPasteUi {
   @Trace entryVisible: boolean = true;
+  @Trace lookupHint: string = '';
+  @Trace lookupDisabled: boolean = false;
 }
 
 /** 页面的出口（entry 接 Router、网络与 App 能力）。 */
 export class SearchPageConfig {
+  placement: SlotReader | null = null;
   readonly controller: SearchController;
   readonly texts: SearchTexts;
   /**
@@ -118,6 +127,11 @@ export class SearchPageConfig {
   initialPlatform: string | null = null;
   /** 本进程内的搜索历史（新的在前；SearchTyping「搜索历史」）。TODO(N-27)：是否持久化、条数上限未规定，不落盘。 */
   history: string[] = [];
+  loadHotWords: (publish: (words: string[], placeholder: string) => void) => void = (_publish: (words: string[], placeholder: string) => void) => {
+  };
+  clearHotWords: () => void = () => {
+  };
+  canSelectHotWord: (word: string) => boolean = (_word: string): boolean => false;
   onHistory: (keyword: string) => void = (_k: string) => {
   };
   onClearHistory: () => void = () => {
@@ -138,6 +152,11 @@ export class SearchPageConfig {
   readonly purchase: SearchPurchaseUi = new SearchPurchaseUi();
   /** 剪贴板粘贴区的显示状态（APP-07；本页按搜索快照写 entryVisible）。 */
   readonly paste: SearchPasteUi = new SearchPasteUi();
+  lookupHint: (text: string) => string = (_text: string): string => '';
+  editLookup: () => void = () => {
+  };
+  submitLookup: (text: string) => void = (_text: string) => {
+  };
   /**
    * 进程被系统回收后重开时恢复的页面状态（共性第 20 条；entry 的 PageRestorer 交接，只给恢复出来的那一个页面实例）。
    * 有它时不看路由参数，按它恢复条件、未提交的输入与弹层草稿、滚动锚点。
@@ -176,13 +195,32 @@ class ResultCard {
   readonly raw: Record<string, Object>;
   readonly data: ProductCardData;
   readonly limited: ProductCardData;
+  /** 平台购买状态：变了要重新映射。 */
+  readonly status: string;
   readonly key: string;
+  /** 量过的宽度 / 字号，与当时放不放得进两列（翻页不重复量）。 */
+  measuredFor: string = '';
+  fits: boolean = false;
 
-  constructor(raw: Record<string, Object>, data: ProductCardData, limited: ProductCardData, key: string) {
+  constructor(raw: Record<string, Object>, data: ProductCardData, limited: ProductCardData, status: string, key: string) {
     this.raw = raw;
+    data.searchResult = true;
+    limited.searchResult = true;
     this.data = data;
     this.limited = limited;
+    this.status = status;
     this.key = key;
+  }
+}
+
+/** 分组只持有原卡片，不再映射动作或拆开原始归属数据。 */
+class ResultLine {
+  readonly cards: ResultCard[];
+  readonly key: string;
+
+  constructor(cards: ResultCard[], columns: number) {
+    this.cards = cards;
+    this.key = columns + ':' + cards.map((card: ResultCard): string => card.key).join('|');
   }
 }
 
@@ -224,7 +262,6 @@ export class SearchModel {
   @Trace sheetMin: string = '';
   @Trace sheetMax: string = '';
   @Trace sheetError: string = '';
-  @Trace generation: number = 0;
 }
 
 const ID_BACK: string = 'search_back';
@@ -289,7 +326,26 @@ export struct SearchView {
   private shownFailure: number = 0;
   /** 当前显示的卡片（列表结果，或无结果时的推荐）。 */
   private shownItems: Record<string, Object>[] = [];
-  /** 每一行对应的卡片（不是卡片为 null），与 results() 的行顺序一致（SearchRows.of）。 */
+  @Local lines: ResultLine[] = [];
+  @Local hotWords: string[] = [];
+  @Local placement: SlotSnapshot | null = null;
+  @Local placementCards: ResultCard[] = [];
+  private placementActive: boolean = false;
+  @Local defaultWord: string = '';
+  private hotActive: boolean = false;
+  private pageShown: boolean = false;
+  @Local columns: number = 1;
+  @Local canSwitch: boolean = false;
+  @Local fontScale: CouliFontScale = CouliFontScale.shared();
+  private preferGrid: boolean = false;
+  private resultWidth: number = 0;
+  private resultLayout: SearchResultLayout = new SearchResultLayout(0, 0, 1);
+  private layoutRound: number = -1;
+  private pendingTop: ViewportTop | null = null;
+  private retainedTop: number = -1;
+  // 列数变化可能让页脚进入视口，不应因此发起翻页。用户再次滚动或手动加载时恢复。
+  private layoutOnly: boolean = false;
+  /** 每个逻辑行仍只对应一张卡片。 */
   private rows: (Record<string, Object> | null)[] = [];
   /**
    * 滚动保持（共性第 17、20、29、32、33、37 条）：锚点按实际视口记、覆盖时冻结、只有新一轮查询才清；进程回收后的恢复是
@@ -297,7 +353,7 @@ export struct SearchView {
    */
   private keeper: SearchScrollKeeper = new SearchScrollKeeper(new ListScrollHost(
     (): void => this.listScroller.scrollToIndex(0),
-    (row: number, extra: number): void => this.listScroller.scrollToIndex(row, false, ScrollAlign.START,
+    (row: number, extra: number): void => this.listScroller.scrollToIndex(this.resultLayout.physical(row), false, ScrollAlign.START,
       { extraOffset: LengthMetrics.vp(extra) }),
     (): boolean => this.config.controller.loadMore(),
     (): ViewportTop | null => this.measureTop()));
@@ -306,10 +362,12 @@ export struct SearchView {
   private visibleLast: number = -1;
   /** 布局完成的回调（UIObserver didLayout）：推进等布局的恢复任务。 */
   private layoutListener: () => void = (): void => {
+    this.restoreLine();
     this.keeper.layoutReady();
   };
   /** 各平台购买状态（快照里的 purchase）。 */
   private purchase: Record<string, string> = {};
+  private cardSerial: number = 0;
   /** 平台 not_launched 的卡不显示返利（共性第 31 条）：说明区也不放它的返利句。 */
   private rebateHidden: (item: Record<string, Object>) => boolean = (item: Record<string, Object>): boolean => {
     const platform: Object | undefined = item['platform'];
@@ -341,6 +399,7 @@ export struct SearchView {
   };
 
   aboutToAppear(): void {
+    CouliFontScale.attach(this.getUIContext());
     const life: SearchPageLife = this.config.life;
     // 出栈的同步出口（onWillDisappear → life.exit）同时作废：恢复任务、布局观察、被覆盖 / 进后台回调（共性第 39 条）。
     this.keeper.bindLife(life);
@@ -349,8 +408,8 @@ export struct SearchView {
     this.keeper.onTakeover = (): void => this.persist();
     this.config.onCovered = (covered: boolean): void => this.setCovered(covered);
     this.config.fillAndSearch = (q: string): void => {
-      this.model.inputText = q;
-      if (q.trim().length > 0) {
+      this.changeInput(q);
+      if (q.trim().length > 0 && this.config.paste.lookupHint.length === 0) {
         this.submit();
       }
     };
@@ -377,6 +436,7 @@ export struct SearchView {
     if (restored !== null) {
       // 进程回收后恢复（共性第 20 条）：输入、弹层草稿照保存的值；条件交给执行器（轮次不变，不算新查询）。
       this.model.inputText = restored.draft.inputText;
+      this.config.paste.lookupHint = this.config.lookupHint(this.model.inputText);
       this.model.sheetMin = restored.draft.sheetMin;
       this.model.sheetMax = restored.draft.sheetMax;
       this.model.sheetOpen = restored.draft.sheetOpen;
@@ -385,6 +445,12 @@ export struct SearchView {
     }
     if (this.config.initialQuery !== null) {
       this.model.inputText = this.config.initialQuery;
+      this.config.paste.lookupHint = this.config.lookupHint(this.model.inputText);
+      if (this.config.paste.lookupHint.length > 0) {
+        // 外部预填只进编辑状态，不自动识别、上传或写历史。
+        this.config.controller.open(null, this.config.initialPlatform);
+        return;
+      }
     }
     this.config.controller.open(this.config.initialQuery, this.config.initialPlatform);
     if (this.config.initialQuery !== null) {
@@ -397,7 +463,7 @@ export struct SearchView {
     const r: SearchPageRecord = new SearchPageRecord();
     r.conditions = this.config.controller.conditions();
     const d: SearchDraft = new SearchDraft();
-    d.inputText = this.model.inputText;
+    d.inputText = this.config.paste.lookupHint.length > 0 ? '' : this.model.inputText;
     d.sheetOpen = this.model.sheetOpen;
     d.sheetMin = this.model.sheetMin;
     d.sheetMax = this.model.sheetMax;
@@ -415,6 +481,9 @@ export struct SearchView {
 
   /** 页面出栈（life.exit）：注销布局观察，被覆盖 / 进后台的回调改成什么都不做。 */
   private detach(): void {
+    this.pageShown = false;
+    this.syncHotWords();
+    this.syncPlacement();
     CouliFocusReturn.cancel(this.sheetFocus);
     this.sheetFocus = 0;
     try {
@@ -509,6 +578,9 @@ export struct SearchView {
   }
 
   private t(key: string): string {
+    if (key === SearchKeys.PLACEHOLDER && this.defaultWord.length > 0) {
+      return this.defaultWord;
+    }
     return this.config.texts.text(key);
   }
 
@@ -516,24 +588,94 @@ export struct SearchView {
     return platform === null ? '' : this.t(ProductCardKeys.platform(platform));
   }
 
-  private toCards(items: Record<string, Object>[], prefix: string, purchase: Record<string, string>): ResultCard[] {
+  /** 原始卡与平台状态都没变的沿用上一次的卡（key 不变，列表不重建它）：翻页只新建新到的卡。 */
+  private toCards(items: Record<string, Object>[], old: ResultCard[], purchase: Record<string, string>): ResultCard[] {
     const now: number = Date.now();
     return items.map((raw: Record<string, Object>, index: number) => {
-      const key: Object | undefined = raw['product_key'];
       const platform: Object | undefined = raw['platform'];
       // 平台购买状态（features.platform_status，共性第 27 条）：点击前就按状态展示。
       const status: string = typeof platform === 'string' ? (purchase[platform as string] ?? PURCHASE_ON) : PURCHASE_ON;
+      if (index < old.length && old[index].raw === raw && old[index].status === status) {
+        return old[index];
+      }
       return new ResultCard(raw, ProductCardMapper.fromCard(raw, this.config.texts, true, now, status),
         ProductCardMapper.fromCard(raw, this.config.texts, false, now, status),
-        prefix + this.model.generation + ':' + index + ':' + (typeof key === 'string' ? key as string : ''));
+        status, 'c' + (++this.cardSerial));
     });
+  }
+
+  @Monitor('fontScale.scale')
+  onFontScale(): void {
+    this.layoutResults(true);
+  }
+
+  /** 全部卡都放得进两列才允许切换；量过的卡在同一宽度、字号下不再量。 */
+  private gridFits(cards: ResultCard[]): boolean {
+    const size: string = this.resultWidth + '|' + this.fontScale.scale;
+    for (const card of cards) {
+      if (card.measuredFor !== size) {
+        card.measuredFor = size;
+        card.fits = ProductCardMeasure.searchGridFits(this.getUIContext(), [card.data], this.resultWidth, this.fontScale.scale);
+      }
+      if (!card.fits) {
+        return false;
+      }
+    }
+    return cards.length > 0;
+  }
+
+  /** 保留左上商品，横排第偶数张折到右列时，切回横排仍以它为锚点。 */
+  private layoutResults(sameRound: boolean): void {
+    const cards: ResultCard[] = this.model.phase === SearchPhase.EMPTY ? this.model.fallbackCards : this.model.cards;
+    this.canSwitch = this.gridFits(cards);
+    const next: number = this.canSwitch && this.preferGrid ? 2 : 1;
+    const start: number = SearchRows.firstCardRow(this.rows);
+    const placementRows = this.placement === null ? 0 : 1;
+    const moved = placementRows !== this.resultLayout.placementRows;
+    if (!sameRound || cards.length === 0 || this.model.loadingMore) {
+      this.layoutOnly = false;
+    } else if (next !== this.columns || moved) {
+      this.layoutOnly = true;
+    }
+    if (!sameRound || cards.length === 0) {
+      this.pendingTop = null;
+      this.retainedTop = -1;
+    } else if ((next !== this.columns || moved || start !== this.resultLayout.leading) && this.keeper.restoring === null) {
+      const top: ViewportTop | null = this.pendingTop ?? this.measureTop();
+      if (top !== null && top.top <= 0 && top.card < this.shownItems.length
+        && (!moved || top.card > 0 || top.top < -CouliSpacing.space3)) {
+        const old: Record<string, Object> = this.shownItems[top.card];
+        const index: number = cards.findIndex((card: ResultCard): boolean =>
+          card.raw === old || (typeof old['product_key'] === 'string'
+            && card.raw['platform'] === old['platform'] && card.raw['product_key'] === old['product_key']));
+        this.retainedTop = index >= 0 ? index : Math.min(top.card, cards.length - 1);
+        // 物理行高度改变时避免旧偏移跨过整行。
+        this.pendingTop = new ViewportTop(this.retainedTop, next === this.columns ? top.top : 0);
+      }
+    }
+    this.columns = next;
+    this.resultLayout = new SearchResultLayout(start, cards.length, next, placementRows);
+    const lines: ResultLine[] = [];
+    for (let i: number = 0; i < cards.length; i += next) {
+      lines.push(new ResultLine(cards.slice(i, i + next), next));
+    }
+    this.lines = lines;
+  }
+
+  private restoreLine(): void {
+    const top: ViewportTop | null = this.pendingTop;
+    if (top === null || !this.config.life.alive || this.keeper.isCovered || this.keeper.restoring !== null) {
+      return;
+    }
+    this.pendingTop = null;
+    const row: number = this.resultLayout.physical(this.resultLayout.leading + top.card);
+    this.listScroller.scrollToIndex(row, false, ScrollAlign.START, { extraOffset: LengthMetrics.vp(-top.top) });
   }
 
   private apply(s: SearchSnapshot): void {
     const m: SearchModel = this.model;
     this.config.paste.entryVisible = s.phase === SearchPhase.IDLE || s.phase === SearchPhase.UNAVAILABLE
       || s.notice !== null;
-    m.generation++;
     m.phase = s.phase;
     m.tabs = s.tabs.slice();
     m.platform = s.platform ?? '';
@@ -541,8 +683,8 @@ export struct SearchView {
     m.hasCoupon = s.hasCoupon;
     m.priceMinFen = s.priceMinFen;
     m.priceMaxFen = s.priceMaxFen;
-    m.cards = this.toCards(s.items, 'r', s.purchase);
-    m.fallbackCards = this.toCards(s.fallbackItems, 'f', s.purchase);
+    m.cards = this.toCards(s.items, m.cards, s.purchase);
+    m.fallbackCards = this.toCards(s.fallbackItems, m.fallbackCards, s.purchase);
     m.endReached = s.endReached;
     m.loadingMore = s.loadingMore;
     m.loadMoreFailed = s.loadMoreFailed;
@@ -554,10 +696,15 @@ export struct SearchView {
     m.idleNotice = SearchLayout.showsIdleNotice(s);
     m.stale = s.stale;
     m.blocked = s.blocked;
-    this.shownItems = SearchRows.cards(s);
+    this.syncHotWords();
+    const sameRound: boolean = this.layoutRound === s.round;
+    this.layoutRound = s.round;
     this.rows = SearchRows.of(s);
+    this.layoutResults(sameRound);
+    this.shownItems = SearchRows.cards(s);
     // 常驻说明区（共性第 13、14、21、25 条）：高度按已加载结果的全部句子预留；显示的句子先按全部结果，滚动后按可见卡片更新。
     this.purchase = s.purchase;
+    this.syncPlacement();
     m.reserveDisclaimers = SearchDisclaimers.lines(this.shownItems, this.config.texts, this.rebateHidden);
     m.disclaimers = m.reserveDisclaimers.slice(0, m.reserveDisclaimers.length);
     this.announceFailure(s);
@@ -590,7 +737,8 @@ export struct SearchView {
   private onVisibleRows(first: number, last: number): void {
     this.visibleFirst = first;
     this.visibleLast = last;
-    const visible: Record<string, Object>[] | null = SearchDisclaimers.visible(this.rows, first, last);
+    const visible: Record<string, Object>[] | null = SearchDisclaimers.visible(this.rows,
+      Math.max(0, this.resultLayout.logical(first)), this.resultLayout.logical(last, true));
     if (visible !== null) {
       const lines: string[] = SearchDisclaimers.lines(visible, this.config.texts, this.rebateHidden);
       if (JSON.stringify(lines) !== JSON.stringify(this.model.disclaimers)) {
@@ -616,14 +764,18 @@ export struct SearchView {
       // 没有布局：按 onScrollIndex 的首行。
     }
     const last: number = Math.max(this.visibleLast, first) + 1;
-    for (let i: number = Math.max(0, first); i <= last && i < rows.length; i++) {
-      if (rows[i] === null) {
+    for (let i: number = Math.max(0, first); i <= last && i < rows.length + this.resultLayout.placementRows; i++) {
+      const logical: number = this.resultLayout.logical(i);
+      if (logical < 0 || logical >= rows.length || rows[logical] === null) {
         continue;
       }
       try {
         // getItemRect：相对列表组件左上角的位置（vp）。
         const top: number = this.listScroller.getItemRect(i).y - CouliSpacing.space3;
-        const card: number = this.keeper.cardIndexOfRow(i);
+        let card: number = this.keeper.cardIndexOfRow(logical);
+        if (this.columns === 2 && this.retainedTop === card + 1 && card + 1 < this.resultLayout.count) {
+          card++;
+        }
         return card < 0 ? null : new ViewportTop(card, top);
       } catch (e) {
         return null;
@@ -641,12 +793,15 @@ export struct SearchView {
       return;
     }
     this.sheetCovered = covered;
+    this.pageShown = !covered;
+    this.syncHotWords();
     if (covered) {
       // 被详情盖住算离页：排队中的读屏移焦不再发（盖住的页面节点还在树上，旧请求会把读屏焦点拉到看不见的页面）。
       CouliFocusReturn.cancel(this.sheetFocus);
       this.sheetFocus = 0;
     }
     this.keeper.setCovered(covered);
+    this.syncPlacement();
     if (covered) {
       this.config.onPersistNow(this.record());
     }
@@ -659,6 +814,68 @@ export struct SearchView {
       this.model.platform.length > 0 ? this.model.platform : null, SearchKeys.GENERIC);
   }
 
+  private syncPlacement(): void {
+    const phase = this.model.phase;
+    const show = this.pageShown && this.config.life.alive && !this.model.blocked
+      && (phase === SearchPhase.CONTENT || phase === SearchPhase.EMPTY);
+    if (show === this.placementActive) {
+      return;
+    }
+    this.placementActive = show;
+    if (!show) {
+      this.config.placement?.clear();
+      this.placement = null;
+      this.placementCards = [];
+      return;
+    }
+    this.config.placement?.load((snapshot: SlotSnapshot | null): void => {
+      if (!this.placementActive || this.placement === snapshot || !this.config.life.alive) {
+        return;
+      }
+      this.placement = snapshot;
+      this.placementCards = snapshot === null ? [] : this.toCards(snapshot.content.products, [], this.purchase);
+      this.layoutResults(true);
+    });
+  }
+
+  private openMore(view: SlotSnapshot): void {
+    if (view.content.more !== null) {
+      this.config.placement?.tap(view, view.content.more);
+    }
+  }
+
+  private openPlacementProduct(view: SlotSnapshot, card: ResultCard): void {
+    if (this.config.placement?.canOpenProduct(view, card.raw)) {
+      this.openCard(card);
+    }
+  }
+
+  private syncHotWords(): void {
+    const show: boolean = this.pageShown && this.config.life.alive && this.model.phase === SearchPhase.IDLE
+      && this.model.tabs.length > 0 && !this.model.blocked;
+    if (show === this.hotActive) {
+      return;
+    }
+    this.hotActive = show;
+    if (show) {
+      this.config.loadHotWords((words: string[], placeholder: string): void => {
+        this.defaultWord = placeholder;
+        this.hotWords = words;
+      });
+    } else {
+      this.config.clearHotWords();
+      this.defaultWord = '';
+      this.hotWords = [];
+    }
+  }
+
+  private searchHotWord(word: string): void {
+    if (!this.hotActive || !this.config.canSelectHotWord(word)) {
+      return;
+    }
+    this.config.fillAndSearch(word);
+  }
+
   private remember(keyword: string): void {
     const k: string = keyword.trim();
     if (k.length === 0) {
@@ -668,7 +885,25 @@ export struct SearchView {
     this.model.history = this.config.history.slice();
   }
 
+  private changeInput(value: string): void {
+    if (this.model.inputText !== value) {
+      this.config.editLookup();
+    }
+    this.config.paste.lookupHint = this.config.lookupHint(value);
+    // 链接允许长文本，普通商品名仍遵守原搜索框的 100 字限制。
+    this.model.inputText = this.config.paste.lookupHint.length > 0 ? value : CodePoints.split(value).slice(0, 100).join('');
+    this.persist();
+  }
+
   private submit(): void {
+    if (this.config.paste.lookupHint.length > 0) {
+      if (this.config.paste.lookupDisabled || this.model.blocked) {
+        return;
+      }
+      this.inputController.stopEditing();
+      this.config.submitLookup(this.model.inputText);
+      return;
+    }
     if (this.config.controller.submit(this.model.inputText)) {
       this.remember(this.model.inputText);
       this.inputController.stopEditing();
@@ -734,7 +969,7 @@ export struct SearchView {
   iconButton(icon: string, label: string, id: string, action: () => void) {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
       // FU-HM-ROOTSHOWN-CHAIN（D10-1943 (b)）：原 CouliIcon 根是 Stack（不可获焦），整按钮在设备上不可获焦；换成同尺寸、可获焦的 SymbolGlyph 叶子，外层 Button 不动。
-      SymbolGlyph(couliSymbol(icon))
+      SymbolGlyph(icon === 'grid' ? $r('sys.symbol.square_grid_2x2') : couliSymbol(icon))
         .fontSize(24 + 'vp')
         .fontColor([CouliColors.textPrimary])
         .width(24)
@@ -769,14 +1004,13 @@ export struct SearchView {
           .fontSize(CouliTypography.body.fontSize)
           .fontColor(CouliColors.textPrimary)
           .placeholderColor(CouliColors.textSecondary)
-          .maxLength(100)
+          .maxLength(4000)
           .enterKeyType(EnterKeyType.Search)
           // 进程回收后恢复的页面不自动弹键盘（恢复的是结果列表与滚动位置）。
           .defaultFocus(this.config.initialQuery === null && this.config.restored === null)
           .accessibilityText(this.t(SearchKeys.INPUT_LABEL))
           .onChange((value: string) => {
-            this.model.inputText = value;
-            this.persist();
+            this.changeInput(value);
           })
           .onSubmit(() => {
             this.submit();
@@ -799,7 +1033,7 @@ export struct SearchView {
           .accessibilityText(this.t(SearchKeys.CLEAR))
           .focusBox(CouliFocus.box)
           .onClick(() => {
-            this.model.inputText = '';
+            this.changeInput('');
           })
         }
       }
@@ -811,11 +1045,11 @@ export struct SearchView {
       .backgroundColor(CouliColors.backgroundSurface)
 
       CouliButton({
-        text: this.t(SearchKeys.SUBMIT),
+        text: this.t(this.config.paste.lookupHint.length > 0 ? SearchKeys.LOOKUP : SearchKeys.SUBMIT),
         variant: CouliButtonVariant.PRIMARY,
         buttonSize: CouliButtonSize.REGULAR,
         buttonId: ID_SUBMIT,
-        disabled: this.model.blocked,
+        disabled: this.model.blocked || (this.config.paste.lookupHint.length > 0 && this.config.paste.lookupDisabled),
         onTap: () => this.submit()
       })
     }
@@ -827,6 +1061,20 @@ export struct SearchView {
   @Builder
   history() {
     Column({ space: CouliSpacing.space3 }) {
+      if (this.hotWords.length > 0 && this.model.inputText.trim().length === 0) {
+        Text(this.t(SearchKeys.HOT_TITLE))
+          .id('search_hot_title')
+          .width('100%')
+          .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary,
+            CouliFontWeight.semibold))
+          .accessibilityRole(AccessibilityRoleType.TITLE_BAR)
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(CouliSpacing.space2),
+          cross: LengthMetrics.vp(0) } }) {
+          ForEach(this.hotWords, (word: string, index: number) => {
+            SearchChip({ label: word, chipId: 'search_hot_' + index.toString(), onTap: () => this.searchHotWord(word) })
+          }, (word: string) => word)
+        }
+      }
       if (this.model.history.length > 0) {
         Row() {
           Text(this.t(SearchKeys.HISTORY_TITLE))
@@ -850,7 +1098,7 @@ export struct SearchView {
           cross: LengthMetrics.vp(0) } }) {
           ForEach(this.model.history, (word: string) => {
             SearchChip({ label: word, chipId: 'search_history_' + word, onTap: () => {
-              this.model.inputText = word;
+              this.changeInput(word);
               this.submit();
             } })
           }, (word: string) => word)
@@ -930,23 +1178,33 @@ export struct SearchView {
 
   @Builder
   filterRow() {
-    Scroll() {
-      Row({ space: CouliSpacing.space2 }) {
-        SearchChip({ label: this.t(SearchKeys.FILTER_COUPON), selected: this.model.hasCoupon, chipId: ID_FILTER_COUPON,
-          onTap: () => {
-            this.config.controller.setFilters(!this.model.hasCoupon, this.model.priceMinFen, this.model.priceMaxFen);
-          } })
-        SearchChip({ label: this.priceChipLabel(), selected: this.model.priceMinFen !== null
-          || this.model.priceMaxFen !== null, chipId: ID_FILTER_PRICE, trailing: 'chevron-down',
-          onTap: () => this.openSheet() })
+    Row() {
+      Scroll() {
+        Row({ space: CouliSpacing.space2 }) {
+          SearchChip({ label: this.t(SearchKeys.FILTER_COUPON), selected: this.model.hasCoupon, chipId: ID_FILTER_COUPON,
+            onTap: () => {
+              this.config.controller.setFilters(!this.model.hasCoupon, this.model.priceMinFen, this.model.priceMaxFen);
+            } })
+          SearchChip({ label: this.priceChipLabel(), selected: this.model.priceMinFen !== null
+            || this.model.priceMaxFen !== null, chipId: ID_FILTER_PRICE, trailing: 'chevron-down',
+            onTap: () => this.openSheet() })
+        }
+        .padding({ left: CouliSpacing.space4, right: CouliSpacing.space4 })
+        .enabled(!this.model.blocked)
       }
-      .padding({ left: CouliSpacing.space4, right: CouliSpacing.space4 })
-      .enabled(!this.model.blocked)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
+      .align(Alignment.Start)
+      if (this.canSwitch && !this.model.blocked) {
+        this.iconButton(this.columns === 2 ? 'ledger' : 'grid',
+          this.t(this.columns === 2 ? SearchKeys.LAYOUT_LIST : SearchKeys.LAYOUT_GRID), 'search_layout', () => {
+            this.preferGrid = this.columns !== 2;
+            this.layoutResults(true);
+          })
+      }
     }
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off)
     .width('100%')
-    .align(Alignment.Start)
     .bindSheet(this.model.sheetOpen, this.priceSheet(), {
       height: SheetSize.FIT_CONTENT,
       dragBar: true,
@@ -1121,7 +1379,8 @@ export struct SearchView {
       ProductCard({
         // 购买 42901 限流期间（Retry-After）按钮置灰、到期恢复（H-R2-07）
         data: this.config.purchase.buyLimited ? card.limited : card.data,
-        variant: ProductCardVariant.LIST,
+        variant: this.columns === 2 ? ProductCardVariant.GRID : ProductCardVariant.LIST,
+        showBuy: true,
         onBuy: () => this.buy(card)
       })
       if (this.compareCard(card)) {
@@ -1205,6 +1464,88 @@ export struct SearchView {
   }
 
   @Builder
+  placementLabel(label: string) {
+    if (label.length > 0) {
+      Text(label)
+        .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
+        .padding(CouliSpacing.space1)
+        .backgroundColor(CouliColors.backgroundSurface)
+        .borderRadius(CouliRadius.pill)
+    }
+  }
+
+  @Builder
+  placementBody(view: SlotSnapshot) {
+    if (view.content.type === 'banner') {
+      Swiper() {
+        ForEach(view.content.items, (item: SlotItem, index: number) => {
+          Stack({ alignContent: Alignment.TopStart }) {
+            Image(item.picture)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .accessibilityLevel('no')
+            this.placementLabel(item.label)
+          }
+          .id('search_top_banner_' + index)
+          .width('100%')
+          .height('100%')
+          .accessibilityGroup(true)
+          .accessibilityText((item.title || this.t('search.placement_ad')) + ' ' + item.label)
+          .accessibilityRole(AccessibilityRoleType.BUTTON)
+          .focusable(true)
+          .focusBox(CouliFocus.box)
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
+          .onClick(() => this.config.placement?.tap(view, item.action))
+        }, (_item: SlotItem, index: number): string => view.revision + '_' + index)
+      }
+      .width('100%')
+      .aspectRatio(1 / view.content.heightRatio)
+      .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
+      .autoPlay(view.content.items.length > 1 && view.content.autoplay > 0)
+      .interval(view.content.autoplay)
+      .loop(view.content.items.length > 1)
+      .indicator(view.content.items.length > 1)
+      .clip(true)
+      .borderRadius(CouliRadius.pill)
+    } else {
+      Column({ space: CouliSpacing.space2 }) {
+        Row() {
+          Text(view.content.title || this.t('search.placement_products'))
+            .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary, CouliFontWeight.semibold))
+            .layoutWeight(1)
+            .accessibilityRole(AccessibilityRoleType.TITLE_BAR)
+          if (view.content.more !== null) {
+            CouliButton({ text: this.t('search.placement_more'), variant: CouliButtonVariant.SECONDARY,
+              buttonId: 'search_top_more', onTap: () => this.openMore(view) })
+          }
+        }
+        .width('100%')
+        Scroll() {
+          Row({ space: CouliSpacing.space2 }) {
+            ForEach(this.placementCards, (card: ResultCard) => {
+              Stack({ alignContent: Alignment.TopStart }) {
+                ProductCard({ data: card.data, variant: ProductCardVariant.GRID, showBuy: false })
+                this.placementLabel(typeof card.raw['ad_label'] === 'string' ?
+                  card.raw['ad_label'] as string : view.content.label)
+              }
+              .width(ProductGridLayout.MIN_COLUMN * Math.max(1, this.fontScale.scale))
+              .focusable(true)
+              .focusBox(CouliFocus.box)
+              .clickEffect({ level: ClickEffectLevel.LIGHT })
+              .onClick(() => this.openPlacementProduct(view, card))
+            }, (card: ResultCard): string => view.revision + '_' + card.key)
+          }
+          .alignItems(VerticalAlign.Top)
+        }
+        .width('100%')
+        .scrollable(ScrollDirection.Horizontal)
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
   results() {
     List({ space: CouliSpacing.space3, scroller: this.listScroller }) {
       if (this.model.phase === SearchPhase.LOADING) {
@@ -1229,6 +1570,12 @@ export struct SearchView {
           }
         }
       } else {
+        if (this.placement !== null) {
+          ListItem() {
+            this.placementBody(this.placement)
+          }
+          .id('search_top')
+        }
         if (this.model.noticeText.length > 0) {
           ListItem() {
             this.banner(this.model.noticeText, 'search_notice')
@@ -1257,18 +1604,25 @@ export struct SearchView {
               .alignItems(HorizontalAlign.Start)
               .width('100%')
             }
-            ForEach(this.model.fallbackCards, (card: ResultCard) => {
-              ListItem() {
-                this.cardItem(card)
-              }
-            }, (card: ResultCard) => card.key)
           }
         }
-        ForEach(this.model.cards, (card: ResultCard) => {
+        ForEach(this.lines, (line: ResultLine) => {
           ListItem() {
-            this.cardItem(card)
+            Row({ space: CouliSpacing.space3 }) {
+              ForEach(line.cards, (card: ResultCard) => {
+                Column() {
+                  this.cardItem(card)
+                }
+                .layoutWeight(1)
+              }, (card: ResultCard) => card.key)
+              if (line.cards.length < this.columns) {
+                Blank().layoutWeight(1)
+              }
+            }
+            .alignItems(VerticalAlign.Top)
+            .width('100%')
           }
-        }, (card: ResultCard) => card.key)
+        }, (line: ResultLine) => line.key)
         ListItem() {
           this.listFooter()
         }
@@ -1283,7 +1637,7 @@ export struct SearchView {
     .backgroundColor(CouliColors.backgroundCanvas)
     .onReachEnd(() => {
       if (this.model.phase === SearchPhase.CONTENT && !this.model.endReached && !this.model.loadMoreFailed
-        && !this.model.blocked) {
+        && !this.model.blocked && !this.model.loadingMore && !this.layoutOnly && this.pendingTop === null) {
         this.config.controller.loadMore();
       }
     })
@@ -1299,6 +1653,9 @@ export struct SearchView {
     .onTouch((event: TouchEvent) => {
       // 用户拖动 / 触摸列表：取消进行中的滚动恢复（共性第 33 条），之后按用户的滚动记录。
       if (event.type === TouchType.Down || event.type === TouchType.Move) {
+        this.pendingTop = null;
+        this.retainedTop = -1;
+        this.layoutOnly = false;
         this.keeper.userScroll();
       }
     })
@@ -1431,6 +1788,11 @@ export struct SearchView {
         .width('100%')
         .onAreaChange((_old: Area, now: Area) => {
           this.resultsHeight = now.height as number;
+          const width: number = Math.min(CouliLayout.maxContentWidth, now.width as number);
+          if (width !== this.resultWidth) {
+            this.resultWidth = width;
+            this.layoutResults(true);
+          }
         })
       }
     }

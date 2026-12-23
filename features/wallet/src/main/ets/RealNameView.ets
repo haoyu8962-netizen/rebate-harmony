@@ -364,6 +364,8 @@ class LaborModel {
   @Trace loading: boolean = true;
   @Trace version: string = '';
   @Trace sha: string = '';
+  @Trace needSign: boolean = true;
+  @Trace signedVersion: string = '';
   @Trace text: string = '';
   @Trace checked: boolean = false;
   @Trace signing: boolean = false;
@@ -376,7 +378,7 @@ class LaborModel {
 
 /**
  * 劳务协议签署（LaborAgreement 路由，只有 in_app，不接受任何参数；设计稿 LaborAgreement；G02）。全文区可滚动、读屏能完整读到；勾选默认
- * 不勾，勾选后【同意并签署】可用；签署成功后出栈回 Withdraw（不自动提交）。Release 构建全文区显示「协议正文暂未提供」，按钮置灰。
+ * 不勾，勾选后【同意并签署】可用；签署成功后出栈回 Withdraw（不自动提交）。仍有效的签署记录只提示已签版本。
  */
 @ComponentV2
 export struct LaborAgreementPage {
@@ -398,6 +400,8 @@ export struct LaborAgreementPage {
     m.loading = s.loading;
     m.version = s.version ?? '';
     m.sha = s.sha256 ?? '';
+    m.needSign = s.needSign;
+    m.signedVersion = s.signedVersion ?? '';
     m.text = s.text ?? '';
     m.checked = s.checked;
     m.signing = s.signing;
@@ -497,43 +501,49 @@ export struct LaborAgreementPage {
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
       Column({ space: CouliSpacing.space2 }) {
-        Row({ space: CouliSpacing.space3 }) {
-          Checkbox({ name: 'labor_agree' })
-            .select(this.model.checked)
-            .width(22)
-            .height(22)
-            .shape(CheckBoxShape.ROUNDED_SQUARE)
-            .selectedColor(CouliColors.brandPrimary)
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityLevel('no')
-          Text(this.t('labor.check'))
+        if (!this.model.needSign) {
+          Text(fmt1(this.config.texts, 'labor.signed_version', 'version', this.model.signedVersion))
+            .id('labor_signed_version')
             .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
-            .layoutWeight(1)
+        } else {
+          Row({ space: CouliSpacing.space3 }) {
+            Checkbox({ name: 'labor_agree' })
+              .select(this.model.checked)
+              .width(22)
+              .height(22)
+              .shape(CheckBoxShape.ROUNDED_SQUARE)
+              .selectedColor(CouliColors.brandPrimary)
+              .hitTestBehavior(HitTestMode.None)
+              .accessibilityLevel('no')
+            Text(this.t('labor.check'))
+              .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
+          .id('labor_check')
+          .accessibilityGroup(true)
+          .accessibilityText(this.t('labor.check'))
+          .accessibilityRole(AccessibilityRoleType.CHECKBOX)
+          .accessibilityChecked(this.model.checked)
+          .enabled(!this.model.unavailable && !this.model.loading && !this.model.signing && this.model.text.length > 0)
+          .focusable(true)
+          .focusBox(CouliFocus.box)
+          .onClick(() => this.config.controller.setChecked(!this.model.checked))
+          // 绑定构建时显示的协议版本与 sha256（共性第 4 条）：协议被重新取到别的版本时，旧按钮不签新版本。
+          ForEach([new RenderBound(0, this.model.version, 0, this.model.sha)], (bound: RenderBound) => {
+            CouliButton({
+              text: this.model.signing ? this.t('labor.signing') : this.t('labor.sign'),
+              fullWidth: true,
+              loading: this.model.signing,
+              disabled: !this.model.canSign,
+              buttonId: 'labor_sign',
+              onTap: () => {
+                this.config.controller.sign(bound.text, bound.extra);
+              }
+            })
+          }, (bound: RenderBound) => 'labor_sign_' + bound.id)
         }
-        .width('100%')
-        .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
-        .id('labor_check')
-        .accessibilityGroup(true)
-        .accessibilityText(this.t('labor.check'))
-        .accessibilityRole(AccessibilityRoleType.CHECKBOX)
-        .accessibilityChecked(this.model.checked)
-        .enabled(!this.model.unavailable)
-        .focusable(true)
-        .focusBox(CouliFocus.box)
-        .onClick(() => this.config.controller.setChecked(!this.model.checked))
-        // 绑定构建时显示的协议版本与 sha256（共性第 4 条）：协议被重新取到别的版本时，旧按钮不签新版本。
-        ForEach([new RenderBound(0, this.model.version, 0, this.model.sha)], (bound: RenderBound) => {
-          CouliButton({
-            text: this.model.signing ? this.t('labor.signing') : this.t('labor.sign'),
-            fullWidth: true,
-            loading: this.model.signing,
-            disabled: !this.model.canSign,
-            buttonId: 'labor_sign',
-            onTap: () => {
-              this.config.controller.sign(bound.text, bound.extra);
-            }
-          })
-        }, (bound: RenderBound) => 'labor_sign_' + bound.id)
       }
       .width('100%')
       .constraintSize({ maxWidth: CouliLayout.maxContentWidth })

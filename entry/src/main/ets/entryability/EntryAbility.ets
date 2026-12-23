@@ -149,6 +149,7 @@ export default class EntryAbility extends UIAbility {
 
   /** 回前台（含冷启动后的第一次）：距上次成功的版本检查超过复查间隔再查（03 §4.1）。 */
   onForeground(): void {
+    AppRouting.shared.setForeground(true);
     // APP-07 / HM-05r：一次回前台（冷启动后的第一次也算）：协调器标记本轮；首页根页就绪后按门控（默认开启，不弹用途说明）在具备
     // 资格且已授权时自动读取，Release 不具备资格（D1）只保留 PasteButton。
     AppClipboard.shared.onForeground();
@@ -171,6 +172,8 @@ export default class EntryAbility extends UIAbility {
    * 滚动停下的回调与异步 flush）。
    */
   onBackground(): void {
+    AppClientCore.shared.usage.foreground(false);
+    AppRouting.shared.setForeground(false);
     // APP-07：进后台即作废（PasteButton 临时授权随之失效；在途读取与 parse 的迟到结果只丢弃）。
     AppClipboard.shared.onBackground();
     AppSearch.shared.saveNow();

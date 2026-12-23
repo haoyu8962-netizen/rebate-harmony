@@ -17,7 +17,7 @@ import {
   TransportRequest, TransportResponse, WalletDeps, WalletMessage, WithdrawController, WithdrawPhase
 } from '../../Index';
 import { envelope, header, Rig } from './NetworkTestRig';
-import { NOW, openWithdraw, passStepUp, settle, TEST_PHONE, WalletFixture } from './WalletIntegration.test';
+import { NOW, openWithdraw, passStepUp, settle, TEST_PHONE, WalletFixture, withdrawal } from './WalletIntegration.test';
 import {
   AccountFixture, applyWithStepUp, openDeletion, PHONE as ACCOUNT_PHONE, settle as accountSettle, toStep2
 } from './AccountIntegration.test';
@@ -119,14 +119,38 @@ async function sendOnly(s: StepUpController): Promise<boolean> {
   return issued;
 }
 
+/** D38：提现全程不发码、不验证、不带二次验证令牌。 */
+function expectWithdrawNoStepUp(f: WalletFixture, c: WithdrawController): void {
+  expect(c.snapshot.stepUpAction).assertNull();
+  expect(c.createStepUp()).assertNull();
+  expect(walletSent(f, SMS).length).assertEqual(0);
+  expect(walletSent(f, VERIFY).length).assertEqual(0);
+  for (const r of walletSent(f, 'POST /v1/withdrawals')) {
+    expect('withdraw-token:' + String(header(r, 'X-Step-Up-Token'))).assertEqual('withdraw-token:undefined');
+  }
+}
+
+function withdrawOk(_r: TransportRequest): TransportResponse {
+  return envelope(0, withdrawal('W1', 'PENDING_REVIEW', 1000, '2026-10-12T10:30:00+08:00', ',"channel_order_id":null'));
+}
+
+/** 提现页填 10 元并提交一次。 */
+async function submitWithdraw(c: WithdrawController): Promise<void> {
+  c.fillQuick(1000, c.snapshot.version);
+  await settle();
+  expect(c.submit()).assertTrue();
+  await settle();
+}
+
 export default function lockHarmonySeg3Test() {
   describe('LockHarmonySeg3', () => {
     // ================================================================ 1. step_up 发码（D10-1635 ①、D10-1658 ①、03 §4.2 第四条）
 
-    // 依据：D10-1635 ①、D10-1658 ①：step_up 发码请求体不带 phone；号码只作 SmsResendClock 的键。四个 action 同一执行器。
+    // 依据：D10-1635 ①、D10-1658 ①：step_up 发码请求体不带 phone；号码只作 SmsResendClock 的键。
+    // D38：提现不再二次验证，合法 action 只剩三个；提现面板零发码。
     // 先红：HEAD 请求体是 {phone, purpose, action}（StepUpController.ets:193），keys 断言红。
-    it('s3_1_1_step_up_sms_body_has_no_phone_for_all_four_actions_and_carries_bearer', 0, async () => {
-      const actions: string[] = ['withdraw', PAYOUT_ACTION, 'phone_change', 'account_deletion'];
+    it('s3_1_1_step_up_sms_body_has_no_phone_for_three_actions_and_withdraw_sends_none', 0, async () => {
+      const actions: string[] = [PAYOUT_ACTION, 'phone_change', 'account_deletion'];
       for (const action of actions) {
         const f: WalletFixture = new WalletFixture();
         f.session.sync();
@@ -144,22 +168,38 @@ export default function lockHarmonySeg3Test() {
         expect(s.snapshot.sent).assertTrue();
         s.close();
       }
+      const g: WalletFixture = new WalletFixture();
+      g.session.sync();
+      const w: StepUpController = new StepUpController(walletDeps(g), 'withdraw', 'user-1');
+      expect(await sendOnly(w)).assertFalse();
+      expect(w.snapshot.scopeDenied).assertTrue();
+      expect(w.snapshot.sent).assertFalse();
+      expect(walletSent(g, SMS).length).assertEqual(0);
+      w.close();
     });
 
-    // 依据：同上，经生产调用点：提现 10003 → 面板发码；换号第 1 步；注销申请 10003 → 面板发码。
+    // 依据：同上，经生产调用点：改收款 10003 → 面板发码（D38：提现 10003 零发码）；换号第 1 步；注销申请 10003 → 面板发码。
     // 先红：三处发码体都带 phone（keys 断言红）。
     it('s3_1_2_production_call_points_send_step_up_sms_without_phone', 0, async () => {
       const w: WalletFixture = new WalletFixture();
+      w.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(10003, '{}'));
       w.session.sync();
       const c: WithdrawController = new WithdrawController(walletDeps(w));
       c.onShown();
       await settle();
-      c.fillQuick(1000, c.snapshot.version);
+      await submitWithdraw(c);
+      expectWithdrawNoStepUp(w, c);
+
+      const y: WalletFixture = payoutFixture(payoutSaved);
+      const p: PayoutAccountController = await openPayout(y);
+      fillAlipay(p, PAYOUT_LOGON);
+      p.save();
       await settle();
-      c.submit();
-      await settle();
-      await passStepUp(c);
-      expect('withdraw:' + keysOf(bodyOf(w.last('/v1/auth/sms-codes')))).assertEqual('withdraw:action,purpose');
+      await passStepUp(p);
+      const paySms: TransportRequest[] = walletSent(y, SMS);
+      expect(paySms.length).assertEqual(1);
+      expect('payout:' + keysOf(bodyOf(paySms[0]))).assertEqual('payout:action,purpose');
+      expect((paySms[0].body ?? '').indexOf(TEST_PHONE)).assertEqual(-1);
 
       const a: AccountFixture = new AccountFixture();
       await toStep2(a);
@@ -183,7 +223,7 @@ export default function lockHarmonySeg3Test() {
       const f: WalletFixture = new WalletFixture();
       f.phone = 'bound';
       f.session.sync();
-      const s: StepUpController = new StepUpController(walletDeps(f), 'withdraw', 'user-1');
+      const s: StepUpController = new StepUpController(walletDeps(f), PAYOUT_ACTION, 'user-1');
       expect(await sendOnly(s)).assertTrue();
       expect(s.snapshot.noPhone).assertFalse();
       const sent: TransportRequest[] = walletSent(f, SMS);
@@ -192,7 +232,7 @@ export default function lockHarmonySeg3Test() {
       expect(keysOf(bodyOf(sent[0]))).assertEqual('action,purpose');
       s.close();
       // 同账号、同占位、同 action 重开：恢复倒计时，不再发
-      const again: StepUpController = new StepUpController(walletDeps(f), 'withdraw', 'user-1');
+      const again: StepUpController = new StepUpController(walletDeps(f), PAYOUT_ACTION, 'user-1');
       expect(again.snapshot.sent).assertTrue();
       expect(again.snapshot.countdown > 0).assertTrue();
       expect(again.send()).assertFalse();
@@ -213,7 +253,7 @@ export default function lockHarmonySeg3Test() {
       const d: WalletDeps = walletDeps(f);
       d.account = (): string | null => 'user-1';
       d.scope = (): string => 'pinned-scope';
-      const s: StepUpController = new StepUpController(d, 'withdraw', 'user-1', 'pinned-scope');
+      const s: StepUpController = new StepUpController(d, PAYOUT_ACTION, 'user-1', 'pinned-scope');
       s.send();
       await settle();
       expect(walletSent(f, SMS).length).assertEqual(0);
@@ -292,25 +332,18 @@ export default function lockHarmonySeg3Test() {
       expect(accountSent(f, SMS).length).assertEqual(0);
     });
 
-    // 依据：D10-1667：phone_bound 判据「只拦改收款 / 换号 / 注销，不碰提现」。phone_bound=false 时提现 10003 仍弹面板、照常发码、验证、
-    // 沿用原键重放。
-    // 先红：绿（防改错）。防实现把 phone_bound 判据加在四个 action 共用的入口上。
-    it('s3_2_4_phone_bound_false_does_not_block_withdraw_step_up', 0, async () => {
+    // 依据：D10-1667：phone_bound 判据「只拦改收款 / 换号 / 注销，不碰提现」。D38 之后提现没有二次验证，phone_bound=false 时
+    // 直接提交成功，零发码、零验证。
+    // 先红：绿（防改错）。防实现把 phone_bound 判据加到提现上。
+    it('s3_2_4_phone_bound_false_does_not_block_withdraw', 0, async () => {
       const f: WalletFixture = new WalletFixture();
       f.session.sync();
       const c: WithdrawController = new WithdrawController(walletDeps(f, false));
       c.onShown();
       await settle();
-      c.fillQuick(1000, c.snapshot.version);
-      await settle();
-      c.submit();
-      await settle();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
-      const s: StepUpController = await passStepUp(c);
-      expect(s.snapshot.noPhone).assertFalse();
-      expect(walletSent(f, SMS).length).assertEqual(1);
-      expect(walletSent(f, VERIFY).length).assertEqual(1);
-      expect(walletSent(f, 'POST /v1/withdrawals').length).assertEqual(2);
+      await submitWithdraw(c);
+      expectWithdrawNoStepUp(f, c);
+      expect(walletSent(f, 'POST /v1/withdrawals').length).assertEqual(1);
       expect(c.snapshot.phase).assertEqual(WithdrawPhase.DONE);
     });
 
@@ -433,19 +466,14 @@ export default function lockHarmonySeg3Test() {
       expect(bodyOf(replay)['alipay_logon_id'] as string).assertEqual(PAYOUT_LOGON);
     });
 
-    // 依据：D10-1635 ②、D10-1667：withdraw / phone_change / account_deletion 的 step-up 体只有 {action, code}，不带 summary。
+    // 依据：D10-1635 ②、D10-1667：phone_change / account_deletion 的 step-up 体只有 {action, code}，不带 summary；提现（D38）没有 step-up 请求。
     // 先红：绿（防改错）。防实现给四个 action 一律加摘要（假服务对它们带摘要回 20001）。
-    it('s3_3_4_withdraw_phone_change_deletion_step_up_body_has_no_summary', 0, async () => {
+    it('s3_3_4_phone_change_deletion_step_up_body_has_no_summary_withdraw_none', 0, async () => {
       const w: WalletFixture = new WalletFixture();
+      w.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(10003, '{}'));
       const c: WithdrawController = await openWithdraw(w);
-      c.fillQuick(1000, c.snapshot.version);
-      await settle();
-      c.submit();
-      await settle();
-      await passStepUp(c);
-      const wb: Record<string, Object> = bodyOf(w.last(VERIFY));
-      expect('withdraw:' + keysOf(wb)).assertEqual('withdraw:action,code');
-      expect(wb['action'] as string).assertEqual('withdraw');
+      await submitWithdraw(c);
+      expectWithdrawNoStepUp(w, c);
 
       const a: AccountFixture = new AccountFixture();
       await toStep2(a);
@@ -579,54 +607,63 @@ export default function lockHarmonySeg3Test() {
 
     // ================================================================ 5. 提现（FU-HM-WITHDRAW-NO-STEPUP-ALIGN，D10-1665 / 1667，Q5）
 
-    // 依据：提现不主动弹二次验证（首包前零发码、零验证）；收到 10003 仍弹面板；拿到令牌沿用原幂等键、原体重放；验证体不带摘要（见 s3_3_4）。
+    // 依据：D38（2026-11-14）取代 D10-1665 / 1667：提现没有二次验证。首次提交得到 10003 → 不开面板、不发码、不自动重发，回可编辑；结果
+    // 未知后确认得到 10003 → 仍待确认，用户可再确认，沿用原幂等键、原体。
     // 先红：绿（防改错）。
-    it('s3_5_1_withdraw_not_proactive_10003_opens_panel_replays_original_key', 0, async () => {
+    it('s3_5_1_withdraw_10003_no_panel_no_replay_confirm_keeps_original_key', 0, async () => {
       const f: WalletFixture = new WalletFixture();
+      f.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(10003, '{}'));
       const c: WithdrawController = await openWithdraw(f);
-      c.fillQuick(1000, c.snapshot.version);
+      await submitWithdraw(c);
+      expect(walletSent(f, 'POST /v1/withdrawals').length).assertEqual(1);
+      expect(c.snapshot.phase).assertEqual(WithdrawPhase.EDITING);
+      expectWithdrawNoStepUp(f, c);
+      expect(f.rig.client.pendingFor('createWithdrawal')).assertNull();
+
+      // 结果未知 → 确认得到 10003 → 再确认成功：三次同键同体
+      const g: WalletFixture = new WalletFixture();
+      g.reply('POST /v1/withdrawals', (_r: TransportRequest) => TransportResponse.failed(TransportFailure.DISCONNECT));
+      const c2: WithdrawController = await openWithdraw(g);
+      await submitWithdraw(c2);
+      expect(c2.snapshot.phase).assertEqual(WithdrawPhase.PENDING);
+      g.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(10003, '{}'));
+      expect(c2.confirm(c2.snapshot.pendingVersion)).assertTrue();
       await settle();
-      expect(c.submit()).assertTrue();
+      expect(walletSent(g, 'POST /v1/withdrawals').length).assertEqual(2);
+      expect(c2.snapshot.phase).assertEqual(WithdrawPhase.PENDING);
+      expectWithdrawNoStepUp(g, c2);
+      g.reply('POST /v1/withdrawals', withdrawOk);
+      expect(c2.confirm(c2.snapshot.pendingVersion)).assertTrue();
       await settle();
-      const first: TransportRequest[] = walletSent(f, 'POST /v1/withdrawals');
-      expect(first.length).assertEqual(1);
-      expect(walletSent(f, SMS).length).assertEqual(0);
-      expect(walletSent(f, VERIFY).length).assertEqual(0);
-      expect(header(first[0], 'X-Step-Up-Token') === undefined).assertTrue();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
-      await passStepUp(c);
-      const all: TransportRequest[] = walletSent(f, 'POST /v1/withdrawals');
-      expect(all.length).assertEqual(2);
-      expect(header(all[1], 'Idempotency-Key') as string).assertEqual(header(all[0], 'Idempotency-Key') as string);
-      expect(header(all[1], 'X-Step-Up-Token') as string).assertEqual(STEP_TOKEN);
-      expect(all[1].body as string).assertEqual(all[0].body as string);
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.DONE);
+      const all: TransportRequest[] = walletSent(g, 'POST /v1/withdrawals');
+      expect(all.length).assertEqual(3);
+      for (const r of all) {
+        expect(header(r, 'Idempotency-Key') as string).assertEqual(header(all[0], 'Idempotency-Key') as string);
+        expect(r.body as string).assertEqual(all[0].body as string);
+      }
+      expectWithdrawNoStepUp(g, c2);
+      expect(c2.snapshot.phase).assertEqual(WithdrawPhase.DONE);
     });
 
-    // 依据：withdraw 令牌按同 action 复用（不带摘要）：二次验证后重放得到 30303（令牌未核销）→ 用户再次提交（新键）带上同一令牌，不再弹面板。
-    // 先红：绿（防改错）。防实现给 withdraw 也算摘要，或缓存改成「带摘要才复用」。
-    it('s3_5_2_withdraw_token_reused_for_same_action_with_new_key', 0, async () => {
+    // 依据：D38：提现不生成也不取用二次验证令牌——缓存里即使有旧版留下的 withdraw 令牌，30303 后用户再次提交（新键）也不带，不弹面板。
+    // 「令牌按同 action 复用」的场景由 s3_4_3（改收款）验证。
+    // 先红：绿（防改错）。防实现又把旧令牌带进提现。
+    it('s3_5_2_withdraw_never_carries_cached_token_across_new_key', 0, async () => {
       const f: WalletFixture = new WalletFixture();
-      f.reply('POST /v1/withdrawals', (r: TransportRequest) => header(r, 'X-Step-Up-Token') === undefined
-        ? envelope(10003, '{}') : envelope(30303, '{"reason":"daily_count"}'));
+      f.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(30303, '{"reason":"daily_count"}'));
+      f.session.tokens.put('withdraw', 'user-1', STEP_TOKEN, NOW + 300000);
       const c: WithdrawController = await openWithdraw(f);
-      c.fillQuick(1000, c.snapshot.version);
-      await settle();
-      c.submit();
-      await settle();
-      await passStepUp(c);
-      expect(walletSent(f, 'POST /v1/withdrawals').length).assertEqual(2);
+      await submitWithdraw(c);
+      expect(walletSent(f, 'POST /v1/withdrawals').length).assertEqual(1);
       expect(c.snapshot.phase).assertEqual(WithdrawPhase.EDITING);
       c.fillQuick(500, c.snapshot.version);
       await settle();
       expect(c.submit()).assertTrue();
       await settle();
       const all: TransportRequest[] = walletSent(f, 'POST /v1/withdrawals');
-      expect(all.length).assertEqual(3);
-      expect(header(all[2], 'Idempotency-Key') !== header(all[0], 'Idempotency-Key')).assertTrue();
-      expect(header(all[2], 'X-Step-Up-Token') as string).assertEqual(STEP_TOKEN);
-      expect(walletSent(f, SMS).length).assertEqual(1);
-      expect(walletSent(f, VERIFY).length).assertEqual(1);
+      expect(all.length).assertEqual(2);
+      expect(header(all[1], 'Idempotency-Key') !== header(all[0], 'Idempotency-Key')).assertTrue();
+      expectWithdrawNoStepUp(f, c);
     });
 
     // 依据：换账号后 withdraw 令牌不复用（按账号隔离照旧），新账号提交不带旧令牌。
@@ -649,7 +686,7 @@ export default function lockHarmonySeg3Test() {
     // ================================================================ r2：评审 r2 新 S3-a / S3-b / S3-c（只补测试，产品不改）
 
     // 依据：D10-2141 ⑥、评审 r2 S3-a 第一道防线：改收款没有摘要（服务端本应 20001 拒签）时验证成功也不写缓存，不留 null 键的改收款令牌；
-    // 本次令牌仍交给发起方（onToken）。经 StepUpController 驱动（summary 参数缺省为 null）。对照：withdraw 照旧以 null 键写入。
+    // 本次令牌仍交给发起方（onToken）。经 StepUpController 驱动（summary 参数缺省为 null）。对照：phone_change 照旧以 null 键写入（D38 前用 withdraw）。
     // 变异「去掉不写缓存的条件」：has(payout_account_change) 为 true，本条红。
     it('s3_r2_1_payout_step_up_without_summary_does_not_write_cache', 0, async () => {
       const f: WalletFixture = new WalletFixture();
@@ -666,18 +703,18 @@ export default function lockHarmonySeg3Test() {
       expect(handed).assertEqual(STEP_TOKEN);
       expect(keysOf(bodyOf(f.last(VERIFY)))).assertEqual('action,code');
       expect('payout-cached:' + f.session.tokens.has(PAYOUT_ACTION)).assertEqual('payout-cached:false');
-      // 对照：withdraw 不带摘要，照旧写入、照旧可取
-      const w: StepUpController = new StepUpController(walletDeps(f), 'withdraw', 'user-1');
+      // 对照：phone_change 不带摘要，照旧写入、照旧可取
+      const w: StepUpController = new StepUpController(walletDeps(f), 'phone_change', 'user-1');
       expect(await sendOnly(w)).assertTrue();
       w.setCode('123456');
       w.verify();
       await settle();
-      expect(f.session.tokens.take('withdraw', 'user-1', NOW) as string).assertEqual(STEP_TOKEN);
+      expect(f.session.tokens.take('phone_change', 'user-1', NOW) as string).assertEqual(STEP_TOKEN);
     });
 
     // 依据：同上，第二道防线：改收款取缓存令牌时摘要键为 null（原体解析不出摘要）一律不取，不让 null 键匹配到缓存里的 null 键改收款令牌。
     // 经生产 SensitiveFlow（收款页的 flow.submit）驱动：缓存预置 null 键的改收款令牌，提交一份解析不出摘要的原体 → PUT 不带令牌。
-    // 对照：同一份 null 键预置下，提现提交照旧带上 withdraw 令牌。
+    // 对照：同摘要键的改收款令牌照旧带上；D38 后提现即使缓存里有令牌也不带。
     // 变异「去掉 cachedToken 里 null 键不取的条件」：PUT 带上 fixture-step-token，本条红。
     it('s3_r2_2_payout_take_with_null_summary_key_never_reuses_null_key_token', 0, async () => {
       const f: WalletFixture = payoutFixture(payoutSaved);
@@ -688,16 +725,25 @@ export default function lockHarmonySeg3Test() {
       expect(puts.length).assertEqual(1);
       expect('payout-null-key:' + String(header(puts[0], 'X-Step-Up-Token'))).assertEqual('payout-null-key:undefined');
 
+      // 对照：同一账号、摘要键相同的改收款令牌照旧带上
+      const h: WalletFixture = payoutFixture(payoutSaved);
+      const p2: PayoutAccountController = await openPayout(h);
+      h.session.tokens.put(PAYOUT_ACTION, 'user-1', STEP_TOKEN, NOW + 300000, '',
+        '{"alipay_logon_id":"' + PAYOUT_LOGON + '","payout_method":"alipay"}');
+      fillAlipay(p2, PAYOUT_LOGON);
+      expect(p2.save()).assertTrue();
+      await settle();
+      const reused: TransportRequest[] = walletSent(h, 'PUT /v1/me/payout-account');
+      expect(reused.length).assertEqual(1);
+      expect(header(reused[0], 'X-Step-Up-Token') as string).assertEqual(STEP_TOKEN);
+
       const g: WalletFixture = new WalletFixture();
       g.session.tokens.put('withdraw', 'user-1', STEP_TOKEN, NOW + 300000);
       const c: WithdrawController = await openWithdraw(g);
-      c.fillQuick(1000, c.snapshot.version);
-      await settle();
-      c.submit();
-      await settle();
+      await submitWithdraw(c);
       const posts: TransportRequest[] = walletSent(g, 'POST /v1/withdrawals');
       expect(posts.length).assertEqual(1);
-      expect(header(posts[0], 'X-Step-Up-Token') as string).assertEqual(STEP_TOKEN);
+      expectWithdrawNoStepUp(g, c);
     });
 
     // 依据：评审 S3-3 / r2 S3-b：10402 重新注册后的重放沿用调用点的「身份未知也照发」声明（03 §4.2、D10-1931 ②）。身份未知时声明的登录发码

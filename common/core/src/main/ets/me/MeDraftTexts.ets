@@ -23,6 +23,23 @@ export class MeDraftTexts {
 
   private static build(): Map<string, string> {
     const m: Map<string, string> = new Map<string, string>();
+    // 账户核实补充文案（代拟，正式上线前由字典覆盖）。
+    m.set('reverify.provider.wechat', '微信');
+    m.set('reverify.provider.huawei', '华为账号');
+    m.set('reverify.loading', '正在查询核实方式');
+    m.set('reverify.return', '返回原页面');
+    m.set('reverify.done', '已完成核实，请返回原页面重新操作');
+    // 个人信息副本（代拟，提取码只走短信）。
+    m.set('data_copy.title', '个人信息副本');
+    m.set('data_copy.loading', '正在查询可下载的副本');
+    m.set('data_copy.note', '副本为加密压缩包，提取码已通过短信发到你的绑定手机号。请保存在安全的位置。');
+    m.set('data_copy.generated', '生成时间 {date}');
+    m.set('data_copy.expires', '请在 {date} 前下载');
+    m.set('data_copy.save', '下载并保存');
+    m.set('data_copy.saved', '已保存，可使用短信里的提取码解压');
+    m.set('data_copy.empty', '暂无可下载的个人信息副本');
+    m.set('data_copy.failed', '没有保存成功，请检查网络和存储空间后重试');
+    m.set('data_copy.unavailable', '这份副本暂时无法下载');
     // ---- 「我的」（Me、MeGuest、MeHidden；BR-TEXT-14 表 C invite.copy_code.done）
     m.set('me.title', '我的');
     m.set('me.guest.title', '还没有登录');
@@ -38,10 +55,12 @@ export class MeDraftTexts {
     m.set('me.group.orders_wallet', '订单与钱包');
     m.set('me.group.promo', '推广与邀请');
     m.set('me.group.more', '更多服务');
+    m.set('me.more.dot', '有更新');
     m.set('me.grid.orders', '我的订单');
     m.set('me.grid.wallet', '钱包');
     m.set('me.grid.ledger', '余额流水');
     m.set('me.grid.find_order', '找回订单');
+    m.set('me.grid.withdraw_records', '提现记录');
     m.set('me.grid.invite', '邀请好友');
     m.set('me.grid.earnings', '收益看板');
     m.set('me.grid.help', '帮助中心');
@@ -49,6 +68,19 @@ export class MeDraftTexts {
     m.set('me.grid.auth', '授权管理');
     m.set('me.grid.settings', '设置');
     m.set('me.bell', '消息中心');
+    m.set('me.unread', '消息中心，{count} 条未读消息');
+    m.set('me.backfill', '补填邀请码');
+    m.set('backfill.unavailable', '当前无法补填邀请码');
+    m.set('backfill.confirm', '确认绑定');
+    m.set('backfill.review', '核对邀请码');
+    m.set('backfill.note', '绑定后不能自行更改。请确认邀请码 {code}。');
+    m.set('backfill.cancel', '返回修改');
+    m.set('backfill.failed', '未能确认绑定，请稍后再试');
+    m.set('backfill.read_failed', '未能读取补填资格，请重试');
+    m.set('backfill.optional', '选填，符合条件时也可在「我的」补填');
+    m.set('backfill.paste_failed', '未找到有效的邀请码，请手动输入');
+    m.set('backfill.retry', '重新加载');
+    m.set('backfill.exit', '返回');
     m.set('me.guide_bar.close', '关闭提示');
     m.set('me.amount_hidden', '金额已隐藏');
     // APP-12v（G-M13 隐藏切换播报、HM15 骨架读屏）：三端同键；TODO(CT-16f) 契约 texts 补键后改字典优先。
@@ -239,6 +271,9 @@ export class MeDraftTexts {
     m.set('钱包', 'me.grid.wallet');
     m.set('余额流水', 'me.grid.ledger');
     m.set('找回订单', 'me.grid.find_order');
+    m.set('收藏夹', 'me.grid.favorites');
+    m.set('提现记录', 'me.grid.withdraw_records');
+    m.set('分享赚', 'share_hub.title');
     m.set('邀请好友', 'me.grid.invite');
     m.set('收益看板', 'me.grid.earnings');
     m.set('帮助中心', 'me.grid.help');
@@ -249,8 +284,10 @@ export class MeDraftTexts {
   }
 
   /** 宫格名（MeView.grid 的 item）→ 文案键；不认识的为 null（不显示该格）。 */
-  static gridKey(item: string): string | null {
-    return MeDraftTexts.GRID_KEYS.get(item) ?? null;
+  static gridKey(item: string, member: boolean = false): string | null {
+    const key = MeDraftTexts.GRID_KEYS.get(item) ?? null;
+    // 只有完整的会员视图可以展示分享入口。畸形数据或旧缓存没有会员标记时也要隐藏。
+    return key === 'share_hub.title' && !member ? null : key;
   }
 
   /** 先取契约字典，再取草稿，最后契约 fallback；缺键返回空串。 */

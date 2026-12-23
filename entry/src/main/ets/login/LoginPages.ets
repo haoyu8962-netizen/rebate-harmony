@@ -1,5 +1,8 @@
+import { common } from '@kit.AbilityKit';
+import { huaweiLoginButton } from './HuaweiAccountKit';
+import { HarmonyJumpPorts } from '../trade/HarmonyJumpPorts';
 import { OwnPageExit, RouteDestination } from 'core';
-import { CouliColors } from 'designsystem';
+import { CouliColorMode, CouliColors } from 'designsystem';
 import { BindPhonePageConfig, BindPhoneView, LoginPageConfig, LoginView } from 'auth';
 import { AppPrivacy } from '../privacy/AppPrivacy';
 import { AppLogin } from './AppLogin';
@@ -16,15 +19,22 @@ export struct AppLoginPage {
 
   aboutToAppear(): void {
     this.config = AppLogin.shared.pageConfig(this.restrictedLogin);
-    // 闸前只推进首屏视图模型，官方组件与周围排版尚未挂入 LoginView。
-    this.config?.quickLogin?.start().catch((): void => {
-    });
+    if (this.config === null) {
+      return;
+    }
+    this.config.openHuaweiTerms = (): void => {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const browser = new HarmonyJumpPorts();
+      browser.attach(ctx);
+      const terms = 'https://privacy.consumer.huawei.com/legal/id/authentication-terms.htm?code=CN&language=zh-CN';
+      browser.openBrowser(terms + (CouliColorMode.shared().dark ? '&bgmode=black' : ''));
+    };
   }
 
   build() {
     NavDestination() {
       if (this.config !== null) {
-        LoginView({ config: this.config })
+        LoginView({ config: this.config, quickButton: huaweiLoginButton })
       }
     }
     .hideTitleBar(true)
@@ -37,6 +47,8 @@ export struct AppLoginPage {
     .onWillDisappear(() => {
       // R2-01（共性 9）：页面确定出栈（系统返回、任何不经 StackNavigator 的出栈）在退场动画开始前就作废本次登录尝试，
       // 不等 aboutToDisappear（动画结束才执行）；经 StackNavigator 的移除在同步出口已作废，这里重复调用无害。
+      this.config?.quickLogin?.leave();
+      this.config?.releaseQuick();
       this.config?.service.invalidateAttempt();
     })
   }
@@ -66,6 +78,11 @@ export struct AppBindPhonePage {
       config.onClose = (): void => {
         this.exitOwnInstance();
         AppLogin.shared.bindPageClosed();
+      };
+      config.onMergeFinished = (loginRequired: boolean): void => {
+        const alreadyLogin: boolean = this.ownStack?.getAllPathName().includes('Login') ?? false;
+        this.exitOwnInstance();
+        AppLogin.shared.mergedAccount(loginRequired && !alreadyLogin);
       };
       config.onRecheckBound = (): void => this.exitOwnInstance();
     }

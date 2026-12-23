@@ -1,11 +1,17 @@
 // 调试面板（只在 Debug / Staging 编译）：显示并切换服务器环境（选择跨重启持久化）。
 // 当前环境是 prod 时只剩「切换服务器地址」，其余调试能力（含 debug_only 路由列表）一律不可达（03 §3.6）。
+import { DebugPushTokenSource } from './DebugFakeMe';
+import { DebugFakeServer } from './DebugFakeServer';
+import { CASHIER_PREVIEW_LABEL, CashierPreview } from './CashierPreview';
+import { DiscoveryPreview } from '../discovery/DiscoveryPreview';
+import { PreviewTexts } from '../discovery/PreviewTexts';
+import { BackfillPreview } from '../share/BackfillPreview';
 import { common } from '@kit.AbilityKit';
 import {
   AppConfig, AppEnvironment, currentEnvironmentSwitcher, DebugCapabilities, DebugCapability, EnvironmentSource,
   EnvironmentSwitcher, LaunchReport, parseAppEnvironment, SwitchResult
 } from 'core';
-import { CouliColors, CouliInteraction, CouliRadius, CouliSpacing, CouliTypography } from 'designsystem';
+import { CouliButton, CouliColors, CouliInteraction, CouliRadius, CouliSpacing, CouliTypography } from 'designsystem';
 // DS-02：调试导出直接从 generated 的 src/staging/ets/DebugOnly 取，不经 generated 总入口——entry 的 UiTest 包与本应用同 bundle、ArkTS 模块按名字共用，
 // 测试包先加载的 generated 总入口是 Release 版（依赖一律取 default target），经总入口取调试导出会在设备测试时找不到而崩溃。
 import { AppVersionCheckExample, DebugRoutes } from 'generated/src/staging/ets/DebugOnly';
@@ -41,6 +47,8 @@ function launchSummary(): string {
 export struct DebugPanel {
   /** 用于进入组件目录页（DS-01）。 */
   @Param pathStack: NavPathStack | undefined = undefined;
+  @Local private cashier: boolean = false;
+  @Local private preview: boolean = false;
   @Local current: string = currentName();
   @Local apiBase: string = currentApiBase();
   @Local message: string = launchSummary();
@@ -89,6 +97,19 @@ export struct DebugPanel {
   }
 
   build() {
+    if (this.cashier && this.capable(DebugCapability.MOCK_DATA)) {
+      CashierPreview({ onExit: (): void => { this.cashier = false; } })
+    } else if (this.preview && this.capable(DebugCapability.MOCK_DATA)) {
+      DiscoveryPreview({ onExit: () => {
+        this.preview = false;
+      } })
+    } else {
+      this.panel()
+    }
+  }
+
+  @Builder
+  panel() {
     Scroll() {
       Column({ space: CouliSpacing.space3 }) {
         Text(COULI_DEBUG_PANEL)
@@ -128,6 +149,21 @@ export struct DebugPanel {
           })
         // 版本检查假数据（APP-02c）：契约示例改字段的五种场景；prod 环境下不可用（假检查器按请求失败）。
         if (this.capable(DebugCapability.MOCK_DATA)) {
+          CouliButton({ text: PreviewTexts.get('open'), buttonId: 'discovery_preview', fullWidth: true,
+            onTap: () => {
+              this.preview = this.capable(DebugCapability.MOCK_DATA);
+            } })
+          CouliButton({ text: CASHIER_PREVIEW_LABEL, buttonId: 'cashier_preview', fullWidth: true,
+            onTap: (): void => { this.cashier = this.capable(DebugCapability.MOCK_DATA); } })
+          if (DebugFakeServer.mockGate()) {
+            CouliButton({ text: '模拟点击订单通知', buttonId: 'push_click_preview', fullWidth: true,
+              onTap: (): void => {
+                if (this.capable(DebugCapability.MOCK_DATA) && DebugFakeServer.mockGate()) {
+                  DebugPushTokenSource.testClick?.();
+                }
+              } })
+          }
+          BackfillPreview()
           Text(AppVersionCheckExample.MARKER)
             .fontSize(CouliTypography.caption.fontSize)
             .fontColor(CouliColors.textSecondary)

@@ -33,7 +33,7 @@ export class RoutePolicy {
   static readonly FORCE_UPDATE_SECONDARY_ROUTES: string[] = ['PrivacyCenter', 'Agreement', 'Login', 'DeleteAccount'];
 
   /** 资金与实名页面：丢弃全部传入参数后照常打开（03 §4.4「资金与实名页面」，routes.json page 说明）。 */
-  static readonly PARAMS_DROPPED_ROUTES: string[] = ['Withdraw', 'PayoutAccount', 'LaborAgreement', 'RealName'];
+  static readonly PARAMS_DROPPED_ROUTES: string[] = ['Withdraw', 'PayoutAccount', 'LaborAgreement', 'RealName', 'Reverify'];
 
   /**
    * 不接受外部参数、也不记 route_params_dropped 的路由（APP-13a §0 第 3 条、G21）：DeleteAccount 的 params 是空对象（additionalProperties
@@ -41,7 +41,7 @@ export class RoutePolicy {
    */
   static readonly SILENT_PARAMS_DROPPED_ROUTES: string[] = ['DeleteAccount'];
 
-  /** 打开前丢弃全部参数的路由（资金与实名四页 + 注销页）。 */
+  /** 打开前丢弃全部参数的路由（资金与实名页 + 注销页）。 */
   static dropsAllParams(route: string): boolean {
     return RoutePolicy.PARAMS_DROPPED_ROUTES.indexOf(route) >= 0
       || RoutePolicy.SILENT_PARAMS_DROPPED_ROUTES.indexOf(route) >= 0;
@@ -52,7 +52,7 @@ export class RoutePolicy {
    * 缺前置时只去前置页，完成后回到发起页，由用户重新点击。
    */
   static readonly NO_PENDING_ACTION_ROUTES: string[] = [
-    'Withdraw', 'PayoutAccount', 'LaborAgreement', 'RealName', 'DeleteAccount'
+    'Withdraw', 'PayoutAccount', 'LaborAgreement', 'RealName', 'DeleteAccount', 'Reverify'
   ];
 }
 

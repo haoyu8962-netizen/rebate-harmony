@@ -37,15 +37,18 @@ class AlibcCalls {
   readonly setWindowStage: (windowStage: window.WindowStage) => void;
   readonly authorize: (appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,
     onFailure: (code: string, msg: string) => void) => void;
+  readonly openUrl: (url: string, ok: () => void, fail: (code: number) => void) => void;
   readonly logout: (onComplete: () => void) => void;
   readonly onNewWant: (want: Want) => boolean;
 
   constructor(setWindowStage: (windowStage: window.WindowStage) => void,
     authorize: (appKey: string, onSuccess: (accessToken: string, expireTime: string) => void,
       onFailure: (code: string, msg: string) => void) => void,
+    openUrl: (url: string, ok: () => void, fail: (code: number) => void) => void,
     logout: (onComplete: () => void) => void, onNewWant: (want: Want) => boolean) {
     this.setWindowStage = setWindowStage;
     this.authorize = authorize;
+    this.openUrl = openUrl;
     this.logout = logout;
     this.onNewWant = onNewWant;
   }
@@ -98,6 +101,14 @@ class AlibcSdkPort implements BaichuanSdkPort {
       hilog.info(DOMAIN, TAG, 'authorize failure code=%{public}s msg_len=%{public}d', code, msg.length);
       onFailure(code, msg);
     });
+  }
+
+  openUrl(url: string, ok: () => void, fail: (code: number) => void): void {
+    const calls: AlibcCalls | null = this.calls;
+    if (!this.wanted() || calls === null) {
+      throw new Error('unavailable');
+    }
+    calls.openUrl(url, ok, fail);
   }
 
   logout(onComplete: () => void): void {
@@ -157,6 +168,14 @@ class AlibcSdkPort implements BaichuanSdkPort {
           appKey: appKey,
           onSuccess: (params): void => ok(params.accessToken, params.expireTime),
           onFailure: (code: string, msg: string): void => fail(code, msg)
+        });
+      },
+      (url: string, ok: () => void, fail: (code: number) => void): void => {
+        ns.Alibc.openByUrl({
+          url: url,
+          needBaichuanLinkConvert: false,
+          onSuccess: (_code: number, _message: string): void => ok(),
+          onFailure: (code: number, _message: string): void => fail(code)
         });
       },
       (onComplete: () => void): void => ns.Alibc.logout({ onComplete: onComplete }),
@@ -230,7 +249,7 @@ export class BaichuanVariant {
    * 百川适配层（AppTrade 装配时调一次）：core 的 SdkBaichuanAdapter + 本文件的 Alibc 端口。context：已 attach 的 UIAbilityContext
    * （Alibc.init 要它）；account：当前可信会话账号；onInitFailed：同意后那次初始化异步失败；lateToken：判了取消之后晚到的令牌。
    */
-  static adapter(context: () => common.UIAbilityContext | null, account: () => string | null, onInitFailed: () => void,
+  static adapter(context: () => common.UIAbilityContext | null, account: () => string | null, onInitFailed: (code?: number) => void,
     lateToken: (token: BaichuanAuthResult) => boolean): BaichuanAdapter {
     const existing: SdkBaichuanAdapter | null = BaichuanVariant.logic;
     if (existing !== null) {

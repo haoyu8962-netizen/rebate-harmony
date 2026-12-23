@@ -16,6 +16,7 @@ import { DebugFakeWallet } from './DebugFakeWallet';
 import { DebugFakeMe } from './DebugFakeMe';
 import { DebugFakeHome } from './DebugFakeHome';
 import { DebugFakeAccount } from './DebugFakeAccount';
+import { DebugFakeShare } from './DebugFakeShare';
 
 /** 传输入口闸门放行时的本机回答一侧（只由 DebugMockTransport 调用）。 */
 class FakeSide implements HttpTransport, HttpStreamTransport {
@@ -103,6 +104,7 @@ export class DebugFakeServer implements HttpTransport, HttpStreamTransport {
   static readonly meMarker: string = DebugFakeMe.marker;
   static readonly homeMarker: string = DebugFakeHome.marker;
   static readonly accountMarker: string = DebugFakeAccount.marker;
+  static readonly shareMarker: string = DebugFakeShare.marker;
   private serial: number = 0;
   /** 等待回答中的请求：取消时清掉计时器并按 cancelled 结束。 */
   private readonly waiting: Map<TransportRequest, Waiting> = new Map<TransportRequest, Waiting>();
@@ -151,7 +153,9 @@ export class DebugFakeServer implements HttpTransport, HttpStreamTransport {
     // Idempotency-Key（保存收款同键重放回原结果）。
     const auth: string | undefined = request.headers[NetworkHeaders.AUTHORIZATION];
     // FU-HM-PHONECHANGE-B120B：换号补充场景（step_up 发码 / 验证 30414、新号等于当前号）先于账号假服务的原分派。
-    const answered: FakeAnswer | null = DebugFakeClipboard.answerConsent(request.url, request.method, request.body,
+    // APP-13s：分享页 createShare（DebugFakeShare，按 Idempotency-Key 记下首次结果、同键重放）最先答，只认 POST /v1/shares。
+    const answered: FakeAnswer | null = DebugFakeShare.answer(request.url, request.method, request.body,
+      request.headers[NetworkHeaders.IDEMPOTENCY_KEY]) ?? DebugFakeClipboard.answerConsent(request.url, request.method, request.body,
       request.headers[NetworkHeaders.SIGN]) ?? DebugFakeAccount.answerB120b(request.url, request.method, request.body,
       request.headers[NetworkHeaders.STEP_UP_TOKEN]) ?? DebugFakeAccount.answer(request.url, request.method, request.body,
       request.headers[NetworkHeaders.AUTHORIZATION], request.headers[NetworkHeaders.STEP_UP_TOKEN])

@@ -2,13 +2,13 @@ import { common } from '@kit.AbilityKit';
 import { ComponentUtils, KeyboardAvoidMode, componentUtils, uiObserver, window } from '@kit.ArkUI';
 import {
   AgreementConfirmKeys, AgreementSentence, AuthFeedback, CodeInput, CodeSubmitResult, LoginOutcome,
-  LoginPageEntries, LoginPageFlow, LoginService, QuickLoginFlow,
+  HuaweiQuickLoginPort, LastLoginMethodStore, LoginFirstScreen, LoginPageEntries, LoginPageFlow, LoginService, QuickLoginFlow,
   OAuthLoginErrorAction, PendingInviteCode, PendingInviteRow,
   OAuthLoginOutcome, OAuthLoginService, OAuthProvider, PhoneNumber, PhoneEntry, SendCodeOutcome
 } from 'core';
 import {
   AgreementCheckRow, CodeCellLayout, CouliAnnounce, CouliButton, CouliButtonSize, CouliLayout, CouliButtonVariant, CouliColors, CouliDialog, CouliDialogLink, CouliDialogOptions, CouliFocus,
-  CouliFocusReturn, CouliFontScale, CouliFontWeight, CouliIcon, CouliInteraction, CouliRadius, CouliSpacing,
+  CouliFocusReturn, CouliFontScale, CouliFontWeight, CouliFormat, CouliIcon, CouliInteraction, CouliRadius, CouliSpacing,
   CouliTextModifier, CouliToast, CouliTypography, KeyboardRevealInput, TABULAR_FEATURE, keyboardRevealOffset
 } from 'designsystem';
 import { BrandMark, BrandMarkVariant } from 'designsystem/Brand';
@@ -85,8 +85,13 @@ export class LoginPageConfig {
   showThirdPartySlot: boolean = false;
   /** 第三方登录执行器（APP-05b）；没有为 null（不显示第三方按钮）。显示哪些按钮由它的适配器决定（visibleProviders）。 */
   oauth: OAuthLoginService | null = null;
-  /** 首屏视图模型，官方组件与布局在视觉闸后接入。 */
+  /** 系统按钮与协议链接由 App 装配。只有预取到匿名号时才挂载该按钮。 */
+  quickPort: HuaweiQuickLoginPort | null = null;
+  quickAction: (() => Promise<void>) | null = null;
+  releaseQuick: () => void = (): void => {};
+  openHuaweiTerms: () => void = (): void => {};
   quickLogin: QuickLoginFlow | null = null;
+  rewardFen: () => number | null = (): number | null => null;
   private phoneFlow: LoginPageFlow | null = null;
 
   get pageFlow(): LoginPageFlow {
@@ -217,13 +222,24 @@ const INPUT_HEIGHT: number = 52;
  * 读屏顺序按 A11yFocusLogin-v2：关闭 → 标题 → 手机号（含 +86）→ 清除 → 协议复选框（名称 = 整句）→ 句内两个协议链接 →
  * 获取验证码 → 其他登录方式 → 第三方按钮 → 登录遇到问题；品牌标识（组件库 BrandMark）是装饰。进入页面焦点落在标题，不自动弹键盘。
  */
+@Builder
+function emptyQuickButton(_port: HuaweiQuickLoginPort) {
+}
+
 @ComponentV2
 export struct LoginView {
   @Param @Require config: LoginPageConfig;
+  @BuilderParam quickButton: (port: HuaweiQuickLoginPort) => void = emptyQuickButton;
+  @Local quickScreen: string = LoginFirstScreen.PENDING;
+  @Local quickNumber: string = '';
+  @Local quickBusy: boolean = false;
+  private quickFeedback: string | null = null;
   @Local model: LoginModel = new LoginModel();
   @Local fontScale: CouliFontScale = CouliFontScale.shared();
   /** 验证码格子行的可用宽度（vp；onAreaChange 测得前为 0，按设计稿格宽）。 */
   @Local codeAreaWidth: number = 0;
+  @Local pendingCode: string = '';
+  @Local rewardText: string = '';
   private active: boolean = false;
   private shownConfirm: AgreementConfirmKeys | null = null;
   private shownFeedback: SendCodeOutcome | null = null;
@@ -265,12 +281,76 @@ export struct LoginView {
     this.scheduleReveal();
   };
 
+  private syncInvite(): void {
+    this.pendingCode = this.config.pendingInviteRow?.code ?? '';
+    const amount = this.pendingCode ? this.config.rewardFen() : null;
+    this.rewardText = amount !== null ? this.fmt('invite.reward.tip', 'amount', CouliFormat.money(amount)) : '';
+  }
+
+  private syncQuick(): void {
+    if (!this.active) {
+      return;
+    }
+    const flow = this.config.quickLogin;
+    this.quickScreen = flow?.screen ?? LoginFirstScreen.PHONE_PAGE;
+    this.quickNumber = flow?.anonymousPhone ?? '';
+    this.quickBusy = flow?.busy === true;
+    this.model.agreed = this.pageFlow.agreement.checked;
+    if (this.quickScreen === LoginFirstScreen.PHONE_PAGE) {
+      this.config.releaseQuick();
+    }
+    if (flow !== null && this.quickScreen === LoginFirstScreen.QUICK_LOGIN && flow.confirm !== null) {
+      this.showAgreementConfirm('login_quick_button');
+    }
+    const feedback = flow?.feedbackKey ?? null;
+    if (feedback !== null && feedback !== this.quickFeedback) {
+      this.toast(feedback, '');
+    }
+    this.quickFeedback = feedback;
+  }
+
+  private otherPhone(): void {
+    if (this.quickBusy) {
+      return;
+    }
+    this.config.quickLogin?.otherPhone();
+    this.syncQuick();
+    this.scheduleReveal();
+  }
+
+  private openTerms(type: string): void {
+    if (type === 'huawei') {
+      this.config.openHuaweiTerms();
+    } else {
+      this.config.onAgreement(type);
+    }
+  }
+
+  private cancelAgreement(): void {
+    if (this.quickScreen === LoginFirstScreen.QUICK_LOGIN) {
+      this.config.quickLogin?.cancelAgree();
+    } else {
+      this.pageFlow.cancelAgree();
+    }
+  }
+
   aboutToAppear(): void {
+    this.syncInvite();
     CouliFontScale.attach(this.getUIContext());
     this.active = true;
+    const quick = this.config.quickLogin;
+    if (quick !== null && this.config.quickPort !== null) {
+      quick.changed = (): void => this.syncQuick();
+      quick.start().then((): void => this.syncQuick()).catch((): void => this.otherPhone());
+    } else {
+      this.quickScreen = LoginFirstScreen.PHONE_PAGE;
+    }
     this.model.now = this.config.clock();
     this.config.systemBack = (): boolean => this.systemBack();
-    this.config.pageShown = (): void => this.refreshTimers();
+    this.config.pageShown = (): void => {
+      this.syncInvite();
+      this.refreshTimers();
+    };
     if (this.config.sessionExpired) {
       setTimeout(() => {
         CouliToast.show(this.getUIContext(), this.t(LoginKeys.SESSION_EXPIRED));
@@ -279,6 +359,9 @@ export struct LoginView {
   }
 
   aboutToDisappear(): void {
+    this.config.quickLogin?.leave();
+    this.config.releaseQuick();
+    this.quickNumber = '';
     this.config.systemBack = () => false;
     this.config.pageShown = () => {
     };
@@ -617,6 +700,15 @@ export struct LoginView {
 
   /** 勾选框报来的新值（AgreementCheckRow.onChange，同值不报）。 */
   private setAgreement(checked: boolean): void {
+    if (this.quickScreen === LoginFirstScreen.QUICK_LOGIN && this.config.quickLogin !== null) {
+      if (checked) {
+        this.config.quickLogin.check();
+      } else {
+        this.config.quickLogin.uncheck();
+      }
+      this.model.agreed = this.pageFlow.agreement.checked;
+      return;
+    }
     if (checked && !this.pageFlow.agreement.checked) {
       this.pageFlow.agreement.check();
     } else if (!checked && this.pageFlow.agreement.checked) {
@@ -627,13 +719,18 @@ export struct LoginView {
 
   /** 协议链接（文字取字典，键 = routes.json Agreement.type）：协议行与确认框共用。 */
   private agreementLinks(): CouliDialogLink[] {
-    return [new CouliDialogLink(this.t(LoginKeys.AGREE_AGREEMENT), AGREEMENT_TYPE),
+    const links = [new CouliDialogLink(this.t(LoginKeys.AGREE_AGREEMENT), AGREEMENT_TYPE),
       new CouliDialogLink(this.t(LoginKeys.AGREE_PRIVACY), PRIVACY_TYPE)];
+    if (this.quickScreen === LoginFirstScreen.QUICK_LOGIN) {
+      links.unshift(new CouliDialogLink(this.t('login.huawei.terms'), 'huawei'));
+    }
+    return links;
   }
 
   /** 协议句（login.agree.text）：字典里的句子不含某个链接文字时补在句末，协议入口不因改文案而消失（组件只在句中找得到的位置挂链接）。 */
   private agreementMessage(): string {
-    let message: string = this.config.agreementSentence.text;
+    let message: string = this.quickScreen === LoginFirstScreen.QUICK_LOGIN ?
+      this.t('login.agree.text_huawei') : this.config.agreementSentence.text;
     for (const link of this.agreementLinks()) {
       if (link.text.length > 0 && message.indexOf(link.text) < 0) {
         message = message + ' ' + link.text;
@@ -660,9 +757,9 @@ export struct LoginView {
       if (!this.active || this.pageFlow.confirm !== keys) {
         return;
       }
-      this.pageFlow.cancelAgree();
+      this.cancelAgreement();
       this.shownConfirm = null;
-      this.config.onAgreement(type);
+      this.openTerms(type);
     };
     options.onPrimary = (): void => {
       this.shownConfirm = null;
@@ -672,7 +769,7 @@ export struct LoginView {
     };
     options.onSecondary = (): void => {
       if (this.pageFlow.confirm === keys) {
-        this.pageFlow.cancelAgree();
+        this.cancelAgreement();
       }
       this.shownConfirm = null;
     };
@@ -885,7 +982,7 @@ export struct LoginView {
   }
 
   private oauthBlocked(): boolean {
-    return this.model.rateLimitStamp >= 0 && this.model.now < this.oauthUntil;
+    return this.quickBusy || (this.model.rateLimitStamp >= 0 && this.model.now < this.oauthUntil);
   }
 
   private providerName(provider: string): string {
@@ -1024,11 +1121,12 @@ export struct LoginView {
       checked: this.model.agreed,
       message: this.agreementMessage(),
       links: this.agreementLinks(),
-      accessibilityName: this.config.agreementSentence.accessibilityText,
+      accessibilityName: this.quickScreen === LoginFirstScreen.QUICK_LOGIN ?
+        this.agreementMessage() : this.config.agreementSentence.accessibilityText,
       controlId: ROW_ID_CHECKBOX,
       linkIdPrefix: LINK_ID_PREFIX,
       onChange: (checked: boolean) => this.setAgreement(checked),
-      onLink: (type: string) => this.config.onAgreement(type)
+      onLink: (type: string) => this.openTerms(type)
     })
   }
 
@@ -1182,6 +1280,85 @@ export struct LoginView {
   }
 
   @Builder
+  pendingInvite() {
+    if (this.pendingCode.length > 0 && !this.config.restricted) {
+      Column({ space: CouliSpacing.space1 }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween }) {
+          Text(this.fmt('login.pending_invite', 'code', this.pendingCode))
+            .id('login_pending_invite')
+            .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+          CouliButton({
+            text: this.t('login.pending_invite.remove'), buttonId: 'login_remove_invite',
+            variant: CouliButtonVariant.TEXT, disabled: this.quickBusy || this.model.sending || this.model.submitting || this.model.oauthBusy,
+            onTap: () => {
+              if (this.config.pendingInviteRow?.code === this.pendingCode) {
+                this.config.removePendingInvite();
+              }
+              this.syncInvite();
+            }
+          })
+        }
+        if (this.rewardText) {
+          Text(this.rewardText)
+            .id('login_invite_reward')
+            .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.brandEmphasis))
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  @Builder
+  quickStep() {
+    Column({ space: CouliSpacing.space5 }) {
+      BrandMark({ variant: BrandMarkVariant.AppIcon })
+      Column({ space: CouliSpacing.space1 }) {
+        Text(this.quickNumber)
+          .attributeModifier(new CouliTextModifier(CouliTypography.heading, CouliColors.textPrimary, CouliFontWeight.bold))
+          .accessibilityRole(AccessibilityRoleType.TITLE_BAR)
+          .focusable(true)
+          .id('login_quick_phone')
+          .onAppear(() => CouliFocusReturn.accessibilityFocus(this.getUIContext(), 'login_quick_phone'))
+        Text(this.t('login.quick.bound'))
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textSecondary))
+        if (this.config.quickLogin?.lastMethod === LastLoginMethodStore.HUAWEI_ONE_TAP) {
+          Text(this.t(LoginKeys.LAST_METHOD))
+            .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.brandEmphasis))
+        }
+      }
+      this.pendingInvite()
+      this.agreementRow()
+      Column() {
+        if (this.config.quickAction !== null) {
+          CouliButton({ text: this.t('login.quick.action'), buttonId: 'login_quick_button', fullWidth: true,
+            disabled: this.quickBusy || this.model.oauthBusy, onTap: () => {
+              this.config.quickAction?.().catch((): void => this.otherPhone());
+            } })
+        } else if (this.config.quickPort !== null) {
+          this.quickButton(this.config.quickPort as HuaweiQuickLoginPort)
+        }
+      }
+      .width('100%')
+      .enabled(!this.quickBusy && !this.model.oauthBusy)
+      CouliButton({
+        text: this.t('login.quick.other') + (this.config.quickLogin?.lastMethod === LastLoginMethodStore.SMS
+          ? ' · ' + this.t(LoginKeys.LAST_METHOD) : ''),
+        variant: CouliButtonVariant.SECONDARY, buttonId: 'login_other_phone', fullWidth: true,
+        disabled: this.quickBusy || this.model.oauthBusy, onTap: () => this.otherPhone()
+      })
+      Blank().layoutWeight(1)
+      if (this.providers().length > 0) {
+        this.thirdPartySlot()
+      }
+      this.helpEntry()
+    }
+    .width('100%')
+    .constraintSize({ minHeight: '100%' })
+    .padding({ top: CouliSpacing.space6, left: CouliSpacing.space4, right: CouliSpacing.space4, bottom: CouliSpacing.space6 })
+  }
+
+  @Builder
   phoneStep() {
     // FU-LOGIN-KEYBOARD-AVOID（整轮 C3 / 单跑定位，LKA_DIAG）：200% 字号下手机号框上沿到【获取验证码】下沿约 403vp，键盘上方可视区
     // 只有约 408vp，保输入框整块可见时按钮离键盘只剩约 5vp。键盘弹起时把输入框下方的竖向间距 space5 → space2（两段共省 24vp；品牌块下补 space3，品牌块到输入框仍 20vp）；
@@ -1209,6 +1386,7 @@ export struct LoginView {
       // 键盘弹起时列间距收到 space2，这里补回 space3，品牌块到手机号框仍是 20vp：只收紧输入框下方两段，避免先按宽布局滚到
       // 输入框顶贴可视区顶、再收紧时框顶被裁出可视区（评审 r4 S3-1）。
       .margin({ top: CouliSpacing.space4, bottom: this.model.keyboardShown ? CouliSpacing.space3 : 0 })
+      this.pendingInvite()
       this.phoneField()
       this.agreementRow()
       CouliButton({
@@ -1365,7 +1543,17 @@ export struct LoginView {
       Scroll(this.scroller) {
         // F-HM-08（APP-05a 共性 17，03 §10.4）：大屏上内容限宽并水平居中（Scroll 的 Alignment.Top 即上方居中）。
         Column() {
-          if (this.model.step === LoginModel.STEP_CODE) {
+          if (this.quickScreen === LoginFirstScreen.PENDING) {
+            Column({ space: CouliSpacing.space4 }) {
+              LoadingProgress().accessibilityText(this.t('login.quick.loading'))
+              CouliButton({ text: this.t('login.quick.other'), buttonId: 'login_skip_quick',
+                variant: CouliButtonVariant.TEXT, onTap: () => this.otherPhone() })
+            }
+            .width('100%')
+            .padding(CouliSpacing.space6)
+          } else if (this.quickScreen === LoginFirstScreen.QUICK_LOGIN) {
+            this.quickStep()
+          } else if (this.model.step === LoginModel.STEP_CODE) {
             this.codeStep()
           } else {
             this.phoneStep()

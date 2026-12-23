@@ -10,7 +10,7 @@ import {
 } from '../../Index';
 import { Deferred, envelope } from './NetworkTestRig';
 import {
-  ALIPAY, NOW, openWithdraw, passStepUp, pathOf, queryOfReq, rulesJson, settle, sleep, summaryJson, WalletFixture,
+  ALIPAY, NOW, openWithdraw, passStepUp, PAYOUT_PUT, payoutForm, payoutToStepUp, pathOf, queryOfReq, rulesJson, settle, sleep, summaryJson, WalletFixture,
   withdrawal
 } from './WalletIntegration.test';
 
@@ -344,12 +344,8 @@ export default function walletReviewR1Test() {
     it('R1_06_sms_resend_deadline_shared_across_reopened_panels', 0, async () => {
       // 旧逻辑：倒计时只在面板实例里；关闭重开后新面板倒计时为 0、打开即再发一次码（同一时刻两次）。发送在途时关闭重开同样会重发。
       const f: WalletFixture = new WalletFixture();
-      const c: WithdrawController = await openWithdraw(f);
-      c.fillQuick(1000, c.snapshot.version);
-      await settle();
-      c.submit();
-      await settle();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
+      // D38：提现不再二次验证，改由收款账号页触发。
+      const c: PayoutAccountController = await payoutToStepUp(f);
       const s1: StepUpController = c.createStepUp() as StepUpController;
       expect(s1.send()).assertTrue();
       await settle();
@@ -380,8 +376,10 @@ export default function walletReviewR1Test() {
       expect(s5.snapshot.countdown > 0).assertTrue();
       expect(s5.send()).assertFalse();
       expect(f.count('/v1/auth/sms-codes')).assertEqual(2);
-      // 不同 action（收款账号）不受影响
-      expect(f.session.sms.remainingMs('user-1|13800005678|payout_account_change', f.nowMs)).assertEqual(0);
+      // 截止时间记在本 action 的键上，不同 action（换号、注销）不受影响
+      expect(f.session.sms.remainingMs('user-1|13800005678|payout_account_change', f.nowMs) > 0).assertTrue();
+      expect(f.session.sms.remainingMs('user-1|13800005678|phone_change', f.nowMs)).assertEqual(0);
+      expect(f.session.sms.remainingMs('user-1|13800005678|account_deletion', f.nowMs)).assertEqual(0);
     });
 
     it('R1_07_refresh_refetches_focus_and_expanded_details', 0, async () => {
@@ -550,23 +548,43 @@ export default function walletReviewR1Test() {
 
     it('lesson16_step_up_replay_budget_per_user_confirm', 0, async () => {
       // 旧逻辑：replayedKey 只在键结束时清；同一键二次验证后又得 10003，之后用户每次点确认都不再弹面板（预算永久用尽）。
+      // D38：二次验证的续发预算改由改收款验证；提现的确认见本用例末段。
       const f: WalletFixture = new WalletFixture();
-      const c: WithdrawController = await pendingWithdraw(f);
-      f.session.tokens.onSuccess('withdraw');
-      f.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(10003, '{}'));
+      f.reply(PAYOUT_PUT, (_r: TransportRequest) => TransportResponse.failed(TransportFailure.DISCONNECT));
+      const c: PayoutAccountController = await payoutForm(f);
+      expect(c.save()).assertTrue();
+      await settle();
+      expect(c.snapshot.phase).assertEqual(PayoutPhase.PENDING);
+      const key: string = (c.snapshot.pending as PendingView).key;
+      f.reply(PAYOUT_PUT, (_r: TransportRequest) => envelope(10003, '{}'));
       expect(c.confirm(c.snapshot.pendingVersion)).assertTrue();
       await settle();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
-      const before: number = f.count('POST /v1/withdrawals');
+      expect(c.snapshot.phase).assertEqual(PayoutPhase.STEP_UP);
+      const before: number = f.count(PAYOUT_PUT);
       await passStepUp(c);
       // 二次验证后原键续发一次，又得 10003：不再弹面板，保持待确认
-      expect(f.count('POST /v1/withdrawals')).assertEqual(before + 1);
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.PENDING);
+      expect(f.count(PAYOUT_PUT)).assertEqual(before + 1);
+      expect(c.snapshot.phase).assertEqual(PayoutPhase.PENDING);
       expect(c.snapshot.stepUpAction).assertNull();
       // 用户再点确认：新的一次预算，10003 重新打开二次验证
       expect(c.confirm(c.snapshot.pendingVersion)).assertTrue();
       await settle();
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
+      expect(c.snapshot.phase).assertEqual(PayoutPhase.STEP_UP);
+      expect((c.snapshot.pending as PendingView).key).assertEqual(key);
+      // D38 提现：确认得到 10003 每次都不弹面板、不发码、不自动重发；原键保留，用户可一直再点确认（没有预算用尽）
+      const g: WalletFixture = new WalletFixture();
+      const w: WithdrawController = await pendingWithdraw(g);
+      const wKey: string = (w.snapshot.pending as PendingView).key;
+      g.reply('POST /v1/withdrawals', (_r: TransportRequest) => envelope(10003, '{}'));
+      for (let n: number = 2; n <= 4; n++) {
+        expect(w.confirm(w.snapshot.pendingVersion)).assertTrue();
+        await settle();
+        expect(g.count('POST /v1/withdrawals')).assertEqual(n);
+        expect(w.snapshot.phase).assertEqual(WithdrawPhase.PENDING);
+        expect((w.snapshot.pending as PendingView).key).assertEqual(wKey);
+        expect(w.snapshot.stepUpAction).assertNull();
+      }
+      expect(g.count('/v1/auth/sms-codes')).assertEqual(0);
     });
 
     it('lesson18_abandon_10004_guides_and_keeps_key', 0, async () => {

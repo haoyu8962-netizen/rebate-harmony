@@ -1792,9 +1792,17 @@ async function r3op3SplitRead(route: string, kind: string, op: string): Promise<
   if (stepUp) {
     app.server.write(writeKey, (_r: TransportRequest): TransportResponse => envelope(10003, '{}'));
     const asked: boolean = op === 'submit_stepup' ? send() : confirmNow(pendingKey);
-    if (!asked || !(await until((): boolean => app.ops.allQuiet() && phaseOf() === 'step_up'))) {
+    // D38：提现得到 10003 不进二次验证——首次提交回可编辑、确认保持待确认（原键不变），不开面板、不发码；之后由用户重新提交 / 再确认。
+    const after: string = !withdraw ? 'step_up' : op === 'submit_stepup' ? WithdrawPhase.EDITING : WithdrawPhase.PENDING;
+    if (!asked || !(await until((): boolean => app.ops.allQuiet() && phaseOf() === after))) {
       leave();
-      return 'precondition: step-up not requested';
+      return 'precondition: 10003 not settled (phase=' + phaseOf() + ')';
+    }
+    if (wc !== null && (wc.snapshot.stepUpAction !== null || wc.createStepUp() !== null
+      || writes(p, 'POST', '/v1/auth/sms-codes', null) !== 0
+      || (op === 'confirm_stepup' && (pendingOf() as PendingView).key !== pendingKey))) {
+      leave();
+      return 'withdraw 10003 opened step-up or lost the pending key';
     }
   }
   const holdKey: string = op === 'abandon' ? 'POST ' + ABANDON_PATH : writeKey;
@@ -1805,16 +1813,16 @@ async function r3op3SplitRead(route: string, kind: string, op: string): Promise<
   const w0: number = writes(p, wMethod, wPath, null);
   app.server.holdWrite(holdKey, 1);
   let started: boolean;
-  if (stepUp) {
-    const panel: StepUpController | null = wc !== null ? wc.createStepUp() : (pc as PayoutAccountController).createStepUp();
+  if (stepUp && !withdraw) {
+    const panel: StepUpController | null = (pc as PayoutAccountController).createStepUp();
     started = panel !== null;
     if (panel !== null) {
       // 验证成功的公开回调：进入真实的续发链（afterStepUp → SensitiveFlow）。
       panel.onToken('verified-step-token');
     }
-  } else if (op === 'submit') {
+  } else if (op === 'submit' || op === 'submit_stepup') {
     started = send();
-  } else if (op === 'confirm') {
+  } else if (op === 'confirm' || op === 'confirm_stepup') {
     started = confirmNow(pendingKey);
   } else {
     started = wc !== null ? wc.abandon(wc.snapshot.pendingVersion, pendingKey)
@@ -2099,16 +2107,32 @@ async function finalPendingOp(route: string, kind: string, op: string, outcome: 
   const wPath: string = holdKey.split(' ')[1];
   let w0: number;
   let started: boolean;
-  if (op === 'stepup') {
+  if (op === 'stepup' && wc !== null) {
+    // D38：提现确认得到 10003 不进二次验证，保持待确认（原键不变、不发码、不自动重发）；用户再点确认的那次写入挂起。
+    app.server.write(holdKey, (_r: TransportRequest): TransportResponse => envelope(10003, '{}'));
+    const before: number = writes(p, wMethod, wPath, null);
+    const asked: boolean = confirm();
+    const settled: boolean = asked && await until((): boolean => app.ops.allQuiet()
+      && wc.snapshot.phase === WithdrawPhase.PENDING && !wc.snapshot.pendingBusy);
+    if (!settled || wc.snapshot.stepUpAction !== null || wc.createStepUp() !== null
+      || (pendingOf() as PendingView).key !== key || writes(p, wMethod, wPath, null) !== before + 1
+      || writes(p, 'POST', '/v1/auth/sms-codes', null) !== 0) {
+      c.page.onWillDisappear();
+      return 'withdraw 10003 did not stay pending (asked=' + asked + ',settled=' + settled + ')';
+    }
+    app.server.write(holdKey, (_r: TransportRequest): TransportResponse => dropped);
+    w0 = writes(p, wMethod, wPath, null);
+    app.server.holdWrite(holdKey, 1);
+    started = confirm();
+  } else if (op === 'stepup') {
     // 二次验证续发：没有可用 token，确认先得到 10003 进入二次验证；验证通过后的续发（带 X-Step-Up-Token）挂起。
-    app.session.tokens.put(action, A, 'expired', p.rig.nowMillis - 1, '', withdraw ? null : SUMMARY_KEY_LI);
+    app.session.tokens.put(action, A, 'expired', p.rig.nowMillis - 1, '', SUMMARY_KEY_LI);
     app.server.write(holdKey, (r: TransportRequest): TransportResponse => header(r, 'X-Step-Up-Token') === undefined
       ? envelope(10003, '{}') : dropped);
     const asked: boolean = confirm();
-    const inStepUp: boolean = asked && await until((): boolean => app.ops.allQuiet() && (wc !== null
-      ? wc.snapshot.stepUpAction !== null : (pc as PayoutAccountController).snapshot.stepUpAction !== null));
-    const panel: StepUpController | null = !inStepUp ? null
-      : (wc !== null ? wc.createStepUp() : (pc as PayoutAccountController).createStepUp());
+    const inStepUp: boolean = asked && await until((): boolean => app.ops.allQuiet()
+      && (pc as PayoutAccountController).snapshot.stepUpAction !== null);
+    const panel: StepUpController | null = !inStepUp ? null : (pc as PayoutAccountController).createStepUp();
     if (panel === null) {
       c.page.onWillDisappear();
       return 'precondition: step-up not entered (asked=' + asked + ',inStepUp=' + inStepUp + ')';

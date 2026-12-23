@@ -23,7 +23,7 @@ export class OrderListPageConfig {
   initialInput: string = '';
   /**
    * 跳转入口（Core OrderListEntries；entry 注入经 Router 打开）：整卡 → OrderDetail {order_id}（带渲染时的那一行）、
-   * 「未跟单？去找回」→ FindOrder（G06：标题栏常驻，不做置顶）、空态【去首页逛逛】→ Home。页面按钮直接调它的方法（R2-06）。
+   * 「订单帮助」→ Help（G06：标题栏常驻，不做置顶）、空态【去首页逛逛】→ Home。页面按钮直接调它的方法（R2-06）。
    */
   entries: OrderListEntries = new OrderListEntries((_r: string, _p: Record<string, Object>) => {
   });
@@ -118,7 +118,7 @@ const ORDER_THUMB_SIZE: number = 64;
 /**
  * 订单列表（OrderList 路由，订单 Tab 根；设计稿 Orders、OrdersShare、OrdersEmpty、OrdersShareEmpty、OrdersSearch、
  * OrdersSearchEmpty、OrdersFilterPlatform、OrdersFilterMonth、OrdersStale、AdaptNarrowOrders、A11yHitOrders）。
- * - 头部：标题「订单」+ 常驻「未跟单？去找回」；断网显示缓存时顶部提示条（role=status）。
+ * - 头部：标题「订单」+ 常驻「订单帮助」；断网显示缓存时顶部提示条（role=status）。
  * - 子 Tab「自购 / 分享」（有选中状态）；搜索框（自购搜订单号或商品名、分享搜商品名；最多 40 字，按【搜索】或清空才发请求）；
  *   状态分组胶囊（横滑）；【平台】【月份】半屏单选（打开时焦点进标题、关闭后回到触发按钮）；眼睛按钮（金额隐藏）。
  * - 自购子 Tab 顶部：待跟单卡（entry 的 pendingSlot）。

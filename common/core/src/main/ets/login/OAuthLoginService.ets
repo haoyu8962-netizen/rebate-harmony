@@ -248,7 +248,12 @@ export class OAuthLoginService {
   private readonly client: ApiClient;
   private readonly login: LoginService;
   private readonly adapters: Map<string, ThirdPartyAuthAdapter> = new Map<string, ThirdPartyAuthAdapter>();
-  private readonly legal: LegalVersions;
+  private legal: LegalVersions;
+
+  /** 一次登录页与点开的协议链接使用同一对版本，配置更新只影响下一页。 */
+  setPresentedLegal(versions: LegalVersions): void {
+    this.legal = versions;
+  }
   private readonly delay: (millis: number) => Promise<void>;
   readonly phoneBinding: PhoneBindingState;
   /** 本地授权尝试（观测：submitted / dropped）。 */
@@ -465,6 +470,7 @@ export class OAuthLoginService {
     if (!this.session.submit(handle)) {
       return new OAuthLoginOutcome(LoginOutcome.STALE);
     }
+    this.login.appendPreference(body);
     const request: ApiRequest = new ApiRequest(operationId, {}, '', JSON.stringify(body));
     request.owner = ticket.owner;
     // FU-HM-0729 评审 r1（R1-01）：同意检查接到每一次实际发送（首发、10401 校时重签、10402 重新注册后的重放都经网络层发送闸门）——
@@ -627,7 +633,8 @@ export class OAuthLoginService {
   private failure(provider: string, result: ApiResult): OAuthLoginOutcome {
     if (result.outcome === ApiOutcome.LOCAL_REJECT) {
       const reason: string | null = result.localRejectReason;
-      if (reason === LocalRejectReason.SESSION_SAVE_FAILED || reason === LocalRejectReason.INVALID_SESSION_TOKENS) {
+      if (reason === LocalRejectReason.SESSION_SAVE_FAILED || reason === LocalRejectReason.INVALID_SESSION_TOKENS
+        || reason === LocalRejectReason.DEVICE_NOT_READY) {
         return new OAuthLoginOutcome(OAuthLoginErrorAction.SERVICE_ERROR, null, LoginService.GENERIC_KEY);
       }
       return new OAuthLoginOutcome(LoginOutcome.STALE);

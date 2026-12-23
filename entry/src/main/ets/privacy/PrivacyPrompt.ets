@@ -27,9 +27,8 @@ class PromptLink {
 const FIRST_LINKS: PromptLink[] = [
   new PromptLink(ShellDraftTexts.LINK_PRIVACY_POLICY, AgreementType.PRIVACY),
   new PromptLink(ShellDraftTexts.LINK_USER_AGREEMENT, AgreementType.AGREEMENT),
-  // routes.json 的 Agreement.type 没有「收集清单」，暂开隐私政策（compare-harmony.md 记为差异）。
-  new PromptLink(ShellDraftTexts.LINK_COLLECTION_LIST, AgreementType.PRIVACY),
-  new PromptLink(ShellDraftTexts.LINK_SDK_LIST, AgreementType.SDK_LIST)
+  new PromptLink('《' + (DefaultTexts.bundled('privacy.list.collect') ?? '') + '》', AgreementType.COLLECT_LIST),
+  new PromptLink('《' + (DefaultTexts.bundled('privacy.list.share') ?? '') + '》', AgreementType.SDK_LIST)
 ];
 const SECOND_LINKS: PromptLink[] = [
   new PromptLink(ShellDraftTexts.LINK_PRIVACY_POLICY, AgreementType.PRIVACY),
@@ -37,7 +36,7 @@ const SECOND_LINKS: PromptLink[] = [
 ];
 
 function text(key: string): string {
-  return DefaultTexts.text(key) ?? '';
+  return DefaultTexts.bundled(key) ?? '';
 }
 
 /**
@@ -58,26 +57,6 @@ export struct PrivacyPrompt {
 
   private titleId(): string {
     return this.isFirst() ? FIRST_TITLE_ID : SECOND_TITLE_ID;
-  }
-
-  @Builder
-  bullet(content: string) {
-    Row({ space: CouliSpacing.space2 }) {
-      Row()
-        .width(CouliSpacing.space1)
-        .height(CouliSpacing.space1)
-        .borderRadius(CouliRadius.pill)
-        .backgroundColor(CouliColors.textSecondary)
-        // 圆点与首行文字垂直居中：半个行高 − 半个圆点，随字号放大（设计稿 1× 时为 9）。
-        .margin({ top: CouliTypography.footnote.size * CouliTypography.footnote.lineHeightRatio / 2 * this.fontScale.scale
-          - CouliSpacing.space1 / 2 })
-        .accessibilityLevel('no')
-      Text(content)
-        .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
-        .layoutWeight(1)
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Top)
   }
 
   @Builder
@@ -104,21 +83,15 @@ export struct PrivacyPrompt {
   body() {
     if (this.isFirst()) {
       Column({ space: CouliSpacing.space4 }) {
-        Column({ space: CouliSpacing.space2 }) {
-          Text(ShellDraftTexts.FIRST_INTRO)
-            .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
-            .width('100%')
-          ForEach(ShellDraftTexts.FIRST_POINTS, (point: string) => {
-            this.bullet(point)
-          }, (point: string, index: number) => index + point)
-        }
-        .width('100%')
+        Text(text('privacy.first_launch.summary'))
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
+          .width('100%')
         this.links(FIRST_LINKS)
       }
       .width('100%')
     } else {
       Column({ space: CouliSpacing.space4 }) {
-        Text(ShellDraftTexts.SECOND_BODY)
+        Text(text('privacy.second_notice.body'))
           .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textPrimary))
           .width('100%')
         this.links(SECOND_LINKS)
@@ -252,7 +225,7 @@ export struct PrivacyPrompt {
       Column() {
         // 面板高度跟内容走（不撑到最大高）；正文放不下时只有正文滚动，标题与按钮区固定（adaptation-a11y-spec §4）。
         Column({ space: CouliSpacing.space4 }) {
-          Text(this.isFirst() ? ShellDraftTexts.FIRST_TITLE : ShellDraftTexts.SECOND_TITLE)
+          Text(text(this.isFirst() ? 'privacy.first_launch.title' : 'privacy.second_notice.title'))
             .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary,
               CouliFontWeight.semibold))
             .textAlign(TextAlign.Center)

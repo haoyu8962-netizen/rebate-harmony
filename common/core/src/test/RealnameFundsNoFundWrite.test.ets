@@ -4,7 +4,7 @@
 // 接口见 RealnameRig.ets 文件头。实现前本文件编译不过，按「红」计。
 import { describe, it, expect } from '@ohos/hypium';
 import {
-  LaborAgreementController, RealNameController, StepUpController, TransportRequest, TransportResponse, WalletRecord, WithdrawController
+  LaborAgreementController, PayoutAccountController, RealNameController, StepUpController, TransportRequest, TransportResponse, WalletRecord, WithdrawController
 } from '../../Index';
 import { envelope } from './NetworkTestRig';
 import { openWithdraw, pathOf, rulesJson, settle } from './WalletIntegration.test';
@@ -52,11 +52,15 @@ async function driveFunds(f: RealnameFixture): Promise<void> {
   labor.setChecked(true);
   expect(labor.sign()).assertFalse();
   await settle();
-  // ④ 二次验证：stepUpPhone null，发码不发出。
+  // ④ 二次验证：提现（D38）一律拒发；改收款照旧要验证，stepUpPhone null 时发码不发出。
   const step: StepUpController = new StepUpController(f.deps(), WithdrawController.STEP_UP_ACTION, 'user-1', f.scope(), f.session.epoch);
   expect(step.send()).assertFalse();
   await settle();
-  expect(step.snapshot.noPhone).assertTrue();
+  expect(step.snapshot.scopeDenied).assertTrue();
+  const payout: StepUpController = new StepUpController(f.deps(), PayoutAccountController.STEP_UP_ACTION, 'user-1', f.scope(), f.session.epoch);
+  expect(payout.send()).assertFalse();
+  await settle();
+  expect(payout.snapshot.noPhone).assertTrue();
 }
 
 function assertNoFundWrite(f: RealnameFixture): void {

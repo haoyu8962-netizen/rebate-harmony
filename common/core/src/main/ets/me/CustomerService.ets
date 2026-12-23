@@ -33,6 +33,8 @@ export class CustomerServiceEntry {
   private readonly ports: CustomerServicePorts;
   /** 当前半屏的决策（同一时刻只一张）。 */
   private current: MeRecord | null = null;
+  private webReply: ((opened: boolean) => void) | null = null;
+  private webValid: (() => boolean) | null = null;
 
   constructor(ports: CustomerServicePorts) {
     this.ports = ports;
@@ -50,10 +52,41 @@ export class CustomerServiceEntry {
 
   /** 打开客服出口：按 kf 与微信已装检测选半屏（未装微信不直接打开链接）。 */
   open(fromRoute: string): MeRecord {
+    this.answer(false);
     const decision: MeRecord = CsEntryDecision.of(this.link(fromRoute), this.ports.wechatInstalled(), null);
     this.current = decision;
     this.ports.present(decision);
     return decision;
+  }
+
+  /** 可信网页只可发起原生半屏。只有用户主动点击且系统接受才算打开。 */
+  openFromWeb(valid: () => boolean): Promise<boolean> {
+    if (!valid() || this.current !== null) {
+      return Promise.resolve(false);
+    }
+    const choice = this.open('WebPage');
+    if (choice['sheetRaw'] !== CsEntryDecision.HANDOFF) {
+      return Promise.resolve(false);
+    }
+    this.webValid = valid;
+    return new Promise<boolean>((resolve: (opened: boolean) => void): void => {
+      this.webReply = resolve;
+    });
+  }
+
+  cancelWeb(valid: () => boolean): void {
+    if (this.webValid === valid) {
+      this.close();
+    }
+  }
+
+  private answer(opened: boolean): void {
+    const reply = this.webReply;
+    this.webReply = null;
+    this.webValid = null;
+    if (reply !== null) {
+      reply(opened);
+    }
   }
 
   get decision(): MeRecord | null {
@@ -62,8 +95,14 @@ export class CustomerServiceEntry {
 
   /** 【打开微信】/【重试】：经系统打开 kf.url；拉不起 → CsOpenFailed（【重试】【复制客服链接】【去帮助中心】）。返回是否已拉起。 */
   async openWechat(fromRoute: string): Promise<boolean> {
+    const sheet = this.current;
+    if (this.webValid !== null && !this.webValid()) {
+      this.close();
+      return false;
+    }
     const url: string | null = this.link(fromRoute);
     if (url === null) {
+      this.answer(false);
       return false;
     }
     let opened: boolean = false;
@@ -72,6 +111,10 @@ export class CustomerServiceEntry {
     } catch (e) {
       opened = false;
     }
+    if (sheet !== this.current) {
+      return false;
+    }
+    this.answer(opened);
     if (opened) {
       this.current = null;
       this.ports.dismiss();
@@ -92,12 +135,14 @@ export class CustomerServiceEntry {
 
   /** 【去帮助中心】/【先看看帮助中心】。 */
   goHelp(): void {
+    this.answer(false);
     this.current = null;
     this.ports.dismiss();
     this.ports.openHelp();
   }
 
   close(): void {
+    this.answer(false);
     this.current = null;
     this.ports.dismiss();
   }

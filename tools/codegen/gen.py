@@ -27,8 +27,11 @@
                                                               openapi GET /v1/app-versions/check 的 200 响应示例 data（APP-02c 调试假数据，
                                                               只进 Debug / Staging，release-scan 查它的 MARKER）
     common/core/src/test/UpdateGateVectorsData.ets            specs/update-vectors.json 全文（APP-02c，UpdateGate 向量单测用）
+    common/generated/src/main/ets/AppQueries.ets              contracts/apps.json 里 status 为 verified 的目标的鸿蒙 query_schemes
+                                                              （FU-HM-PDD-INSTALLED：安装检测 canOpenLink 的查询表；candidate 不收）
+    entry/src/main/module.json5 的 module.querySchemes        同一份 scheme 并集（只改这一个键，清单为空时不出现；文件其余内容不归生成器）
     common/generated/src/main/ets/ApiOperations.ets           openapi 操作登记表（APP-03a：operationId → method、路径、x-auth、
-                                                              x-signed、x-idempotent、x-step-up、x-error-codes、x-session-scopes、
+                                                              x-signed、x-idempotent、x-sensitive-operation、x-step-up、x-error-codes、x-session-scopes、
                                                               x-min-version-gate、x-implementation）
     common/core/src/test/NetworkVectorsData.ets               specs/network-vectors.json 全文（APP-03a，网络向量单测用）
     common/core/src/test/RequestSignVectorsData.ets           契约快照 specs/request-sign.vectors.json 全文（APP-03a，签名向量单测用）
@@ -79,7 +82,7 @@
                                                               APP-10，键为文件名，值为原文）
     entry/src/staging/ets/variant/AgentFixtures.ets           同一批 ndjson 原文（APP-10，只在 staging：Debug 假服务按启动参数
                                                               couli_debug_agent_fixture <名字> 把指定 fixture 转成 SSE 下发）
-不生成请求 / 响应模型与 apps.json 片段（归 HM-02 / HM-03 / HM-05）。
+不生成请求 / 响应模型；apps.json 只生成 trade_only 名单（BridgeContract）与鸿蒙安装检测查询项（AppQueries + querySchemes），inbound 等其余片段未接。
 生成物不写时间戳，同一快照重复生成逐字相同。
 """
 
@@ -100,7 +103,7 @@ HEADER = "// 生成物，禁止手改；来源 contract.lock（tools/codegen/gen
 # 生成物自身使用的类型名；契约枚举转换后与它们或 ArkTS 全局类型重名时加前缀 Contract。
 RESERVED_TYPE_NAMES = {
     "ContractEnums", "RetryKind", "ErrorCodeInfo", "ErrorCodes", "RouteKind", "RouteSpec", "Routes",
-    "DebugRoutes", "AppStoreSpec", "AppStores", "ApiOperation", "ApiOperations", "AppVersionCheckExample", "BridgeMethodSpec", "BridgeMethods", "BridgeErrors", "BridgeSignedPath", "BridgeContract", "DefaultTexts", "DesignTokens",
+    "DebugRoutes", "AppStoreSpec", "AppStores", "AppQueries", "ApiOperation", "ApiOperations", "AppVersionCheckExample", "BridgeMethodSpec", "BridgeMethods", "BridgeErrors", "BridgeSignedPath", "BridgeContract", "DefaultTexts", "DesignTokens",
     "ClientEvent", "ClientEvents", "ClientEventValue", "DeviceHashSeeds", "BundledConfig", "DefaultHomePage",
     "Object", "Function", "String", "Number", "Boolean", "Symbol", "Array", "Map", "Set", "Date",
     "Error", "Promise", "JSON", "Math", "RegExp", "Record", "Partial", "Required", "Readonly",
@@ -942,7 +945,8 @@ CTA_KEY_VECTORS = os.path.join("specs", "cta-key-vectors.json")
 # FU-X-CTA-KEY-DRIFT-harmony（D10-861）：specs/cta-key-vectors.json 整份照 rebate-ios FU-X-CTA-KEY-DRIFT-ios 逐字节拷贝（95 行，
 # sha256 下列；安卓副本同值）。鸿蒙差异（下架判「稍后再试」+ error.30141，D10-907 ①）在测试里映射，不改本文件。
 # LOCK-harmony（D10-2108，锁 d47f660e5）：只换第 4 行 contractCommit 后的值，与 rebate-ios 94abbe0、rebate-android 9f015b2 逐字节相同。
-CTA_VECTORS_IOS_SHA256 = "84b2897e7ed523e835395e0cc073dc206620bab8e9b43f6a9c4596f6c3de3ffa"
+# 2026-12-22 升锁 3be055c2：只换第 4 行 contractCommit 后的值，其余与 rebate-ios / rebate-android 主干逐字节相同。
+CTA_VECTORS_IOS_SHA256 = "4adf45c14eff15830ee8f99fd1c75489a674ee031fbc196150d84fd86c3410b6"
 CTA_VECTORS_IOS_LINES = 95
 
 
@@ -971,7 +975,8 @@ REALNAME_VECTORS = os.path.join("specs", "realname-submit-vectors.json")
 # FU-HM-REALNAME-API-harmony（D10-887 ⑥）：specs/realname-submit-vectors.json 整份照 rebate-ios 75eb599 逐字节拷贝（41 行，sha256 下列；安卓副本同值）。
 # 鸿蒙差异在测试映射，不改本文件（任务书 §4）。常量名不带 KEY / TOKEN（gitleaks generic-api-key，见 CTA 交回 §5-2）。
 # LOCK-harmony（D10-2108，锁 d47f660e5）：只换第 4 行 contractCommit 后的值，与 rebate-ios 94abbe0、rebate-android 9f015b2 逐字节相同。
-REALNAME_VECTORS_IOS_SHA256 = "762989b80ab8bd1a1bbefe01236d2675cb6246408272152c7e5e5f796bb4d048"
+# 2026-12-22 升锁 3be055c2：只换第 4 行 contractCommit 后的值，其余与 rebate-ios / rebate-android 主干逐字节相同。
+REALNAME_VECTORS_IOS_SHA256 = "e3d1dbee647db1023b2ed1f297b8738be8042c3a46b9f438cacd870de3302073"
 REALNAME_VECTORS_IOS_LINES = 41
 
 
@@ -1168,12 +1173,22 @@ def gen_default_home(text):
 def gen_texts():
     data = load("contracts/texts.default.json")
     lines = [HEADER, "// 包内默认文案：contracts/texts.default.json。同一份快照也原样复制到 resources/rawfile/texts.default.json，\n"
-             "// 供以后运行时热替换；这里用常量表，单测不需要 Context。两者由 gen.py 同时产出、--check 保证一致。\n"]
+             "// 运行时由客户端装配已核对过的配置与字典。默认表和兜底表独立不变，两者由 gen.py 同时产出。\n"]
     lines.append("export class DefaultTexts {")
     lines.append("  private static readonly texts: Map<string, string> = DefaultTexts.buildTexts();")
     lines.append("  private static readonly fallbacks: Map<string, string> = DefaultTexts.buildFallbacks();")
     lines.append("")
+    lines.append("  private static overrides: Map<string, string> = new Map<string, string>();")
+    lines.append("")
+    lines.append("  static setOverrides(texts: Map<string, string>): void {")
+    lines.append("    DefaultTexts.overrides = new Map<string, string>(texts);")
+    lines.append("  }")
+    lines.append("")
     lines.append("  static text(key: string): string | undefined {")
+    lines.append("    return DefaultTexts.overrides.get(key) ?? DefaultTexts.bundled(key);")
+    lines.append("  }")
+    lines.append("")
+    lines.append("  static bundled(key: string): string | undefined {")
     lines.append("    return DefaultTexts.texts.get(key);")
     lines.append("  }")
     lines.append("")
@@ -1585,6 +1600,15 @@ X_AUTH_VALUES = ("none", "optional", "login", "phone", "realname")
 SESSION_SCOPES = ("full", "deletion_only")
 
 
+# 按已审定的敏感操作校对契约。第二项是二次验证动作，不能由作废动作反推。
+SENSITIVE_ACTIONS = {
+    "createWithdrawal": ("withdraw", None),
+    "savePayoutAccount": ("payout_account_change", "payout_account_change"),
+    "bindPhone": ("phone_change", "phone_change"),
+    "requestDeletion": ("account_deletion", "account_deletion"),
+}
+
+
 def gen_api_operations():
     """openapi 的每个 operation → ApiOperation（网络层按它决定公共头、签名、幂等键、受限会话放行与恢复规则）。
     不生成请求 / 响应模型（另立任务）。缺省：x-signed / x-idempotent 缺省 false；x-step-up 缺省 null；
@@ -1615,7 +1639,7 @@ def gen_api_operations():
             if auth not in X_AUTH_VALUES:
                 raise GenError("%s 的 x-auth 未知：%r" % (where, auth))
             flags = {}
-            for key in ("x-signed", "x-idempotent"):
+            for key in ("x-signed", "x-idempotent", "x-sensitive-operation"):
                 value = op.get(key, False)
                 if not isinstance(value, bool):
                     raise GenError("%s 的 %s 不是布尔" % (where, key))
@@ -1623,6 +1647,16 @@ def gen_api_operations():
             step_up = op.get("x-step-up")
             if step_up is not None and (not isinstance(step_up, str) or not re.fullmatch(r"[a-z_]+", step_up)):
                 raise GenError("%s 的 x-step-up 非法：%r" % (where, step_up))
+            # BR-ID-10：敏感操作按 x-sensitive-operation 落未决记录。提现保留 withdraw 作废动作，
+            # 但从 2026-11-14 起不申请、不发送二次验证令牌。新增动作未映射时禁止静默丢掉幂等保护。
+            sensitive = flags["x-sensitive-operation"]
+            action, expected_step = SENSITIVE_ACTIONS.get(op_id, (None, None))
+            abandon_actions = (data.get("components", {}).get("schemas", {})
+                               .get("IdempotencyAbandonAction", {}).get("enum", []))
+            if sensitive != (action is not None) or step_up != expected_step or (sensitive and (
+                    not flags["x-idempotent"] or not flags["x-signed"] or
+                    not isinstance(abandon_actions, list) or action not in abandon_actions)):
+                raise GenError("%s 的敏感操作标记、签名、幂等、二次验证或作废动作有误" % where)
             codes = op.get("x-error-codes", [])
             if not isinstance(codes, list) or not all(isinstance(c, int) and not isinstance(c, bool) for c in codes):
                 raise GenError("%s 的 x-error-codes 不是整数列表" % where)
@@ -1643,15 +1677,15 @@ def gen_api_operations():
             impl = op.get("x-implementation")
             if impl not in (None, "planned"):
                 raise GenError("%s 的 x-implementation 未知：%r" % (where, impl))
-            rows.append("    ApiOperations.put(all, new ApiOperation(%s, %s, %s, %s, %s, %s, %s, [%s], [%s], %s, %s));" % (
+            rows.append("    ApiOperations.put(all, new ApiOperation(%s, %s, %s, %s, %s, %s, %s, [%s], [%s], %s, %s, %s));" % (
                 ts_str(op_id), ts_str(method.upper()), ts_str(path), ts_str(auth),
                 "true" if flags["x-signed"] else "false", "true" if flags["x-idempotent"] else "false",
                 ts_nullable_str(step_up), ", ".join(str(c) for c in codes), ", ".join(ts_str(s) for s in scopes),
-                ts_str(gate_raw), "true" if impl == "planned" else "false"))
+                ts_str(gate_raw), "true" if impl == "planned" else "false", ts_nullable_str(action)))
     if not rows:
         raise GenError("openapi.json 没有任何 operation")
     lines = [HEADER, "// 操作登记表（APP-03a）：contracts/openapi.yaml 的每个 operation 与扩展字段。不含请求 / 响应模型。\n"]
-    lines.append("""/** 一个 openapi operation（03 §4.2：签名只看 signed，受限会话只看 sessionScopes，不自动恢复只看 stepUp）。 */
+    lines.append("""/** 一个 openapi operation（03 §4.2：签名只看 signed，受限会话只看 sessionScopes，未决键只看 sensitiveAction）。 */
 export class ApiOperation {
   readonly operationId: string;
   /** 大写 HTTP 方法。 */
@@ -1664,8 +1698,10 @@ export class ApiOperation {
   readonly signed: boolean;
   /** x-idempotent（缺省 false）。 */
   readonly idempotent: boolean;
-  /** x-step-up 的 step_up_action（四个需二次验证的操作）；其余为 null。 */
+  /** x-step-up 的 step_up_action（只有确需二次验证的操作）；其余为 null。 */
   readonly stepUp: string | null;
+  /** x-sensitive-operation 为 true 时的作废动作，对应 IdempotencyAbandonAction。 */
+  readonly sensitiveAction: string | null;
   /** x-error-codes（公共码之外可能返回的业务码）。 */
   readonly errorCodes: number[];
   /** x-session-scopes（缺省 [full]）。 */
@@ -1677,7 +1713,8 @@ export class ApiOperation {
 
   constructor(operationId: string, method: string, pathTemplate: string, auth: string, signed: boolean,
     idempotent: boolean, stepUp: string | null, errorCodes: number[], sessionScopes: string[], minVersionGate: string,
-    planned: boolean) {
+    planned: boolean, sensitiveAction: string | null = null) {
+    this.sensitiveAction = sensitiveAction;
     this.operationId = operationId;
     this.method = method;
     this.pathTemplate = pathTemplate;
@@ -2045,6 +2082,87 @@ def gen_bundled_config(text):
     return "\n".join(lines) + "\n"
 
 
+# ---------------------------------------------------------------- apps.json → 鸿蒙安装检测（FU-HM-PDD-INSTALLED）
+
+# apps.json 的 status 取值：只有 verified 的目标进生成物；candidate 的值（未核实）不声明、不检测，安装状态一律 unknown（G05）。
+# 出现这两个以外的取值即失败，免得契约换了词以后静默全部当未核实。
+APPS_STATUS_VERIFIED = "verified"
+APPS_STATUS_KNOWN = ("candidate", APPS_STATUS_VERIFIED)
+# dev-reference/harmony/app-launch.md：querySchemes 仅 entry 模块可配；API 20 及以前最多 50 项（最低兼容 20，按 50），每项 ≤ 128 字节。
+QUERY_SCHEMES_MAX = 50
+QUERY_SCHEME_MAX_BYTES = 128
+ENTRY_MODULE_JSON5 = os.path.join("entry", "src", "main", "module.json5")
+
+
+def harmony_query_schemes():
+    """apps.json → [(平台键, [scheme…])]，只收 status 为 verified、鸿蒙 query_schemes 非空的目标（按 apps.json 顺序）。"""
+    apps = load("contracts/apps.json").get("apps")
+    if not isinstance(apps, dict):
+        raise GenError("apps.json 缺 apps")
+    result = []
+    for key, app in apps.items():
+        where = "apps.json apps.%s" % key
+        if not isinstance(app, dict):
+            raise GenError(where + " 不是对象")
+        status = app.get("status")
+        if status not in APPS_STATUS_KNOWN:
+            raise GenError("%s 的 status 不是 %s 之一：%r" % (where, " / ".join(APPS_STATUS_KNOWN), status))
+        schemes = (app.get("harmony") or {}).get("query_schemes")
+        if not isinstance(schemes, list) or not all(isinstance(s, str) for s in schemes):
+            raise GenError(where + " 的 harmony.query_schemes 不是字符串列表")
+        for s in schemes:
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*", s) or len(s.encode("utf-8")) > QUERY_SCHEME_MAX_BYTES:
+                raise GenError("%s 的 harmony.query_schemes 项不是合法 scheme（不含 ://，≤ %d 字节）：%r"
+                               % (where, QUERY_SCHEME_MAX_BYTES, s))
+        if status == APPS_STATUS_VERIFIED and schemes:
+            result.append((key, list(dict.fromkeys(schemes))))
+    return result
+
+
+def module_query_schemes(entries):
+    """module.json5 的 querySchemes：各目标 scheme 去重后的并集（保持顺序），API 20 上限 50 项。"""
+    merged = list(dict.fromkeys(s for _, schemes in entries for s in schemes))
+    if len(merged) > QUERY_SCHEMES_MAX:
+        raise GenError("鸿蒙 querySchemes 共 %d 项，超过 API 20 上限 %d" % (len(merged), QUERY_SCHEMES_MAX))
+    return merged
+
+
+def gen_app_queries(entries):
+    lines = [HEADER, "// apps.json → 鸿蒙安装检测的查询项（FU-HM-PDD-INSTALLED；03 §4.5、BR-ATTR-27 ①）。\n"
+             "// 只收 status 为 verified 且鸿蒙 query_schemes 非空的目标；candidate 的值不进来（未核实的 scheme 不声明、不检测，\n"
+             "// 安装状态一律 unknown，G05）。同一份清单由 gen.py 写进 entry/src/main/module.json5 的 querySchemes（canOpenLink 前提）。\n"]
+    lines.append("export class AppQueries {")
+    lines.append("  /** 鸿蒙：平台键 → 用于 bundleManager.canOpenLink 的 scheme（不含 ://）。没有的平台 = 无查询项。 */")
+    if entries:
+        lines.append("  static readonly HARMONY_SCHEMES: Record<string, string[]> = {")
+        for index, (key, schemes) in enumerate(entries):
+            lines.append("    %s: [%s]%s" % (ts_str(key), ", ".join(ts_str(s) for s in schemes),
+                                            "," if index < len(entries) - 1 else ""))
+        lines.append("  };")
+    else:
+        lines.append("  static readonly HARMONY_SCHEMES: Record<string, string[]> = {};")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def patch_module_query_schemes(schemes):
+    """entry/src/main/module.json5 的 module.querySchemes 由本生成器拥有：清单为空时不出现该键，非空时紧跟 installationFree 一行。
+    其余内容原样保留（文件本身不是整份生成物）。"""
+    path = os.path.join(ROOT, ENTRY_MODULE_JSON5)
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    text = re.sub(r'\n[ \t]*"querySchemes"[ \t]*:[ \t]*\[[^\]]*\][ \t]*,?[ \t]*(?=\n)', "", text)
+    if not schemes:
+        return text
+    anchor = re.search(r'\n([ \t]*)"installationFree"[ \t]*:[^\n]*,[ \t]*(?=\n)', text)
+    if anchor is None:
+        raise GenError(ENTRY_MODULE_JSON5 + " 找不到 \"installationFree\": …, 一行，querySchemes 无处插入")
+    indent = anchor.group(1)
+    block = "\n%s\"querySchemes\": [\n%s\n%s]," % (
+        indent, ",\n".join(indent + "  " + json.dumps(s) for s in schemes), indent)
+    return text[:anchor.end()] + block + text[anchor.end():]
+
+
 # ---------------------------------------------------------------- 汇总
 
 INDEX = HEADER + """// generated 模块统一导出（import { … } from 'generated'）。
@@ -2080,6 +2198,7 @@ def build_outputs():
     route_entry_values = set(enum_values["route_entry"])
     main = os.path.join(MODULE, "src", "main", "ets")
     bundled_text = bundled_config_text()
+    query_entries = harmony_query_schemes()
     outputs = {
         os.path.join(main, "ContractEnums.ets"): enum_src,
         os.path.join(main, "ErrorCodes.ets"): gen_error_codes(),
@@ -2093,6 +2212,8 @@ def build_outputs():
         os.path.join(MODULE, "src", "staging", "ets", "DebugRoutes.ets"):
             gen_debug_routes(route_entry_type, route_entry_values),
         os.path.join(main, "AppStores.ets"): gen_app_stores(),
+        os.path.join(main, "AppQueries.ets"): gen_app_queries(query_entries),
+        ENTRY_MODULE_JSON5: patch_module_query_schemes(module_query_schemes(query_entries)),
         os.path.join(main, "ApiOperations.ets"): gen_api_operations(),
         os.path.join(MODULE, "src", "staging", "ets", "AppVersionCheckExample.ets"): gen_app_version_check_example(),
         os.path.join(MODULE, "src", "staging", "ets", "DebugOnly.ets"): STAGING_DEBUG_ONLY,
@@ -2147,8 +2268,8 @@ def build_outputs():
 
 def index_exports(outputs, main):
     lines = []
-    for name in ("ContractEnums", "ErrorCodes", "Routes", "BridgeMethods", "BridgeContract", "DefaultTexts", "DesignTokens", "AppStores", "ApiOperations",
-                 "ClientEvents", "DeviceHashSeeds", "BundledConfig", "DefaultHomePage"):
+    for name in ("ContractEnums", "ErrorCodes", "Routes", "BridgeMethods", "BridgeContract", "DefaultTexts", "DesignTokens", "AppStores", "AppQueries",
+                 "ApiOperations", "ClientEvents", "DeviceHashSeeds", "BundledConfig", "DefaultHomePage"):
         src = outputs[os.path.join(main, name + ".ets")]
         names = re.findall(r"^export (?:enum|class|function|const|type) ([A-Za-z0-9_]+)", src, re.M)
         lines.append("export {\n%s\n} from './src/main/ets/%s';" % (",\n".join("  " + n for n in names), name))

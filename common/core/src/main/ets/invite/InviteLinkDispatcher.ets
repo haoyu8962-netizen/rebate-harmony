@@ -1,3 +1,4 @@
+import { InviteRoutes } from './InviteRoutes';
 import { InviteDecision, InviteField } from '../login/LoginFlow';
 import { PendingInviteCode } from './PendingInviteCode';
 
@@ -68,7 +69,7 @@ export class InviteLinkDispatcher {
       open('Login', params);
     } else if (decision.kindRaw === InviteLinkDecision.INVITE_BACKFILL && decision.code !== null) {
       params['prefill'] = decision.code;
-      open('InviteBackfill', params);
+      open(InviteRoutes.BACKFILL, params);
     } else if (decision.kindRaw === InviteLinkDecision.HOME) {
       open('Home', params);
     }

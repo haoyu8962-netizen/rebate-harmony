@@ -9,3 +9,4 @@ export { WalletStepUpPanel, walletStepUpDriver, walletStepUpTexts, stepUpWillDis
 export { PayoutPageConfig, PayoutAccountPage } from './src/main/ets/PayoutAccountView';
 export { RealNamePageConfig, RealNamePage, LaborPageConfig, LaborAgreementPage } from './src/main/ets/RealNameView';
 export { RecordsPageConfig, WithdrawRecordsView } from './src/main/ets/WithdrawRecordsView';
+export { NativeCashierView } from './src/main/ets/NativeCashierView';

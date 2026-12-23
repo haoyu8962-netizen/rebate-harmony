@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 356 186" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="front" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#14344e"/><stop offset="100%" stop-color="#225281"/></linearGradient>
+    <linearGradient id="shine" x1="46%" y1="90%" x2="100%" y2="0%"><stop offset="0%" stop-color="#14344e" stop-opacity="0"/><stop offset="50%" stop-color="#3071a7" stop-opacity=".22"/><stop offset="100%" stop-color="#5590bf"/></linearGradient>
+    <linearGradient id="edge" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#912513"/><stop offset="100%" stop-color="#dc4b20"/></linearGradient>
+    <clipPath id="face"><rect x="14" width="328" height="168" rx="22"/></clipPath>
+  </defs>
+  <rect x="4" y="26" width="276" height="144" rx="20" transform="rotate(-5 142 98)" fill="url(#edge)"/>
+  <rect x="76" y="26" width="276" height="144" rx="20" transform="rotate(5 214 98)" fill="#11574d"/>
+  <rect x="14" width="328" height="168" rx="22" fill="url(#front)"/>
+  <rect x="14" width="328" height="168" rx="22" fill="url(#shine)"/>
+  <g clip-path="url(#face)" fill="none" stroke="#bffff7" stroke-opacity=".12">
+    <circle cx="350" cy="161" r="34"/><circle cx="350" cy="161" r="78"/>
+    <circle cx="350" cy="161" r="122"/><circle cx="350" cy="161" r="166"/>
+    <circle cx="350" cy="161" r="210"/><circle cx="350" cy="161" r="254"/>
+    <circle cx="350" cy="161" r="298"/><circle cx="350" cy="161" r="342"/>
+  </g>
+</svg>

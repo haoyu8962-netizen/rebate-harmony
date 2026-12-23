@@ -6,7 +6,7 @@ import {
   CouliFontWeight, CouliFormat, CouliGlyphTap, couliSymbol, CouliLayout, CouliRadius, CouliSpacing, CouliTextModifier, CouliToast,
   CouliTypography, EntryGrid, EntryGridItem, ErrorState, NavBar, WalletHeroCard
 } from 'designsystem';
-import { DraftWalletTexts, fmt1, money, WalletMaskUi, WalletNoticeBar, WalletTexts } from './WalletViewKit';
+import { DraftWalletTexts, fmt1, money, WalletMaskUi, WalletNoticeBar, WalletTexts, WithdrawNotice } from './WalletViewKit';
 
 type JSONValue = Object | null;
 
@@ -393,6 +393,7 @@ export struct WalletView {
               ForEach([this.model.version], (_v: number) => {
                 this.estimateCard()
               }, (v: number) => 'wallet_estimate_' + v + '_' + this.maskUi.masked)
+              WithdrawNotice({ entryId: 'wallet_withdraw_notice' })
               EntryGrid({ items: this.entries(), columns: this.entries().length, onSelect: (i: number) => this.tapEntry(i) })
             }
             .padding(CouliSpacing.space4)

@@ -4,9 +4,9 @@ import { CouliFontWeight, CouliTypography } from '../CouliTypography';
 import { PlatformBadge } from './Basics';
 import { CouliIcon, couliSymbol } from './CouliIcon';
 import { CouliTextModifier } from './CouliText';
+import { couliCardArt } from './CardArt';
 import { CouliFixedTap } from '../logic/CouliFixedTap';
 import { LARGE_TEXT_SCALE } from '../logic/TextScale';
-import { PriceTerms } from '../format/PriceTerms';
 import { CouliFontScale } from './FontScale';
 import { ClipboardPromptLayout } from '../logic/ClipboardPromptLayout';
 
@@ -55,78 +55,14 @@ export struct CouliPasteButton {
   }
 }
 
-/** 首页粘贴卡最小高（Main-v3 约 132）。 */
-const PASTE_CARD_MIN_HEIGHT: number = 132;
-/** 示意插图尺寸（Main-v3 的 132×112 视口）。 */
-const PASTE_ART_WIDTH: number = 132;
-const PASTE_ART_HEIGHT: number = 112;
-/** 卡宽小于此值时不画插图（按钮列留足宽度）。 */
-const PASTE_ART_MIN_CARD: number = 300;
+/** UI-r3。后方两张彩色卡及弧线只作底图，不放入焦点或触控树。 */
+const PASTE_CARD_MIN_HEIGHT: number = 186;
+const PASTE_ART_MIN_CARD: number = 312;
+const PASTE_ART_WIDTH: number = 104;
+const PASTE_ART_HEIGHT: number = 92;
 
-/**
- * 首页粘贴卡右侧的示意插图「链接 → 带预估返的卡」（照 Main-v3 132×112 SVG 用形状重画，颜色全部取令牌，深色随令牌）。
- * 纯装饰：整块对读屏隐藏（no-hide-descendants），不可点。
- */
-@Builder
-function pasteIllustration() {
-  Stack({ alignContent: Alignment.TopStart }) {
-    Circle({ width: 116, height: 116 })
-      .fill(CouliColors.backgroundSurface)
-      .opacity(0.55)
-      .position({ x: 18, y: -2 })
-    Rect({ width: 104, height: 36 })
-      .radius(10)
-      .fill(CouliColors.backgroundSurface)
-      .stroke(CouliColors.borderSubtle)
-      .position({ x: 10, y: 10 })
-    Stack() {
-      CouliIcon({ name: 'link', iconSize: 22, color: CouliColors.brandEmphasis })
-    }
-    .position({ x: 18, y: 17 })
-    Rect({ width: 56, height: 5 }).radius(2.5).fill(CouliColors.borderSubtle).position({ x: 46, y: 20 })
-    Rect({ width: 36, height: 5 }).radius(2.5).fill(CouliColors.borderSubtle).position({ x: 46, y: 30 })
-    Column() {
-      Rect({ width: 1.75, height: 7 }).fill(CouliColors.borderControl)
-      CouliIcon({ name: 'chevron-down', iconSize: 12, color: CouliColors.borderControl })
-        .margin({ top: -6 })
-    }
-    .position({ x: 56, y: 50 })
-    Rect({ width: 116, height: 42 })
-      .radius(10)
-      .fill(CouliColors.backgroundSurface)
-      .stroke(CouliColors.borderSubtle)
-      .position({ x: 10, y: 64 })
-    Rect({ width: 26, height: 26 }).radius(6).fill(CouliColors.backgroundPlaceholder).position({ x: 18, y: 72 })
-    Rect({ width: 14, height: 16 }).radius(2).fill(CouliColors.backgroundSurface).position({ x: 24, y: 78 })
-    Rect({ width: 14, height: 6 }).fill(CouliColors.statusSuccessText).position({ x: 24, y: 88 })
-    Rect({ width: 54, height: 5 }).radius(2.5).fill(CouliColors.borderSubtle).position({ x: 50, y: 74 })
-    Row({ space: 2 }) {
-      CouliIcon({ name: 'clock', iconSize: 9, color: CouliColors.rebateText })
-      Text(PriceTerms.rebate)
-        .fontSize(9)
-        .fontWeight(CouliFontWeight.semibold)
-        .fontColor(CouliColors.rebateText)
-        .maxFontScale(1)
-    }
-    .width(68)
-    .height(15)
-    .padding({ left: 4 })
-    .borderRadius(7.5)
-    .backgroundColor(CouliColors.rebateBackground)
-    .position({ x: 50, y: 84 })
-  }
-  .width(PASTE_ART_WIDTH)
-  .height(PASTE_ART_HEIGHT)
-  .accessibilityLevel('no-hide-descendants')
-  .hitTestBehavior(HitTestMode.None)
-}
-
-/** PasteEntry 的版式。 */
 export enum PasteEntryStyle {
-  /**
-   * 首页常驻粘贴卡（Main-v3 / HomeGuest-v3，HM-07v H5）：品牌浅底圆角 16、高约 132；左列标题 17/600（卡标题即按钮说明，
-   * BR-ID-16）+ 下方实心系统粘贴按钮；右侧「链接 → 带预估返的卡」示意插图（装饰，读屏隐藏，不压按钮）。无副标题。
-   */
+  /** 首页查返利，保留用户主动授权的系统粘贴控件与独立手动输入入口。 */
   CARD = 'card',
   /** SearchTyping「粘贴查返利」：白卡内上方说明文字 12 + 整行系统粘贴按钮（品牌浅底）。 */
   ROW = 'row'
@@ -145,6 +81,9 @@ export struct PasteEntry {
   @Param caption: string = '';
   @Param disabled: boolean = false;
   @Param entryId: string = '';
+  @Param manualLabel: string = '';
+  @Event onManual: () => void = () => {
+  };
   @Event onResult: (success: boolean) => void = (_s: boolean) => {
   };
   @Local cardWidth: number = 0;
@@ -155,37 +94,92 @@ export struct PasteEntry {
   }
 
   @Builder
-  card() {
-    Row({ space: CouliSpacing.space3 }) {
-      Column({ space: CouliSpacing.space4 }) {
-        Text(this.title)
-          .attributeModifier(new CouliTextModifier(CouliTypography.body, CouliColors.textPrimary, CouliFontWeight.semibold))
-        if (this.subtitle.length > 0) {
-          Text(this.subtitle)
-            .attributeModifier(new CouliTextModifier(CouliTypography.caption, CouliColors.textSecondary))
+  pasteAction() {
+    CouliPasteButton({
+      disabled: this.disabled,
+      buttonId: this.entryId + '_paste',
+      tinted: false,
+      onResult: (success: boolean) => this.onResult(success)
+    })
+  }
+
+  @Builder
+  lookupAction() {
+    if (this.manualLabel.length > 0) {
+      Row({ space: CouliSpacing.space1 }) {
+        CouliIcon({ name: 'link', color: CouliColors.textInverse, iconSize: 18 })
+        Text(this.manualLabel)
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textInverse,
+            CouliFontWeight.semibold))
+      }
+      .id(this.entryId + '_manual')
+      .constraintSize({ minHeight: CouliInteraction.minTouchTarget })
+      .accessibilityGroup(true)
+      .accessibilityText(this.manualLabel)
+      .accessibilityRole(AccessibilityRoleType.BUTTON)
+      .focusable(true)
+      .focusBox(CouliFocus.box)
+      .clickEffect({ level: ClickEffectLevel.LIGHT })
+      .enabled(!this.disabled)
+      .opacity(this.disabled ? 0.6 : 1)
+      .onClick(() => {
+        if (!this.disabled) {
+          this.onManual();
         }
-        CouliPasteButton({
-          disabled: this.disabled,
-          buttonId: this.entryId + '_paste',
-          solid: true,
-          onResult: (success: boolean) => this.onResult(success)
-        })
+      })
+    }
+  }
+
+  @Builder
+  card() {
+    Column() {
+      Row({ space: CouliSpacing.space1 }) {
+        Column({ space: CouliSpacing.space1 }) {
+          Text(this.title)
+            .attributeModifier(new CouliTextModifier(CouliTypography.title, CouliColors.textInverse, CouliFontWeight.bold))
+          if (this.subtitle.length > 0) {
+            Text(this.subtitle)
+              .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.textInverse))
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        if (this.fontScale.scale <= LARGE_TEXT_SCALE && this.cardWidth >= PASTE_ART_MIN_CARD) {
+          Image($r('app.media.' + 'rebate_ticket'))
+            .width(PASTE_ART_WIDTH)
+            .height(PASTE_ART_HEIGHT)
+            .objectFit(ImageFit.Contain)
+            .draggable(false)
+            .accessibilityLevel('no')
+            .hitTestBehavior(HitTestMode.None)
+        }
       }
-      .alignItems(HorizontalAlign.Start)
-      .justifyContent(FlexAlign.Center)
-      .layoutWeight(1)
-      // 插图在 200% 字号或卡太窄时不画（不挤按钮、不压按钮：安全控件被遮挡会拒绝授权，brief-harmony §3.2）。
-      if (this.fontScale.scale <= LARGE_TEXT_SCALE && this.cardWidth >= PASTE_ART_MIN_CARD) {
-        pasteIllustration()
+      .width('100%')
+      .id(this.entryId + '_lookup')
+      .accessibilityGroup(true)
+      .accessibilityRole(AccessibilityRoleType.BUTTON)
+      .accessibilityText(this.title + ' ' + this.subtitle + ' ' + this.manualLabel)
+      .focusable(true)
+      .focusBox(CouliFocus.box)
+      .clickEffect({ level: ClickEffectLevel.LIGHT })
+      .enabled(!this.disabled)
+      .onClick(() => {
+        if (!this.disabled) {
+          this.onManual();
+        }
+      })
+      // 系统控件不能被插图遮挡。两项宽度不够时自然换行，不给卡片或按钮设固定高度。
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
+        this.lookupAction()
+        this.pasteAction()
       }
+      .width('100%')
     }
     .width('100%')
     .constraintSize({ minHeight: PASTE_CARD_MIN_HEIGHT })
-    .padding({ left: CouliSpacing.space4, right: CouliSpacing.space3, top: CouliSpacing.space4,
-      bottom: CouliSpacing.space4 })
-    .borderRadius(CouliRadius.card)
-    .backgroundColor(CouliColors.brandSubtle)
-    .alignItems(VerticalAlign.Center)
+    .justifyContent(FlexAlign.SpaceBetween)
+    .padding({ left: '9%', right: '9%', top: CouliSpacing.space3, bottom: CouliSpacing.space8 })
+    .background(couliCardArt($r('app.media.rebate_deck')))
     .id(this.entryId)
     .onAreaChange((_old: Area, now: Area) => {
       this.cardWidth = now.width as number;

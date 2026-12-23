@@ -413,6 +413,14 @@ export class DeletionOutcomePolicy {
       out.navigate = DeletionOutcomePolicy.FORCE_UPDATE;
       return out;
     }
+    if (code === 10010 && !abandon) {
+      if (unknown) {
+        DeletionOutcomePolicy.keeps(out, true, DeletionOutcomePolicy.PENDING, 'error.10010');
+      } else {
+        DeletionOutcomePolicy.ends(out, DeletionOutcomePolicy.INITIAL, 'error.10010');
+      }
+      return out;
+    }
     if (AccountCodes.isPrereq(code)) {
       // 前置补办只回发起页，不自动提交（§0 第 2 条）；出现过结果未知的键补办后仍是待确认。
       DeletionOutcomePolicy.keeps(out, unknown, DeletionOutcomePolicy.PENDING, 'error.' + code);

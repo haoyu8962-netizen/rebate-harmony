@@ -1,5 +1,5 @@
 // FU-X-CTA-KEY-DRIFT-harmony 测试作者 v1（D10-856 / D10-857 / D10-861 / D10-907）：商品卡 cta.text_key 的渲染与未知键兜底。
-// 规则与向量在 specs/cta-key-vectors.json（三端逐字节照抄 iOS，sha256 84b2897e…，95 行；gen.py 守字节）。本机单测读不了文件，
+// 规则与向量在 specs/cta-key-vectors.json（三端逐字节照抄 iOS，sha256 4adf45c1…，95 行；gen.py 守字节）。本机单测读不了文件，
 // gen.py 把全文生成为同目录 CtaKeyVectorsData.ets 的 CTA_KEY_VECTORS_JSON（同 FormatVectorsData / FormatVector.test.ets 的读法）。
 // LOCK-harmony（D10-2110 #24）：升锁 d47f660e5 后向量第 4 行 contractCommit 换值，sha256 d93b2905… → 84b2897e…（与 iOS 94abbe0、安卓 9f015b2 同字节）。
 //
@@ -28,7 +28,7 @@ import {
 const NOW: number = 1794022200000;
 /** D10-857：三端统一锁；LOCK-harmony（D10-2108 ①）起三端同锁 rebate-platform d47f660e5。 */
 // LOCK-harmony（D10-2110 #24）：三端同一锁定提交 a89c1ec3a → d47f660e5，向量 contractCommit 随锁换值。
-const LOCK_COMMIT: string = 'd47f660e5d42729899ade06298ddf5457791ff3d';
+const LOCK_COMMIT: string = '3be055c26b06c5d4710e56523970383c676cf49b';
 const BUY: string = '购买';
 /** 鸿蒙下架卡的按钮字（ProductCardKeys.OFF_SHELF 的契约键；这里写键名本身，不借产品常量）。 */
 const OFF_SHELF_TEXT: string = 'error.30141';

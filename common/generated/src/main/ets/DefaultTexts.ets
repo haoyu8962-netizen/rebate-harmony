@@ -1,13 +1,23 @@
 // 生成物，禁止手改；来源 contract.lock（tools/codegen/gen.py 生成）
 
 // 包内默认文案：contracts/texts.default.json。同一份快照也原样复制到 resources/rawfile/texts.default.json，
-// 供以后运行时热替换；这里用常量表，单测不需要 Context。两者由 gen.py 同时产出、--check 保证一致。
+// 运行时由客户端装配已核对过的配置与字典。默认表和兜底表独立不变，两者由 gen.py 同时产出。
 
 export class DefaultTexts {
   private static readonly texts: Map<string, string> = DefaultTexts.buildTexts();
   private static readonly fallbacks: Map<string, string> = DefaultTexts.buildFallbacks();
 
+  private static overrides: Map<string, string> = new Map<string, string>();
+
+  static setOverrides(texts: Map<string, string>): void {
+    DefaultTexts.overrides = new Map<string, string>(texts);
+  }
+
   static text(key: string): string | undefined {
+    return DefaultTexts.overrides.get(key) ?? DefaultTexts.bundled(key);
+  }
+
+  static bundled(key: string): string | undefined {
     return DefaultTexts.texts.get(key);
   }
 
@@ -93,6 +103,7 @@ export class DefaultTexts {
     map.set('agent.notice.no_result', '没有找到符合条件的商品。');
     map.set('agent.notice.ordinal_default', '已按第 1 个商品处理。');
     map.set('agent.notice.platform_unrecognized', '未识别平台条件，已按全部平台查找。');
+    map.set('agent.notice.price_unavailable', '暂时查不到这件商品的价格，请稍后再试。');
     map.set('agent.notice.price_unrecognized', '未识别价格条件，已按其他条件查找。');
     map.set('agent.notice.quote_failed', '这件商品暂时查不到，请稍后再试。');
     map.set('agent.notice.relaxed_price', '已放宽价格条件。');
@@ -246,6 +257,8 @@ export class DefaultTexts {
     map.set('appeal.result.upheld', '维持原处理结果');
     map.set('appeal.submit_entry', '提交申诉');
     map.set('appeal.view_progress', '查看申诉进度');
+    map.set('auth.confirming', '正在确认授权结果');
+    map.set('auth.taobao.completed_tap_again', '淘宝授权已完成，请再点一次购买');
     map.set('auth_manage.action.authorize', '去授权');
     map.set('auth_manage.rebind_note', '暂不支持自助更换授权的淘宝账号，需要时请联系客服');
     map.set('auth_manage.status.authorized', '已授权');
@@ -475,8 +488,10 @@ export class DefaultTexts {
     map.set('error.44002', '设备环境异常，暂不能操作');
     map.set('error.50001', '出了点问题，请稍后再试（{trace6}）');
     map.set('error.50301', '{platform_name}维护中，请稍后再试');
+    map.set('error.50301.bank_vendor', '银行卡核验服务暂时不可用，请稍后再试');
     map.set('error.50301.maintenance', '{platform_name}维护中，请稍后再试');
     map.set('error.50301.not_launched', '{platform_name}返利即将开放');
+    map.set('error.50301.realname_vendor', '实名核验服务暂时不可用，请稍后再试');
     map.set('error.50302', 'AI 暂不可用，可以先用搜索找货');
     map.set('error.50303', '暂时无法确认价格，请稍后再试');
     map.set('error.50304', '{platform_name}搜索暂不可用，请稍后再试');
@@ -555,6 +570,7 @@ export class DefaultTexts {
     map.set('home.guest_value.login', '登录领返利');
     map.set('inbox.title.APPEAL_RESULT', '申诉结果');
     map.set('inbox.title.BALANCE_ADJUSTED', '余额调整');
+    map.set('inbox.title.BALANCE_CORRECTED', '余额更正');
     map.set('inbox.title.CLAIM_RESULT', '找回结果');
     map.set('inbox.title.CLAWBACK.promo', '推广收益扣回');
     map.set('inbox.title.CLAWBACK.self', '返利扣回');
@@ -640,9 +656,15 @@ export class DefaultTexts {
     map.set('login.agree_confirm.btn_get_code', '同意并获取验证码');
     map.set('login.agree_confirm.btn_login', '同意并登录');
     map.set('login.agree_confirm.title', '请阅读并同意以下条款');
+    map.set('login.code.can_resend', '可以重新获取验证码');
     map.set('login.code.countdown', '{n} 秒后可重新获取');
+    map.set('login.code.countdown_hour', '{h} 小时后可重新获取');
+    map.set('login.code.countdown_min', '{m} 分钟后可重新获取');
     map.set('login.code.help_entry', '收不到验证码？');
     map.set('login.code.resend_needed', '验证码需要重新获取');
+    map.set('login.get_code.wait', '{n} 秒后可获取验证码');
+    map.set('login.get_code.wait_hour', '{h} 小时后可获取验证码');
+    map.set('login.get_code.wait_min', '{m} 分钟后可获取验证码');
     map.set('login.help_entry', '登录遇到问题');
     map.set('login.last_method_tag', '上次登录');
     map.set('login.network_retry', '网络不稳定，请重试');
@@ -694,6 +716,9 @@ export class DefaultTexts {
     map.set('order.price_compare.hint', '这笔订单被平台判为比价订单，没有返利');
     map.set('order.tag.price_compare', '比价订单');
     map.set('order_detail.copy.done', '已复制订单号');
+    map.set('order_detail.price_compare.summary_body', '当平台判定这笔订单属于比价订单时，返利会按平台规则降低或不予返利，是否构成比价以平台判定为准。');
+    map.set('order_detail.price_compare.summary_title', '什么是比价订单');
+    map.set('order_detail.price_compare.view_article', '查看完整说明');
     map.set('order_detail.view_product', '查看商品');
     map.set('order_list.claim_entry', '未跟单？去找回');
     map.set('order_list.copy_label', '复制');
@@ -757,6 +782,11 @@ export class DefaultTexts {
     map.set('order_timeline.final_paid', '付尾款 {time}');
     map.set('payout_account.risk_blocked.desc', '收款账号没有保存。如有疑问，可以联系客服申诉，客服核实后会帮你登记。');
     map.set('payout_account.wechat.steps_hint', '先完成短信验证，再去微信授权，授权回来后保存为收款账号');
+    map.set('pdd.compare_reminder.btn', '收藏并稍后提醒');
+    map.set('pdd.compare_reminder.no_perm', '已收藏商品（未开启系统通知，请稍后在收藏夹查看）');
+    map.set('pdd.compare_reminder.notify_body', '你收藏的商品可以回凑狸查看了，是否构成比价及返利以平台下单判定为准');
+    map.set('pdd.compare_reminder.notify_title', '收藏商品提醒');
+    map.set('pdd.compare_reminder.scheduled', '已收藏，将在 {minutes} 分钟后提醒你查看；是否构成比价以平台判定为准');
     map.set('pdd.parse_failed', '暂时无法识别这个拼多多链接');
     map.set('pending_confirm.abandon', '放弃上一次提交');
     map.set('pending_confirm.abandon.cancel', '再想想');
@@ -960,6 +990,8 @@ export class DefaultTexts {
     map.set('share.open_wechat', '打开微信');
     map.set('share.retry', '重试');
     map.set('share.save_images', '保存图片');
+    map.set('share.save_images.failed', '图片保存失败，请稍后重试');
+    map.set('share.save_images.partial', '已保存 {succeeded}/{total} 张图片，其余保存失败');
     map.set('share.saved', '已保存 {n} 张图片到相册');
     map.set('share.system_share', '分享');
     map.set('share.wechat_unavailable', '未安装微信，可以复制后分享');
@@ -995,6 +1027,7 @@ export class DefaultTexts {
     map.set('step_up.no_available_method', '请先绑定手机号，或在支持该登录方式的设备上操作');
     map.set('step_up.oauth.action', '用{provider_name}重新授权');
     map.set('step_up.oauth.desc', '这个账号没有绑定手机号，需要用登录时的{provider_name}重新授权一次，确认是你本人操作');
+    map.set('step_up.sms.sent_to', '验证码将发送至 {masked_phone}');
     map.set('step_up.summary.deletion', '申请注销账号');
     map.set('step_up.summary.phone_change', '更换手机号 · 新手机号 {phone}');
     map.set('tag.presale', '预售');

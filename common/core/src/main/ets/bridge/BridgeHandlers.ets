@@ -3,6 +3,7 @@ import { ApiOutcome, ApiRequest, ApiResult } from '../network/ApiClient';
 import { GuardDecision, GuardDecisionKind, GuardReason } from '../router/GuardDecision';
 import { GuardState, UpdateState } from '../router/GuardState';
 import { RouteRequest } from '../router/RouteRequest';
+import { UsageLocation } from '../clientcore/ClientUsage';
 import { BridgeCall, BridgeHandler, BridgeHost, BridgeResult } from './BridgeHost';
 import { BridgeCode, BridgeProtocol } from './BridgeProtocol';
 import { BridgeJson, BridgeSchema } from './BridgeSchema';
@@ -263,6 +264,17 @@ export class BridgeHandlers {
     };
   }
 
+  /** 固定商品路由，仍用来源 bridge 的路由守卫，先送回复再重新核对并导航。 */
+  static productAfterReply(decide: BridgeRouteDecider): BridgeHandler {
+    const open = BridgeHandlers.navOpenAfterReply(decide);
+    return (call: BridgeCall): Promise<BridgeResult> => {
+      const payload: BridgeJson = {};
+      payload['route'] = 'ProductDetail';
+      payload['params'] = call.params;
+      return open(new BridgeCall(call.id, call.method, payload, call.update, call.valid, call.hostValid));
+    };
+  }
+
   /** nav.close（R1-10）：成功回复交出之后再关闭本容器。 */
   static closeAfterReply(close: () => void): BridgeHandler {
     return (_call: BridgeCall): Promise<BridgeResult> => Promise.resolve(BridgeResult.okThen({}, close));
@@ -330,12 +342,8 @@ export class BridgeHandlers {
       return null;
     }
     const props: BridgeJson = BridgeSchema.objectOf(params['props']) ?? {};
-    const pageValue: Object | undefined = props['page'];
-    const page: string = typeof pageValue === 'string' && (pageValue as string).length > 0
-      && (pageValue as string).length <= 64 ? pageValue as string : defaultPage;
-    const spmValue: Object | undefined = props['spm'];
-    const spm: string | null = typeof spmValue === 'string' && (spmValue as string).length <= 128 ?
-      spmValue as string : null;
+    const page: string = UsageLocation.page(props['page'], defaultPage);
+    const spm: string | null = UsageLocation.spm(props['spm']);
     switch (name as string) {
       case 'page_view':
         return ClientEvents.pageView(page, spm);

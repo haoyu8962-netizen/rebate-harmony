@@ -736,6 +736,12 @@ export class WithdrawController implements WalletSessionAware {
     if (rules['can_withdraw'] === true) {
       return this.state.serverBlocked ? WithdrawBlockGuide.of(30306, null) : null;
     }
+    if (WalletJson.int(rules, 'block_code') === 10010 && !this.d.reverifyAvailable()) {
+      const notice: WalletRecord = {};
+      notice['actionRaw'] = WithdrawBlockGuide.NOTICE;
+      notice['textKey'] = 'error.10010';
+      return notice;
+    }
     return WithdrawBlockGuide.of(WalletJson.int(rules, 'block_code'), WalletJson.text(rules, 'block_reason'));
   }
 

@@ -16,7 +16,7 @@ import {
   ClipboardHashStore, ClipboardLimits, ClipboardPromptInfo, ClipboardReadPolicy, ClipboardRules,
   ClipboardSelfWriteLedger, ClipboardSensitive, ClipboardText, ClipboardTitlePolicy, InviteCodeExtractor, InviteConfirmAction,
   InviteConfirmDecision, ManualPasteAction, ManualPasteDecision, MemoryClipboardHashStore, ParseAction, ParseResultAction,
-  ParseRow, ShareImportAction, ShareImportDecision, ShareImportPayload
+  ParseRow, SearchLookup, ShareImportAction, ShareImportDecision, ShareImportPayload
 } from './Clipboard';
 import { ClipboardFingerprint, ClipboardRecords, ClipboardSaltStore, MemoryClipboardSaltStore } from './ClipboardRecords';
 import {
@@ -86,6 +86,7 @@ export class ParseOutcome {
  */
 export class ParseInputService {
   static readonly OPERATION: string = 'parseInput';
+  static readonly SCENE_SEARCH: string = 'search';
   static readonly SCENE_CLIPBOARD: string = 'clipboard';
   static readonly SCENE_SHARE: string = 'share_ext';
   static readonly MAX_TEXT: number = 4000;
@@ -433,6 +434,10 @@ export class ClipboardDeps {
   scope: () => string = (): string => '';
   /** 游客（邀请分支只对游客出确认，G01）。 */
   guest: () => boolean = (): boolean => true;
+  /** 仅完整会话、已绑手机、服务端仍允许补填时提供。 */
+  memberInviteAllowed: () => boolean = (): boolean => false;
+  ownInviteCode: () => string | null = (): string | null => null;
+  openBackfill: (code: string) => boolean = (_code: string): boolean => false;
   /** 当前配置（/v1/config 的 features、share_domains、clipboard 等顶层键，已解析）。 */
   config: () => Record<string, Object> = (): Record<string, Object> => {
     const empty: Record<string, Object> = {};
@@ -702,6 +707,7 @@ export class ClipboardController {
   static readonly CONFIG_WAIT_POLL_MS: number = 300;
   static readonly HOME_ROUTE: string = 'Home';
   static readonly SEARCH_ROUTE: string = 'Search';
+  static readonly SHARE_HUB: string = 'ShareHub';
   static readonly LOGIN_ROUTE: string = 'Login';
   static readonly PRODUCT_DETAIL_ROUTE: string = 'ProductDetail';
   static readonly WEB_PAGE_ROUTE: string = 'WebPage';
@@ -738,6 +744,7 @@ export class ClipboardController {
   private reading: boolean = false;
   private clearPending: boolean = false;
   private owners: (() => boolean)[] = [];
+  private searchOwner: (() => boolean) | null = null;
   private suppressedWeb: Set<string> = new Set<string>();
   private promptTicket: OwnerTicket | null = null;
   /** 当前分享提示条背后的候选（其他提示为 null）。 */
@@ -1148,6 +1155,7 @@ export class ClipboardController {
   }
 
   private cancelOwned(): void {
+    this.searchOwner = null;
     const owners: (() => boolean)[] = this.owners;
     this.owners = [];
     for (const owner of owners) {
@@ -1383,13 +1391,12 @@ export class ClipboardController {
 
   /** 纯邀请内容本端能不能出确认（游客、触发前提、本人码按分类器；手动粘贴不套 24 小时去重）。 */
   private inviteCandidate(text: string): ClipboardClassification | null {
-    if (!this.deps.guest()) {
-      // TODO(N-30) G01：已登录用户的补填绑定等契约补 POST /v1/me/inviter 与 InviteBackfill 路由；界面不出已登录用户的邀请确认
+    const guest = this.deps.guest();
+    if (!guest && !this.deps.memberInviteAllowed()) {
       return null;
     }
-    // 自写排除只在自动任务（importExtract）里经加盐台账做，手动不做（BR-ID-16 细则）；这里只判邀请，指纹用当前盐（没有盐为空串，不回落到未加盐 hash）
-    const context: ClipboardContext = new ClipboardContext([], [], true, null, this.shareDomains(),
-      (t: string): string => this.records.fingerprintOf(t) ?? '');
+    const context: ClipboardContext = new ClipboardContext([], [], true, guest ? null : this.deps.ownInviteCode(),
+      this.shareDomains(), (t: string): string => this.records.fingerprintOf(t) ?? '');
     const verdict: ClipboardClassification = ClipboardClassifier.classify(text, context, this.rules(), this.deps.clock());
     return verdict.kindRaw === ClipboardClassifier.KIND_INVITE ? verdict : null;
   }
@@ -1430,7 +1437,10 @@ export class ClipboardController {
       // 不合格码由 set 静默拒写、旧码保留（D10-107），不加新提示
       return this.pendingInvite.set(prompt.inviteCode);
     }
-    // TODO(N-30) G01：已登录用户的补填绑定等契约补 POST /v1/me/inviter 与 InviteBackfill 路由
+    if (session === InviteConfirmAction.SESSION_PHONE && prompt.inviteCode !== null
+      && this.deps.memberInviteAllowed() && prompt.inviteCode !== this.deps.ownInviteCode()) {
+      return this.deps.openBackfill(prompt.inviteCode);
+    }
     return false;
   }
 
@@ -1893,11 +1903,65 @@ export class ClipboardController {
     }
   }
 
+  /** 手动输入与系统粘贴共享解析、归属和限流，手动输入不读取系统剪贴板。 */
+  lookupHint(text: string): SearchLookup | null {
+    const summary: SearchLookup | null = ClipboardCandidates.lookup(text, this.rules(), this.shareDomains());
+    if (summary !== null) {
+      summary.upload = null;
+    }
+    return summary;
+  }
+
+  editLookup(route: string = ClipboardController.SEARCH_ROUTE): void {
+    if ((route !== ClipboardController.SEARCH_ROUTE && route !== ClipboardController.SHARE_HUB)
+      || this.currentRoute() !== route) {
+      return;
+    }
+    const owner: (() => boolean) | null = this.searchOwner;
+    if (owner !== null) {
+      this.searchOwner = null;
+      this.state.busy = false;
+      this.deps.api.cancelOwned(owner);
+    }
+    const entry: string = route === ClipboardController.SHARE_HUB ? route : ManualPasteAction.ENTRY_SEARCH_TYPING;
+    if (this.state.result?.entry === entry) {
+      this.state.result = null;
+      this.emit();
+    } else if (owner !== null) {
+      this.emit();
+    }
+  }
+
+  submitLookup(text: string, fill: (q: string) => void, route: string = ClipboardController.SEARCH_ROUTE): void {
+    if ((route !== ClipboardController.SEARCH_ROUTE && route !== ClipboardController.SHARE_HUB)
+      || this.currentRoute() !== route || !this.pasteAllowed(false)
+      || this.resultActionsBusy) {
+      return;
+    }
+    const rules: ClipboardRules = this.rules();
+    const domains: string[] = this.shareDomains();
+    const lookup: SearchLookup | null = ClipboardCandidates.lookup(text, rules, domains);
+    const entry: string = route === ClipboardController.SHARE_HUB ? route : ManualPasteAction.ENTRY_SEARCH_TYPING;
+    this.state.result = null;
+    if (lookup === null || lookup.upload === null) {
+      this.showUnrecognized(text, entry, fill);
+      return;
+    }
+    const title: string | null = ClipboardTitlePolicy.minimize(ClipboardText.quotedTitle(text), rules, domains);
+    // 分享选品的粘贴只做识别，不指定分享归因；生成素材只由独立的 ProductShare 页面执行。
+    this.startParse(lookup.upload, title, this.capture(), entry, fill, route === ClipboardController.SHARE_HUB
+      ? ParseInputService.SCENE_CLIPBOARD : ParseInputService.SCENE_SEARCH);
+  }
+
   // ---------------------------------------------------------------- parse 与结果
 
   private startParse(upload: string, title: string | null, ticket: OwnerTicket, entry: string,
     fill: ((q: string) => void) | null, scene: string = ParseInputService.SCENE_CLIPBOARD): void {
-    const owner: () => boolean = (): boolean => this.stillOwned(ticket);
+    const typed: boolean = scene === ParseInputService.SCENE_SEARCH || entry === ClipboardController.SHARE_HUB;
+    const owner: () => boolean = (): boolean => this.stillOwned(ticket) && (!typed || this.searchOwner === owner);
+    if (typed) {
+      this.searchOwner = owner;
+    }
     this.owners.push(owner);
     this.parseCount++;
     this.state.busy = true;
@@ -1905,8 +1969,11 @@ export class ClipboardController {
     this.parser.parse(upload, owner, title, scene).then((outcome: ParseOutcome): void => {
       this.owners = this.owners.filter((o: () => boolean): boolean => o !== owner);
       // 等待之后复核：已进后台、离开发起页、撤回同意、换账号、换环境、敏感浮层出现后的迟到响应只丢弃
-      if (!this.stillOwned(ticket)) {
+      if (!owner()) {
         return;
+      }
+      if (typed) {
+        this.searchOwner = null;
       }
       this.state.busy = false;
       if (outcome.dropped || outcome.action === null) {
@@ -1921,6 +1988,14 @@ export class ClipboardController {
       }
       if (outcome.retryable) {
         this.showNetworkFailed(outcome.action as ParseAction, upload, title, scene, entry, fill);
+        return;
+      }
+      // 手动输入成功先复核，单条与多条都由用户点卡片进详情。系统粘贴与分享保留原有分流。
+      if (typed && outcome.action.actionRaw === ParseResultAction.OPEN_DETAIL && outcome.action.card !== null) {
+        const result: ParseAction = new ParseAction(ParseResultAction.CARD_LIST);
+        result.rows = [new ParseRow(outcome.action.card, null, null)];
+        result.traceId = outcome.action.traceId;
+        this.act(result, entry, fill);
         return;
       }
       this.act(outcome.action, entry, fill);

@@ -266,6 +266,30 @@ function img(w, h, rgba) {
 
   // 五处接线（D10-4061，只加）：按语法树判，不看行号与排版；允许把等待结果先存成 const、允许拆成几条同码 check。
   const parse = f => ts.createSourceFile(f.replace(/\.ets$/, '.ts'), fs.readFileSync(path.join(testDir, f), 'utf8'), ts.ScriptTarget.ES2020, true);
+  // Skeleton 换行时计时节点可能在定位后失效。直接跑设备用例的两种读取，区分轮询与最终定稿。
+  {
+    const source = parse('Ds02L2Ui.test.ets');
+    const names = ['SkRun', 'skParse', 'skEventsMaybe', 'skEvents'];
+    const readers = source.statements.filter(n => names.includes(n.name?.text)).map(n => n.getText()).join('\n');
+    let row;
+    const reads = vm.runInNewContext(ts.transpile(readers, { target: ts.ScriptTarget.ES2020 }) +
+      '\n({ poll: skEventsMaybe, final: skEvents })', {
+      driver: { findComponent: async () => row }, ON: { id: id => id }, SK_EVENTS: 'catalog-events/Skeleton/host/gated',
+      check: assert.ok, isNoCandidates: kit.isNoCandidates
+    });
+    row = { getText: async () => { throw new Error('NoCandidates'); } };
+    await assert.rejects(reads.final(), /NoCandidates/);
+    assert.equal(await reads.poll(), null);
+    row = { getText: async () => 'mid|301|604|605' };
+    assert.equal((await reads.poll()).back, 605);
+    assert.equal((await reads.final()).name, 'mid');
+    row = { getText: async () => { throw new Error('TEXT_TRANSPORT_ERROR'); } };
+    await assert.rejects(reads.poll(), /TEXT_TRANSPORT_ERROR/);
+    row = undefined;
+    assert.equal(await reads.poll(), null);
+    await assert.rejects(reads.final(), /L2SKEL_NODE_MISSING/);
+    console.log('REFERENCE_ONLY skeleton: stale poll rereads, missing final and transport errors stay red');
+  }
   const all = (node, want) => {
     const out = [];
     const visit = n => { if (want(n)) out.push(n); ts.forEachChild(n, visit); };

@@ -1,0 +1,45 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "mainElement": "ProbeAbility",
+    "deviceTypes": ["phone"],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "querySchemes": ["openapp.jdmobile", "pinduoduo"],
+    "requestPermissions": [{ "name": "ohos.permission.INTERNET" }],
+    "abilities": [{
+      "name": "ProbeAbility",
+      "srcEntry": "./ets/ProbeAbility.ets",
+      "icon": "$media:probe_mark",
+      "label": "$string:app_name",
+      "startWindowIcon": "$media:probe_mark",
+      "startWindowBackground": "$color:start_bg",
+      "exported": true,
+      "launchType": "singleton",
+      "skills": [
+        { "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] },
+        {
+          "actions": ["ohos.want.action.sendData"],
+          "uris": [
+            { "scheme": "file", "utd": "general.plain-text", "maxFileSupported": 9 },
+            { "scheme": "file", "utd": "general.hyperlink", "maxFileSupported": 9 },
+            { "scheme": "file", "utd": "general.image", "maxFileSupported": 9 }
+          ]
+        },
+        {
+          "actions": ["ohos.want.action.viewData"],
+          "entities": ["entity.system.browsable"],
+          "uris": [{ "scheme": "https", "host": "l-stg.couliapp.cn", "pathStartWith": "r/LinkLanding" }],
+          "domainVerify": true
+        },
+        {
+          "actions": ["ohos.want.action.viewData"],
+          "entities": ["entity.system.browsable"],
+          "uris": [{ "scheme": "couli-probe", "host": "callback" }]
+        }
+      ]
+    }]
+  }
+}

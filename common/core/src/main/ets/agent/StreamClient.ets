@@ -209,6 +209,8 @@ export class AgentStreamEvent {
   readonly result: AgentHttpResult | null;
   /** 本次响应头的 X-Trace-Id（没有为空串）；流内 error 帧的 5xxxx 文案按它追加 trace6（R1-07）。 */
   traceId: string = '';
+  expected: number = 0;
+  received: number = 0;
 
   constructor(kind: string, frame: AgentFrame | null = null, result: AgentHttpResult | null = null) {
     this.kind = kind;
@@ -369,7 +371,7 @@ export class StreamClient<T> {
         continue;
       }
       if (kind === AgentSseKind.TOO_LARGE) {
-        // G22：只记事件名与两个数字（G13 不发 agent_stream_frame_too_large）。
+        // 不记录超大帧原文，控制器按 LIMITED 记录诊断。
         this.log('agent stream too_large lines=' + String(this.lines));
         this.close();
         this.finish(new AgentStreamEvent(AgentStreamEventKind.LIMITED));
@@ -380,9 +382,8 @@ export class StreamClient<T> {
       }
       const frame: AgentFrame = AgentFrameDecoder.frame(item);
       if (frame.result === AgentFrameResult.INVALID) {
-        // 只记事件名与结果（不记 data，G05、G15）。
-        const name: AgentJsonValue | undefined = item['event'];
-        this.log('agent frame dropped ' + (typeof name === 'string' ? name as string : '-') + ' ' + frame.result);
+        // 只记结果，不输出外来类型名和 data（G05、G15）。
+        this.log('agent frame dropped ' + frame.result);
         continue;
       }
       this.route(frame);
@@ -404,9 +405,12 @@ export class StreamClient<T> {
     }
     if (!this.gapReported) {
       this.gapReported = true;
-      // G13：agent_stream_seq_gap 不发，只记本机日志（两个数字）。
+      // 只带序号。当前帧不交给 Reducer，也不把帧内容传入诊断。
       this.log('agent stream seq_gap expected=' + String(this.guard.lastApplied + 1) + ' got=' + String(frame.id));
-      this.emit(new AgentStreamEvent(AgentStreamEventKind.SEQ_GAP));
+      const gap = new AgentStreamEvent(AgentStreamEventKind.SEQ_GAP);
+      gap.expected = this.guard.lastApplied + 1;
+      gap.received = frame.id;
+      this.emit(gap);
     }
     if (AgentSeqGuard.isTerminal(frame.event) && frame.ok && this.live) {
       this.emit(new AgentStreamEvent(AgentStreamEventKind.GAP_TERMINAL, frame));

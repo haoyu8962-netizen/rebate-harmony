@@ -9,20 +9,11 @@ import {
 } from '../../Index';
 import { Deferred, envelope } from './NetworkTestRig';
 import {
-  ALIPAY, NOW, openWithdraw, pathOf, queryOfReq, rulesJson, settle, summaryJson, WalletFixture, withdrawal
+  ALIPAY, NOW, openWithdraw, payoutToStepUp, pathOf, queryOfReq, rulesJson, settle, summaryJson, WalletFixture, withdrawal
 } from './WalletIntegration.test';
 
-const SMS_KEY: string = 'user-1|13800005678|withdraw';
-
-/** 提现页提交到需要二次验证（STEP_UP）。 */
-async function toStepUp(f: WalletFixture): Promise<WithdrawController> {
-  const c: WithdrawController = await openWithdraw(f);
-  c.fillQuick(1000, c.snapshot.version);
-  await settle();
-  c.submit();
-  await settle();
-  return c;
-}
+// D38：提现不再二次验证，验证面板的场景改由收款账号页触发。
+const SMS_KEY: string = 'user-1|13800005678|payout_account_change';
 
 function advance(f: WalletFixture, ms: number): void {
   f.nowMs += ms;
@@ -35,8 +26,7 @@ export default function walletReviewR2Test() {
       // 旧逻辑：新面板构造时复制 sending=true；旧请求结束只改共享时钟，不通知新面板 → 成功后新面板一直 sending=true、countdown=0，
       // 推进 61 秒后 send() 仍返回 false（第 1 组断言失败）。
       const f: WalletFixture = new WalletFixture();
-      const c: WithdrawController = await toStepUp(f);
-      expect(c.snapshot.phase).assertEqual(WithdrawPhase.STEP_UP);
+      const c: PayoutAccountController = await payoutToStepUp(f);
       f.reply('/v1/auth/sms-codes', (_r: TransportRequest) => null);
       const s1: StepUpController = c.createStepUp() as StepUpController;
       expect(s1.send()).assertTrue();
@@ -81,7 +71,7 @@ export default function walletReviewR2Test() {
       // 旧逻辑：发码结果回来时面板已关（valid()=false）提前 return，跳过 failure() 里的 smsGate.start → 重开面板立即发出第二次请求。
       // 验证同理：owner 绑面板，关闭后 42901 被当成取消丢掉，verifyGate 不启动。
       const f: WalletFixture = new WalletFixture();
-      const c: WithdrawController = await toStepUp(f);
+      const c: PayoutAccountController = await payoutToStepUp(f);
       f.reply('/v1/auth/sms-codes', (_r: TransportRequest) => null);
       const s1: StepUpController = c.createStepUp() as StepUpController;
       expect(s1.send()).assertTrue();
@@ -115,7 +105,7 @@ export default function walletReviewR2Test() {
       s3.close();
       // 会话换代后到达的 42901 不写进新会话
       const g: WalletFixture = new WalletFixture();
-      const cg: WithdrawController = await toStepUp(g);
+      const cg: PayoutAccountController = await payoutToStepUp(g);
       g.reply('/v1/auth/sms-codes', (_r: TransportRequest) => null);
       const sg: StepUpController = cg.createStepUp() as StepUpController;
       expect(sg.send()).assertTrue();

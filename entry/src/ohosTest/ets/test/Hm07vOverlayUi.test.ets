@@ -13,8 +13,8 @@ import { describe, it as hypiumIt } from '@ohos/hypium';
 import { ON, Component, Driver, MatchPattern, Rect } from '@kit.TestKit';
 import { runUiTask } from './Ds02UiSession';
 import {
-  a11yOf, atLeast, defaults, ensureFull, gone, hit48, hitRect, hm07vDriver, idle, Launch, maybe, near, node, overlaps,
-  launch, rect, relaunchCold, scrollTop, units, vp, windowWidthVp, withRefind, boundsFresh
+  a11yOf, atLeast, defaults, ensureFull, fullRect, gone, hit48, hitRect, hm07vDriver, idle, Launch, maybe, near, node, overlaps,
+  launch, rect, relaunchCold, scrollTop, units, vp, windowWidthVp, withRefind, boundsFresh, settleWait
 } from './Hm07vHomeRig';
 import {
   argb, box, buttonAround, hitOfBounds, homeReady, BUY, CARD_LIST_TITLE, check, CLIP_FAIL, CLIP_INVITE, CLIP_MULTI, CLIP_OFFLINE,
@@ -398,8 +398,12 @@ export default function hm07vOverlayUiTest() {
         await relaunchCold(Launch.of(GUEST).with('couli_debug_font_scale', '2').with('couli_debug_layout_width', '320'));
         for (const sample of [CLIP_UNREC, CLIP_OFFLINE]) {
           await pasteSample(sample, Launch.of(GUEST).with('couli_debug_font_scale', '2').with('couli_debug_layout_width', '320'));
-          await scrollTop();
+          // 不回滚：结果卡由首页自己滚进可视区（点了粘贴要看得到结果），整张在列表可视区内。
+          await settleWait(ON.id(NOTICE_ID), '200% 结果卡 ' + sample);
           const card: Rect = await rect(ON.id(NOTICE_ID), '200% 结果卡 ' + sample);
+          const full: Rect = await fullRect(NOTICE_ID, '200% 结果卡 ' + sample);
+          const list: Rect = await rect(ON.id('home_list'), '首页列表');
+          check(full.top >= list.top - 1 && full.bottom <= list.bottom + 1, '200% 粘贴后结果卡整张在可视区', box(full) + box(list));
           check(card.left >= 0 && vp(card.right) <= 320.5, '200% 结果卡在 320 窗口内', box(card));
           const ar: Rect = await hit48(ON.id(NOTICE_ID + '_action'), '200% 结果卡按钮');
           check(ar.left >= card.left - 1 && ar.right <= card.right + 1 && ar.bottom <= card.bottom + 1, '200% 按钮在卡内（放不下换行靠右）',

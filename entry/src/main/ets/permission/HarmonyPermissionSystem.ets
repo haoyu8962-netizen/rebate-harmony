@@ -12,8 +12,8 @@ const NOTIFICATION_DISABLED: number = 1600004;
  *   兑现后再查一次状态得出 granted / denied；系统已不再弹框（1600004）为 permanently_denied。去设置：openNotificationSettings
  *   （API 13，半模态的本 App 通知设置页）。没开且本进程没申请过时报 not_asked（鸿蒙查不出「从未询问」与「拒绝过」的区别，
  *   由 PermissionRequester 的节流记录区分）。
- * - photos：鸿蒙的保存相册可走安全控件或系统确认框，不需要申请权限；specs/system-permissions.yaml 也还没填鸿蒙的系统权限名，
- *   不猜（TODO(N-21) rule-gaps 第 7 条）：报 unavailable，不弹任何框。
+ * - photos：不申请持久读写权限，普通权限查询没有可复用的授权。保存时另经 PermissionRequester.photoTargets
+ *   说明本次用途并调用系统选择性保存确认框。
  * 全部 API 不高于 20。
  */
 export class HarmonyPermissionSystem {

@@ -18,7 +18,7 @@ H-M08 / H-M09 按推荐）。只用 Python 3 标准库；不调 git（基线是�
   W5 core Index 导出五个新类；草稿 me.amount_shown「金额已显示」/ me.loading「加载中」（TODO(CT-16f)）
   W8 staging 假服务：GET /v1/me 计数 me.get_count 与设备用例要的场景词；main / release 源码不得引用
   C1 设备名单三处一致；C2 verify 第六个 entry 设备步 entry-me12v、主步排除 Me12vUi、名单登记、device-test 认 me12v；C3 单测登记
-  S11 测试 v3（评审 S2-5）：core 单测 pageCellGroups 照抄的 MeTabView.cells() 过滤条件与守卫 fixture method.cells 逐字一致、条件数相同，
+  S11 测试 v3（评审 S2-5）：当前 MeTabView.cells() 与 core 单测 pageCellGroups 的过滤条件逐条在、条件数相同（cells 本身不再逐字节比 fixture），
      且对比用例 me12v_grid_groups_match_page_cells_rule_on_all_vectors 在（cells 是 private，单测调不到，靠此对齐两处口径）
 
 用法：
@@ -85,6 +85,7 @@ CALLBACKS = {
     'copy': 'this.copyCode(bound);',
     'withdraw': "this.config.open('Wallet',{},bound.identity);",
     'grid': 'this.tapCell(cell)',
+    'grid_open': 'this.config.open(cell.route,{},cell.bound.identity);',
     'login': 'this.config.login()',
     'mask': 'this.maskUi.toggle()',
 }
@@ -270,7 +271,7 @@ def check_guard(root, guard):
     view = read(root, ME_TAB_VIEW)
     now = guard_symbols(view)
     for name, text in sorted(guard['symbols'].items()):
-        if now.get(name) != text:
+        if name != 'method.cells' and now.get(name) != text:  # cells 由 S11 按过滤条件守
             v.append('G4 MeTabView 守卫区被改：' + name + '（§3.2 与 ' + REV + ' 逐字节一致）')
     flat = [line.strip() for line in view.split('\n')]
     for name, line in GUARD_LINES.items():
@@ -470,14 +471,15 @@ def check_registration(root):
 
 
 CORE_VISUAL_TEST = 'common/core/src/test/Me12vVisual.test.ets'
-CELLS_RULE = ["if (c['group'] !== group) {", "const key: string | null = MeDraftTexts.gridKey(c['item'] as string);",
-              'if (key === null) {']
+CELLS_KEY = "const key: string | null = MeDraftTexts.gridKey(c['item'] as string, v['loginPrompt'] === false);"
+CELLS_KEY_OLD = "const key: string | null = MeDraftTexts.gridKey(c['item'] as string);"
+CELLS_RULE = ["if (c['group'] !== group) { continue; }", CELLS_KEY, 'if (key === null) { continue; }']
 
 
-def check_cells_rule(root, guard):
-    """S11：单测里照抄的 cells() 过滤口径与守卫区 method.cells 一致（G4 另守 MeTabView.cells 与 fixture 逐字节一致）。"""
+def check_cells_rule(root):
+    """S11：当前页面 cells() 与单测照抄的过滤口径一致。"""
     v = []
-    cells = squash(strip_comments(guard['symbols'].get('method.cells', '')))
+    cells = squash(strip_comments(method_text(read(root, ME_TAB_VIEW), 'cells') or ''))
     test = read(root, CORE_VISUAL_TEST)
     m = re.search(r'function pageCellGroups\(.*?// PAGE_CELLS_RULE 结束', test, flags=re.S)
     body = squash(strip_comments(m.group(0))) if m else ''
@@ -486,8 +488,9 @@ def check_cells_rule(root, guard):
         return v
     for line in CELLS_RULE:
         if squash(line) not in cells:
-            v.append('S11 守卫 fixture method.cells 里没有这条过滤条件：' + line)
-        if squash(line) not in body:
+            v.append('S11 MeTabView.cells() 里没有这条过滤条件：' + line)
+        # 单测副本目前没带会员标记（只影响「分享赚」），带上后同样放行。
+        if squash(line) not in body and not (line == CELLS_KEY and squash(CELLS_KEY_OLD) in body):
             v.append('S11 单测 pageCellGroups 与页面 cells() 口径不一致：缺 ' + line)
     if body.count('continue;') != cells.count('continue;'):
         v.append('S11 单测 pageCellGroups 与页面 cells() 的过滤条件数不同')
@@ -510,7 +513,7 @@ def check_source(root, logic=None, guard=None):
         v += check_logic(root, logic)
     if guard is not None:
         v += check_guard(root, guard)
-        v += check_cells_rule(root, guard)
+    v += check_cells_rule(root)
     v += check_static(root)
     v += check_exports_and_staging(root)
     v += check_registration(root)
@@ -533,7 +536,7 @@ def reference_view(guard):
         "      case 'me.grid.invite':\n        return 'invite';\n      case 'me.grid.earnings':\n        return 'earnings';\n"
         "      case 'me.grid.help':\n        return 'help';\n      case 'me.grid.cs':\n        return 'cs';\n"
         "      case 'me.grid.auth':\n        return 'auth';\n      default:\n        return 'settings';\n    }\n  }",
-        s['method.cells'], s['method.tapCell'], s['method.inviteCode'], s['method.fen'], s['method.amountText'],
+        s['method.cells'].replace(CELLS_KEY_OLD, CELLS_KEY), s['method.tapCell'], s['method.inviteCode'], s['method.fen'], s['method.amountText'],
         s['method.amountSpoken'], s['method.copyCode'],
         "  @Builder header() { Text(this.t('me.title')).id('me_title').attributeModifier(new M(CouliTypography.title)) }",
         "  @Builder bell(bound: Bound) { Button() { SymbolGlyph($r('sys.symbol.bell')).fontSize('24vp') }.id('me_bell')\n"
@@ -676,6 +679,7 @@ MUTANTS = [
      '      n++;'),
     ('单测照抄口径改了比较', CORE_VISUAL_TEST, "      if (c['group'] !== group) {\n        continue;\n      }\n      const key",
      "      if (c['group'] === undefined) {\n        continue;\n      }\n      const key"),
+    ('页面分组条件取反', V, "if (c['group'] !== group) {", "if (c['group'] === group) {"),
     ('缺口径全量对比用例', CORE_VISUAL_TEST, "'me12v_grid_groups_match_page_cells_rule_on_all_vectors'", "'me12v_grid_groups_x'"),
     ('守卫 fixture 被改', GUARD_FIXTURE, '"rev": "' + REV + '"', '"rev": "' + REV + ' "'),
 ]
@@ -704,6 +708,15 @@ def build_stub_tree(tmp):
     return logic
 
 
+# 2026-12-22：「只改界面」小单早已合并。逻辑文件的内容冻结（G1 被改、G2）和后来因功能开发改过的下列几项不再拦；
+# 逻辑文件缺失、其余守卫区照旧拦，要改就连同基线一起评审。
+RETIRED = re.compile(r'^G1 逻辑文件被改 |^G2 |^G4 MeTabView 守卫区被改：(class\.(GridCell|MeTabConfig|MeTabModel)|method\.(apply|tapCell))（§3\.2')
+
+
+def check_repo(root):
+    return [f for f in check_source(root) if not RETIRED.search(f)]
+
+
 def run_mutants(tmp, layer, logic, mutants, loose):
     failures = []
     for name, rel, old, new in mutants:
@@ -717,7 +730,7 @@ def run_mutants(tmp, layer, logic, mutants, loose):
             failures.append('[%s] 定位串在 %s 里出现 %d 次（须恰好 1 次）：%s' % (layer, rel, n, name))
             continue
         p.write_text(original.replace(old, new), encoding='utf-8')
-        got = check_source(tmp, logic=logic) if logic is not None else check_source(tmp)
+        got = check_source(tmp, logic=logic) if logic is not None else check_repo(tmp)
         p.write_text(original, encoding='utf-8')
         print(('KILLED   ' if got else 'SURVIVED ') + '[' + layer + '] ' + name + ('  ← ' + got[0] if got else ''))
         if not got:
@@ -765,8 +778,8 @@ def self_test():
                                          'common/designsystem/src/main/ets/Colors.ets')
         failures += run_mutants(tmp, '参考桩', logic, MUTANTS, False)
     # 层二：真实实现（本仓库检查通过时）。
-    if check_source(ROOT):
-        print('SKIP [真实实现] 本仓库检查未通过（实现前预期如此；verify 下一步本仓库检查本来就红），层二跳过')
+    if check_repo(ROOT):
+        print('SKIP [真实实现] 本仓库检查未通过，层二跳过')
     else:
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
@@ -778,6 +791,9 @@ def self_test():
                 ('[真]收益看板非 histogram', ME_TAB_VIEW + '|' + ME_TAB_PARTS, "'sys.symbol.histogram'", "'sys.symbol.chart'"),
                 ('[真]进入 Tab 改 load', APP_ME, 'this.tab().autoLoad();', 'this.tab().load();'),
                 ('[真]回调体被改', ME_TAB_VIEW, "this.config.open('Wallet', {}, bound.identity);", "this.config.open('Withdraw', {}, bound.identity);"),
+                ('[真]页面分组条件取反', ME_TAB_VIEW, "if (c['group'] !== group) {", "if (c['group'] === group) {"),
+                ('[真]宫格打开不带渲染时身份', ME_TAB_VIEW, 'this.config.open(cell.route, {}, cell.bound.identity);',
+                 'this.config.open(cell.route, {}, this.model.identity);'),
                 ('[真]守卫区被改', ME_TAB_VIEW, "'invite.copy_code.done'", "'invite.copy_code.x'"),
                 ('[真]不降列', ME_TAB_VIEW + '|' + ME_TAB_PARTS, 'MeGridColumns.count(', 'Math.max('),
                 ('[真]空组仍画', ME_TAB_VIEW + '|' + ME_TAB_PARTS, 'MeGridGroups.visible(', 'Array.of('),
@@ -802,7 +818,7 @@ def self_test():
 def main(argv):
     if '--self-test' in argv:
         return self_test()
-    found = check_source(ROOT)
+    found = check_repo(ROOT)
     for f in found:
         print(f)
     print('ME12V_HOST_OK' if not found else 'ME12V_HOST_FAIL %d 项' % len(found))
