@@ -211,9 +211,15 @@ export default function inviteKeptOnFailedLoginTest() {
 
     it('restricted_login_neither_takes_nor_puts_back', 0, async () => {
       const f: Fixture = new Fixture();
-      f.reply = (): Promise<TransportResponse> => Promise.resolve(envelope(20002, '{}'));
-      await f.sms(true);
+      const held: Deferred = new Deferred();
+      f.reply = (): Promise<TransportResponse> => held.promise;
+      const running: Promise<LoginOutcome> = f.sms(true);
+      await flush();
       expect(f.sentInvite(SMS_PATH)).assertNull();
+      // 请求在途时码就一直在：不是先取走、失败后再放回。
+      expect(f.pending.peek()).assertEqual(CODE_K);
+      held.resolve(envelope(20002, '{}'));
+      await running;
       expect(f.pending.peek()).assertEqual(CODE_K);
     });
 

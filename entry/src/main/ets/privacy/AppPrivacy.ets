@@ -159,7 +159,7 @@ export class AppPrivacy {
       if (gate.state().decision !== PrivacyDecision.CONSENTED) {
         network.stop();
       }
-      cleanup.run();
+      cleanup.runFor(gate, AppPendingInvite.shared);
     };
     gate.registerSdkInitSteps();
     // 联盟 SDK（03 §3.5）：百川适配层（APP-06b；SDK 未引入、AppKey 未给，不可用实现初始化一律失败并上报 sdk_init_failed，
