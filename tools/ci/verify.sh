@@ -955,6 +955,15 @@ else
     fail_fast "release-scan Release" "exit $?（1 = 含调试残留，2 = 扫描出错）"
 fi
 
+step "Release 入站声明：只有系统分享和契约登记的自有 scheme couli，没有 http(s)"
+python3 "$ROOT/tools/ci/hm17/check_module_surface.py" --hap "$OUT_DIR/Release.hap" --product default --skill-scheme couli \
+    || fail_fast "Release 入站声明" "module.json 的入站 scheme 与预期不一致，见上方输出"
+for cfg in Staging Debug; do
+    python3 "$ROOT/tools/ci/hm17/check_module_surface.py" --hap "$OUT_DIR/$cfg.hap" --product staging \
+        || fail_fast "$cfg 入站声明" "测试包应只有 file + couli-debug，见上方输出"
+done
+record "入站声明" PASS "Release：file + couli；Staging / Debug：file + couli-debug；均限定 host r"
+
 step "F-X-05a：Release 包内平台图字节与清单一致（V7）"
 python3 "$ROOT/tools/ci/fx05a/check_platform_icons.py" --hap "$OUT_DIR/Release.hap" \
     || fail_fast "fx05a-hap" "Release 包内平台图与源文件不一致或混入清单 / 替身，见上方输出"

@@ -2,7 +2,7 @@
 import { ApiOperation, ApiOperations } from 'generated';
 import { describe, expect, it } from '@ohos/hypium';
 import {
-  AgreementText, ApiClientMePort, DeepLinkConfig, DeepLinkParser, InviteBackfill, InviteOptions, MeTabController, LaborAgreementController, LaborRemote, MeSettingsRemote,
+  AgreementText, ApiClientMePort, DeepLinkConfig, DeepLinkParser, InviteBackfill, InviteLinkDecision, InviteOptions, MeTabController, LaborAgreementController, LaborRemote, MeSettingsRemote,
   MeLocalStore, MePrivacyReader, MeGridGroups, MeRecord, MeView, OrderPageLinks, OrderListEntries, OrderDetailActions, TransportRequest, WalletDeps
 } from '../../Index';
 import { envelope, header } from './NetworkTestRig';
@@ -86,6 +86,48 @@ export default function harmonyMemberTest() {
       expect(page.value).assertEqual('');
       expect(f.session.snapshotFor('user-A')?.['inviter_bound']).assertEqual(true);
       expect(page.canSubmit).assertFalse();
+      page.leave();
+    });
+    it('invite_link_member_goes_home_when_backfill_is_not_possible', 0, async () => {
+      const f = new MeFixture();
+      const open = '"invite_backfill":{"eligible":true,"deadline_at":"2026-10-11T12:00:00+08:00"}';
+      const cases: string[][] = [
+        ['{"user_id":"user-A","inviter_bound":false,' + open + '}', InviteLinkDecision.INVITE_BACKFILL],
+        ['{"user_id":"user-A","inviter_bound":true,' + open + '}', InviteLinkDecision.HOME],
+        ['{"user_id":"user-A","inviter_bound":false,"invite_backfill":{"eligible":false,"deadline_at":null}}',
+          InviteLinkDecision.HOME],
+        ['{"user_id":"user-A","inviter_bound":false,"invite_backfill":{"eligible":true,"deadline_at":"2020-01-01T00:00:00+08:00"}}',
+          InviteLinkDecision.HOME],
+        ['{"user_id":"user-A","phone_bound":false,"inviter_bound":false,"invite_backfill":{"eligible":false,"deadline_at":null}}',
+          InviteLinkDecision.HOME],
+        // 服务端说可补填、只差绑手机：留在本页给出原因。
+        ['{"user_id":"user-A","phone_bound":false,"inviter_bound":false,' + open + '}', 'null']
+      ];
+      for (const item of cases) {
+        f.reply('/v1/me', (_: TransportRequest) => envelope(0, meJson(item[0])));
+        const page = new InviteBackfill(f.deps(), (): number => NOW);
+        expect(page.linkDecision('AB23CD') === null).assertTrue();
+        await page.load();
+        expect(String(page.linkDecision('AB23CD'))).assertEqual(item[1]);
+        page.leave();
+        expect(page.linkDecision('AB23CD') === null).assertTrue();
+      }
+      expect(f.count(BIND)).assertEqual(0);
+    });
+    it('invite_link_own_code_is_dropped_and_failed_read_stays', 0, async () => {
+      const f = new MeFixture();
+      eligible(f);
+      const page = new InviteBackfill(f.deps(), (): number => NOW);
+      expect(await page.load()).assertTrue();
+      expect(page.linkDecision('K7M3QX')).assertEqual(InviteLinkDecision.DROP);
+      // 还没绑手机也一样：自己的码不提示。
+      f.reply('/v1/me', (_: TransportRequest) => envelope(0, meJson('{"user_id":"user-A","phone_bound":false,'
+        + '"inviter_bound":false,"invite_backfill":{"eligible":true,"deadline_at":"2026-10-11T12:00:00+08:00"}}')));
+      await page.load();
+      expect(page.linkDecision('K7M3QX')).assertEqual(InviteLinkDecision.DROP);
+      f.reply('/v1/me', (_: TransportRequest) => envelope(50000, '{}'));
+      expect(await page.load()).assertFalse();
+      expect(page.linkDecision('AB23CD') === null).assertTrue();
       page.leave();
     });
     it('invite_deadline_checked_at_submit_and_account_on_reply', 0, async () => {

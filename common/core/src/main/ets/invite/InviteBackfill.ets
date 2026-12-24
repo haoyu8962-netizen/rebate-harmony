@@ -6,6 +6,7 @@ import { MeLevel } from '../me/MePresentation';
 import { MeFailure, MeSessionAware } from '../me/MeSession';
 import { ApiRequest, ApiResult } from '../network/ApiClient';
 import { SessionScope } from '../network/NetworkPolicy';
+import { InviteLinkDecision, InviteLinkDispatcher, InviteLinkInput } from './InviteLinkDispatcher';
 
 export class InviteOptions {
   readonly rewardFen: number | null;
@@ -97,6 +98,21 @@ export class InviteBackfill implements MeSessionAware {
   get canSubmit(): boolean {
     return this.eligible && !this.loading && !this.sending && !this.d.session.inviteGate.active
       && InviteField.normalize(this.value).length > 0;
+  }
+
+  /**
+   * 邀请链接带来的码在本人资料读到之后去哪（BR-INV-04 细则「邀请链接拉起 App」，取值同 InviteLinkDecision）。
+   * null = 还不能判定：资料没读到，或服务端说可补填、只差绑手机，留在本页给出原因。
+   */
+  linkDecision(code: string): string | null {
+    if (!this.active || this.loading || this.me === null) {
+      return null;
+    }
+    const decision: string = InviteLinkDispatcher.decide(new InviteLinkInput(code, true, false,
+      MeJson.text(this.me, 'invite_code'), this.eligible)).kindRaw;
+    const info = MeJson.objectOf(this.me['invite_backfill']);
+    const needsPhone: boolean = this.me['phone_bound'] !== true && info !== null && info['eligible'] === true;
+    return decision === InviteLinkDecision.HOME && needsPhone ? null : decision;
   }
 
   edit(raw: string): void {
