@@ -246,7 +246,7 @@ export default function app05bReviewR2Test() {
       expect(announcer.tick(PHONE, 1)).assertNull();
       const ready: AuthAnnouncement | null = announcer.tick(PHONE, 0);
       expect(ready === null).assertFalse();
-      expect((ready as AuthAnnouncement).textKey).assertEqual('bind_phone.a11y.resend_ready');
+      expect((ready as AuthAnnouncement).textKey).assertEqual('login.code.can_resend');
       expect(announcer.tick(PHONE, 0)).assertNull();
       // 42901 的等待结束同样播报一次。
       expect(announcer.tick(PHONE, 5)).assertNull();

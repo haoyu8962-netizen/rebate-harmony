@@ -2,7 +2,7 @@ import { KeyboardAvoidMode } from '@kit.ArkUI';
 import {
   AccountPendingView, AuthAnnouncement, AuthFeedback, BindOutcome, BindPhoneAction, BindPhoneAnnouncer, BindPhoneFields, BindPhoneForm,
   BindPendingGuide, BindPhoneFormBinding, BindPhoneIdentity, BindPhonePagePermit, BindPhoneService, CodeInput, LoginSendState, MergeDecision, MergeStatus, PhoneNumber, PhoneResult,
-  BindPhoneTicker, SendCodeOutcome, SmsCountdown
+  BindPhoneTicker, SendCodeOutcome, SendWaitText, SmsCountdown
 } from 'core';
 import {
   CouliAnnounce, CouliButton, CouliButtonSize, CouliButtonVariant, CouliColors, CouliDialog, CouliDialogOptions, CouliFocus, CouliFocusReturn, CouliFontWeight, CouliIcon,
@@ -27,7 +27,6 @@ export class BindPhoneKeys {
   static readonly CODE_LABEL: string = 'login.code.label';
   static readonly CODE_PLACEHOLDER: string = 'bind_phone.code.placeholder';
   static readonly GET_CODE: string = 'login.get_code';
-  static readonly COUNTDOWN: string = 'bind_phone.countdown';
   static readonly SUBMIT: string = 'bind_phone.submit';
   static readonly DONE: string = 'bind_phone.done';
   static readonly MERGE_TITLE: string = 'bind_phone.merge.title';
@@ -150,6 +149,7 @@ const ID_SUBMIT: string = 'bind_phone_submit';
 const ID_SEND: string = 'bind_phone_send';
 const ID_PHONE_ERROR: string = 'bind_phone_phone_error';
 const ID_CODE_ERROR: string = 'bind_phone_code_error';
+const ID_SEND_LIMITED: string = 'bind_phone_send_limited';
 const ID_PHONE: string = 'bind_phone_phone';
 const ID_CODE: string = 'bind_phone_code';
 /** 错误提示出现后再移读屏焦点（等节点挂上）。 */
@@ -199,7 +199,7 @@ export struct BindPhoneView {
     const form: BindPhoneForm = new BindPhoneForm(this.config.service, this.model);
     this.form = form;
     // FU-HM-0720 R2-01：发码结果因发起时的许可失效被丢弃、但页面此刻可见且身份未变（先回可见、后成功 / 42901）——按共享截止时间
-    // 重算倒计时并启动每秒刷新，到期自动恢复【获取验证码】；不补弹窗、提示、播报。
+    // 重算倒计时并启动每秒刷新，到期自动恢复【获取验证码】；不补弹窗、提示（限流红字出现时照常播报一次）。
     form.deadlinesChanged = (): void => this.refreshTimers();
     // FU-HM-0722 R2-01：确认 / 放弃在途时被盖住、回包前已回到可见——入口在结果到达时才保存，按本页正显示的待确认键重读手动入口
     // （不自动导航、不自动提交）。
@@ -211,8 +211,12 @@ export struct BindPhoneView {
     this.config.recheck(form);
     this.model.gateActive = this.config.service.phoneGateActive;
     this.refreshPending();
-    this.config.pageHidden = (): void => form.pageHidden();
+    this.config.pageHidden = (): void => {
+      this.announcer.visible = false;
+      form.pageHidden();
+    };
     this.config.pageShown = (): void => {
+      this.announcer.visible = true;
       // FU-HM-0720（共性 22）：被盖住期间绑定已成功——回到栈顶再退出自己的导航实例并恢复待办（不补弹旧结果）。
       if (form.pageShown()) {
         this.stopTimer();
@@ -332,6 +336,7 @@ export struct BindPhoneView {
     // R2-04：等待由有效变为可重发时播报一次（不逐秒播报；换号只记状态）。
     const state: LoginSendState = this.config.service.sendState(this.model.phoneText);
     this.announce(this.announcer.tick(this.model.phoneText, state.countdownSec + state.rateLimitedSec));
+    this.announce(this.announcer.limitedNotice(state.rateLimitedSec));
   }
 
   private stopTimer(): void {
@@ -342,8 +347,12 @@ export struct BindPhoneView {
     return this.model.now >= 0 ? this.config.service.sendState(this.model.phoneText).countdownSec : 0;
   }
 
+  private rateLimitedSec(): number {
+    return this.model.now >= 0 ? this.config.service.sendState(this.model.phoneText).rateLimitedSec : 0;
+  }
+
   private sendRateLimited(): boolean {
-    return this.model.now >= 0 && this.config.service.sendState(this.model.phoneText).rateLimitedSec > 0;
+    return this.rateLimitedSec() > 0;
   }
 
   private bindBlocked(): boolean {
@@ -406,13 +415,15 @@ export struct BindPhoneView {
         // R2-04：当前有效请求的发送成功播报一次脱敏发送对象（换号、离页后的旧结果不播报）。
         this.announce(this.announcer.sendResult(outcome, this.model.phoneText));
         this.refreshTimers();
+        this.revealSend();
         return;
       case 'countdown_active':
         this.refreshTimers();
         return;
       case SmsCountdown.STATE_RATE_LIMITED:
+        // 不弹轻提示：红字常驻在验证码框下，播报在 tick 里随红字出现（BR-TEXT-14「获取验证码被限流时的等待显示」）。
         this.refreshTimers();
-        this.toast(outcome.textKey, outcome.trace6);
+        this.revealSend();
         return;
       default:
         this.present(AuthFeedback.ofBindSend(outcome), outcome.trace6);
@@ -1071,7 +1082,7 @@ export struct BindPhoneView {
           })
         // FU-HM-LOGIN-PHONE-LAYOUT ①：发码是系统按钮（L2 CouliButton 次按钮），放不下时整项换到下一行，仍是按钮外观，不截断、不缩字。
         CouliButton({
-          text: this.countdown() > 0 ? this.countdownText() : this.t(BindPhoneKeys.GET_CODE),
+          text: this.sendText(),
           variant: CouliButtonVariant.SECONDARY,
           buttonSize: CouliButtonSize.COMPACT,
           loading: this.model.sending,
@@ -1095,6 +1106,12 @@ export struct BindPhoneView {
           .focusable(true)
           .id(ID_CODE_ERROR)
       }
+      if (this.sendRateLimited()) {
+        Text(this.t(SendWaitText.NOTICE))
+          .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.statusErrorText))
+          .accessibilityRole(AccessibilityRoleType.TEXT)
+          .id(ID_SEND_LIMITED)
+      }
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -1108,6 +1125,13 @@ export struct BindPhoneView {
     }
   }
 
+  /** 发码后按钮文字变长、限流时下面多一行红字：大字号下会落到可视区外，等布局落定滚到底（放得下时不动）。 */
+  private revealSend(): void {
+    setTimeout(() => {
+      this.scroller.scrollEdge(Edge.Bottom);
+    }, 50);
+  }
+
   /** 验证码在卡片底部：滚到底（连同发码按钮）；手机号在顶部：滚到顶。 */
   private revealFocused(): void {
     setTimeout(() => {
@@ -1115,10 +1139,18 @@ export struct BindPhoneView {
     }, 50);
   }
 
-  private countdownText(): string {
+  private sendText(): string {
     const vars: Map<string, string> = new Map<string, string>();
-    vars.set('sec', String(this.countdown()));
-    return this.fmt(BindPhoneKeys.COUNTDOWN, vars);
+    if (this.countdown() > 0) {
+      vars.set('n', String(this.countdown()));
+      return this.fmt(SendWaitText.RESEND, vars);
+    }
+    if (this.sendRateLimited()) {
+      const wait: SendWaitText = SendWaitText.of(SendWaitText.RESEND, this.rateLimitedSec());
+      vars.set(wait.name, String(wait.value));
+      return this.fmt(wait.textKey, vars);
+    }
+    return this.t(BindPhoneKeys.GET_CODE);
   }
 
   build() {

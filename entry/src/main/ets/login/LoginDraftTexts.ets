@@ -95,11 +95,8 @@ export class LoginDraftTexts {
     m.set('invite.bind_phone_guide.go', '去绑定');
     // ---- APP-05b：BindPhone / BindPhoneMerge（标题、说明用契约 invite.bind_phone_guide.*；并号正文用 error.30411.mergeable）
     m.set('bind_phone.code.placeholder', '6 位验证码');
-    m.set('bind_phone.countdown', '{sec} 秒后重新获取');
     m.set('bind_phone.submit', '绑定');
     m.set('bind_phone.done', '手机号已绑定');
-    // R2-04：读屏播报（倒计时结束、可重发时一次；发送成功复用 login.code.sent_to）。
-    m.set('bind_phone.a11y.resend_ready', '可以重新获取验证码');
     m.set('bind_phone.merge.title', '并入原账号');
     m.set('bind_phone.merge.into', '并入到');
     m.set('bind_phone.merge.account', '手机号账号 {phone}');

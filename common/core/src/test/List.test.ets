@@ -213,6 +213,7 @@ import sdkBaichuanAdapterR2Test from './SdkBaichuanAdapterR2.test';
 import sdkBaichuanAdapterR3Test from './SdkBaichuanAdapterR3.test';
 import pddInstalledTest from './PddInstalled.test';
 import productShareTest from './ProductShare.test';
+import loginRateLimitWaitTest from './LoginRateLimitWait.test';
 
 export default function testsuite() {
   // APP-10b R1-04：向量接线的脚本端口与帧数据只在测试源码集，登记用例前注入生产的接线入口。
@@ -463,4 +464,5 @@ export default function testsuite() {
   productExtrasTest();
   // APP-13s / HM-10s（只加）：分享页选图序号、页面实例幂等键与迟到回包、预览前后状态不变、文案勾选与编辑覆盖、交接载荷、取图状态。
   productShareTest();
+  loginRateLimitWaitTest();
 }

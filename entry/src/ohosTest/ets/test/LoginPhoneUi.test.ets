@@ -39,7 +39,9 @@ export const LOGINPHONE_DEVICE_CASES: string[] = [
   // FU-LOGIN-KEYBOARD-AVOID（D10-2378）：+1 条，6 → 7（名单末尾；套件里声明在 03 之前，见用例注释）。
   'loginphone_07_get_code_and_resend_clear_of_keyboard_font200_w320_default',
   // FU-HM-LOGIN-BRAND（D10-2730 / D10-2732）：+1 条，7 → 8（名单末尾；套件里声明在 03 之前）。
-  'loginphone_08_login_brand_mark_and_agreement_check_row_default_font200_w320'
+  'loginphone_08_login_brand_mark_and_agreement_check_row_default_font200_w320',
+  // 发码限流的等待显示（BR-TEXT-14，2026-12-24）：+1 条，8 → 9（名单末尾；套件里声明在 03 之前）。
+  'loginphone_09_send_limited_keeps_notice_and_shows_minutes_then_seconds_font200_w320'
 ];
 
 const ID_PHONE: string = 'login_phone';
@@ -67,7 +69,12 @@ const T_CODE_ERROR: string = '验证码错误，请重新输入';
 const T_LOGIN_COUNTDOWN: string = '秒后可重新获取';
 const T_RESEND: string = '重新获取';
 const T_GET_CODE: string = '获取验证码';
-const T_BIND_COUNTDOWN: string = '秒后重新获取';
+const T_BIND_COUNTDOWN: string = '秒后可重新获取';
+/** 假服务对这个号码固定回 42901、Retry-After 120（DebugFakeServer）。 */
+const LIMITED_PHONE: string = '13900000000';
+const T_LIMITED: string = '操作太频繁，请稍后再试';
+const ID_SEND_LIMITED: string = 'login_send_limited';
+const ID_BIND_SEND_LIMITED: string = 'bind_phone_send_limited';
 const T_AGREE_SHEET: string = '同意并获取验证码';
 const T_AGREE_LOGIN: string = '同意并登录';
 const T_SKIP: string = '跳过';
@@ -817,6 +824,39 @@ export default function loginPhoneUiTest() {
 
     // ①（D10-1223 / 编排 14:27）：绑定手机号页「获取验证码 / N 秒后重新获取」是系统按钮（L2 CouliButton），320 + 200% 下放不下就换行，
     // 折行时仍有按钮外观，不截断、不缩字，命中 ≥ 48vp；手机号框单行（判据 1）。经微信登录（假服务第三方新号）进页，必须最后跑。
+    // 发码限流（BR-TEXT-14「获取验证码被限流时的等待显示」）：红字常驻、按钮先显示分钟再显示秒，换号消失、换回再现。
+    it('loginphone_09_send_limited_keeps_notice_and_shows_minutes_then_seconds_font200_w320', 0, async () => {
+      await relaunchCold(display('2', '320', 'light'));
+      await openLogin();
+      await agree();
+      await typeInto(ID_PHONE, LIMITED_PHONE, '登录页手机号');
+      await dropFocus();
+      await (await reveal(ON.id(ID_GET_CODE), '【获取验证码】')).click();
+      await idle();
+      const right: number = layoutRightPx('320');
+      await need((await maybe(ON.text('2 分钟后可获取验证码'), 6000)) !== null, 'LOGINPHONE_LIMIT_NO_MINUTES 限流 120 秒，按钮没显示 2 分钟');
+      await need(!(await (await node(ON.id(ID_GET_CODE), '限流中的按钮')).isEnabled()), 'LOGINPHONE_LIMIT_ENABLED 限流中按钮可点');
+      const btn: Rect = await boundsFresh(ON.id(ID_GET_CODE), '限流中的按钮', ID_GET_CODE, await reveal(ON.id(ID_GET_CODE), '限流中的按钮'));
+      await textFits('2 分钟后可获取验证码', btn, right, 2, '限流等待');
+      // 轻提示 2 秒就没了；等 4 秒还在，才是常驻红字。
+      await hm07vDriver.delayMs(4000);
+      const notice: Component = await reveal(ON.id(ID_SEND_LIMITED), '限流红字');
+      await need((await notice.getText()) === T_LIMITED, 'LOGINPHONE_LIMIT_NOTICE 红字是「' + (await notice.getText()) + '」');
+      await need((await maybe(ON.text('秒后可获取验证码', MatchPattern.CONTAINS), 66000)) !== null, 'LOGINPHONE_LIMIT_NO_SECONDS 剩 60 秒以内没改成按秒显示');
+      await typeInto(ID_PHONE, PHONE, '登录页手机号');
+      await dropFocus();
+      await need((await maybe(ON.id(ID_SEND_LIMITED))) === null && (await maybe(ON.text(T_GET_CODE))) !== null,
+        'LOGINPHONE_LIMIT_OTHER_NUMBER 换成没被限流的号码，红字或等待还在');
+      await typeInto(ID_PHONE, LIMITED_PHONE, '登录页手机号');
+      await dropFocus();
+      await need((await maybe(ON.id(ID_SEND_LIMITED), 3000)) !== null, 'LOGINPHONE_LIMIT_BACK 换回被限流的号码，红字没再出现');
+      // 等待走完：红字消失、按钮恢复原文且可点。
+      await need((await maybe(ON.text(T_GET_CODE), 70000)) !== null, 'LOGINPHONE_LIMIT_NOT_ENDED 等待走完按钮没恢复原文');
+      await need((await maybe(ON.id(ID_SEND_LIMITED))) === null && (await (await node(ON.id(ID_GET_CODE), '【获取验证码】')).isEnabled()),
+        'LOGINPHONE_LIMIT_STUCK 等待走完红字还在或按钮仍不可点');
+      await relaunchCold(defaultsDisplay());
+    });
+
     it('loginphone_03_bind_send_is_system_button_wraps_hit48_not_truncated_w320_font200_light_dark', 0, async () => {
       await relaunchCold(defaultsDisplay());
       await openLogin();
@@ -853,7 +893,7 @@ export default function loginPhoneUiTest() {
         await dropFocus();
         let send: Component = await isSystemButton(ID_BIND_SEND, mode + ' 发码');
         let sr: Rect = await boundsFresh(ON.id(ID_BIND_SEND), mode + ' 发码', ID_BIND_SEND, send);
-        const codeR: Rect = await boundsFresh(ON.id(ID_BIND_CODE), '绑定页验证码', ID_BIND_CODE, await reveal(ON.id(ID_BIND_CODE), '绑定页验证码'));
+        let codeR: Rect = await boundsFresh(ON.id(ID_BIND_CODE), '绑定页验证码', ID_BIND_CODE, await reveal(ON.id(ID_BIND_CODE), '绑定页验证码'));
         await need(!overlaps(sr, codeR), 'LOGINPHONE_SEND_OVERLAPS_INPUT ' + mode + ' 发码按钮 ' + box(sr) + ' 压在验证码框 ' + box(codeR) + ' 上');
         await need(sr.right <= right + 2 && sr.left >= -1, 'LOGINPHONE_BUTTON_OUTSIDE ' + mode + ' 发码按钮 ' + box(sr) + ' 越出内容区');
         await hit48Of(ID_BIND_SEND, mode + ' 发码');
@@ -868,11 +908,21 @@ export default function loginPhoneUiTest() {
         await dropFocus();
         send = await isSystemButton(ID_BIND_SEND, mode + ' 倒计时');
         sr = await boundsFresh(ON.id(ID_BIND_SEND), mode + ' 倒计时', ID_BIND_SEND, send);
+        // 发码后页面会滚到底，验证码框的位置要重新量。
+        codeR = await boundsFresh(ON.id(ID_BIND_CODE), '绑定页验证码', ID_BIND_CODE, await node(ON.id(ID_BIND_CODE), '绑定页验证码'));
         await need(!(await send.isEnabled()), 'LOGINPHONE_COUNTDOWN_ENABLED ' + mode + ' 绑定页倒计时中按钮可点');
         await need(sr.right <= right + 2 && !overlaps(sr, codeR), 'LOGINPHONE_BUTTON_OUTSIDE ' + mode + ' 倒计时按钮 ' + box(sr));
         await textFits(T_BIND_COUNTDOWN, sr, right, 2, mode + ' 绑定页倒计时');
         await looksLikeButton(sr, mode + ' 绑定页倒计时按钮');
         await hit48Of(ID_BIND_SEND, mode + ' 绑定页倒计时');
+        // 换成被限流的号码：按钮显示分钟，红字常驻在验证码框下。
+        await typeInto(ID_BIND_PHONE, LIMITED_PHONE, '绑定页手机号');
+        await dropFocus();
+        await (await reveal(ON.id(ID_BIND_SEND), mode + ' 发码')).click();
+        await idle();
+        await need((await maybe(ON.text('2 分钟后可重新获取'), 6000)) !== null, 'LOGINPHONE_BIND_LIMIT_NO_MINUTES ' + mode + ' 绑定页限流没显示分钟');
+        await need((await (await reveal(ON.id(ID_BIND_SEND_LIMITED), '绑定页限流红字')).getText()) === T_LIMITED,
+          'LOGINPHONE_BIND_LIMIT_NOTICE ' + mode + ' 绑定页限流红字不对');
       }
       await relaunchCold(defaultsDisplay());
     });
