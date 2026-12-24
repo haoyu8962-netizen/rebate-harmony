@@ -113,7 +113,7 @@ export {
   LoginErrorResult, LoginErrorMapper, InviteDecision, InviteField, AfterLoginAction, AfterLoginUpdate, AfterLogin, LegalVersions
 } from './src/main/ets/login/LoginFlow';
 export {
-  LoginHost, SendCodeOutcome, LoginOutcome, SmsSendDeadlines, LoginRateLimits, LoginService, PhoneEntry, LoginSendState,
+  LoginHost, SendCodeOutcome, LoginOutcome, SmsSendDeadlines, LoginRateLimits, LoginService, PhoneEntry, LoginSendState, SendWaitText,
   AttemptTicket, WriteObserver, SendDeadline
 } from './src/main/ets/login/LoginService';
 export { AgreementSpan, AgreementSentence, AgreementConfirmKeys } from './src/main/ets/login/AgreementSentence';

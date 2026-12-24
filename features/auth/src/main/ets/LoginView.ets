@@ -1,10 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import { ComponentUtils, KeyboardAvoidMode, componentUtils, uiObserver, window } from '@kit.ArkUI';
 import {
-  AgreementConfirmKeys, AgreementSentence, AuthFeedback, CodeInput, CodeSubmitResult, LoginOutcome,
+  AgreementConfirmKeys, AgreementSentence, AuthAnnouncement, AuthFeedback, BindPhoneAnnouncer, CodeInput, CodeSubmitResult, LoginOutcome, LoginSendState,
   HuaweiQuickLoginPort, LastLoginMethodStore, LoginFirstScreen, LoginPageEntries, LoginPageFlow, LoginService, QuickLoginFlow,
   OAuthLoginErrorAction, PendingInviteCode, PendingInviteRow,
-  OAuthLoginOutcome, OAuthLoginService, OAuthProvider, PhoneNumber, PhoneEntry, SendCodeOutcome
+  OAuthLoginOutcome, OAuthLoginService, OAuthProvider, PhoneNumber, PhoneEntry, SendCodeOutcome, SendWaitText, SmsCountdown
 } from 'core';
 import {
   AgreementCheckRow, CodeCellLayout, CouliAnnounce, CouliButton, CouliButtonSize, CouliLayout, CouliButtonVariant, CouliColors, CouliDialog, CouliDialogLink, CouliDialogOptions, CouliFocus,
@@ -199,6 +199,8 @@ const ID_GET_CODE: string = 'login_get_code';
 const ID_CODE: string = 'login_code';
 const ID_PHONE: string = 'login_phone';
 const ID_RESEND: string = 'login_resend';
+/** 发码限流期间输入框下常驻的红字（两步同一个 id，同时只有一步在屏上）。 */
+const ID_SEND_LIMITED: string = 'login_send_limited';
 /** FU-LOGIN-KEYBOARD-AVOID：页面 Scroll（量可视区用，getRectangleById）。 */
 const ID_SCROLL: string = 'login_scroll';
 /** FU-LOGIN-KEYBOARD-AVOID：Scroll 内容 Column（实时量剩余可滚距离用，getRectangleById）。 */
@@ -251,6 +253,7 @@ export struct LoginView {
   }
 
   private timer: number = -1;
+  private readonly sendAnnouncer: BindPhoneAnnouncer = new BindPhoneAnnouncer();
   /**
    * FU-LOGIN-KEYBOARD-AVOID（D10-2378，照申诉页 AppealView 先例）：本页（登录 NavDestination）**显示期间**窗口改为 RESIZE，
    * Scroll 可视区随键盘收缩；被上层页压住 / 出栈 / 清栈（ON_HIDDEN）时还原为进页前的值，不外溢到别的页；返回本页再设。
@@ -348,6 +351,7 @@ export struct LoginView {
     this.model.now = this.config.clock();
     this.config.systemBack = (): boolean => this.systemBack();
     this.config.pageShown = (): void => {
+      this.sendAnnouncer.visible = true;
       this.syncInvite();
       this.refreshTimers();
     };
@@ -418,6 +422,7 @@ export struct LoginView {
         }
         this.attachKeyboard();
       } else if (info.state === uiObserver.NavDestinationState.ON_HIDDEN) {
+        this.sendAnnouncer.visible = false;
         this.restoreAvoid();
         this.detachKeyboard();
         this.cancelReveal();
@@ -667,9 +672,19 @@ export struct LoginView {
   private tick(): void {
     const now: number = this.config.clock();
     this.model.now = now;
-    this.model.countdown = this.config.service.sendState(this.model.phoneText).countdownSec;
+    const state: LoginSendState = this.config.service.sendState(this.model.phoneText);
+    this.model.countdown = state.countdownSec;
+    // 同一号码的等待走完时读屏播报一次（BR-TEXT-14 login.code.can_resend）；不逐秒播报，换号不播报。
+    this.announceSend(this.sendAnnouncer.tick(this.model.phoneText, state.countdownSec + state.rateLimitedSec));
+    this.announceSend(this.sendAnnouncer.limitedNotice(state.rateLimitedSec));
     if (!this.timerNeeded()) {
       this.stopTimer();
+    }
+  }
+
+  private announceSend(announcement: AuthAnnouncement | null): void {
+    if (announcement !== null && this.active) {
+      CouliAnnounce.say(this.getUIContext(), this.t(announcement.textKey));
     }
   }
 
@@ -687,8 +702,24 @@ export struct LoginView {
 
   /** 当前号码的发码入口是否因 42901 禁用（按号码读 LoginService；读 rateLimitStamp / now / phoneText 让界面随之刷新）。 */
   private sendRateLimited(): boolean {
+    return this.rateLimitedSec() > 0;
+  }
+
+  private rateLimitedSec(): number {
     return this.model.rateLimitStamp >= 0 && this.model.now >= 0
-      && this.config.service.sendState(this.model.phoneText).rateLimitedSec > 0;
+      ? this.config.service.sendState(this.model.phoneText).rateLimitedSec : 0;
+  }
+
+  private waitText(baseKey: string): string {
+    const wait: SendWaitText = SendWaitText.of(baseKey, this.rateLimitedSec());
+    return this.fmt(wait.textKey, wait.name, String(wait.value));
+  }
+
+  private resendText(): string {
+    if (this.model.countdown > 0) {
+      return this.fmt(LoginKeys.CODE_COUNTDOWN, 'n', String(this.model.countdown));
+    }
+    return this.sendRateLimited() ? this.waitText(SendWaitText.RESEND) : this.t(LoginKeys.CODE_RESEND);
   }
 
   /** 手机号页的【获取验证码】：发码限流中只有这个号码还有有效的已收验证码时可点（点了回验证码步，R3-01）。 */
@@ -809,7 +840,10 @@ export struct LoginView {
       if (feedback.field === 'phone' && this.model.step === LoginModel.STEP_PHONE) {
         this.fieldError(true, this.t(feedback.textKey ?? 'error.20001'));
       }
-      if (feedback.field !== 'phone' || this.model.step === LoginModel.STEP_CODE) {
+      if (feedback.stateRaw === SmsCountdown.STATE_RATE_LIMITED) {
+        // 42901 不弹轻提示：红字常驻在输入框下（sendLimitedNotice），播报在 tick 里随红字出现。
+        this.scheduleReveal();
+      } else if (feedback.field !== 'phone' || this.model.step === LoginModel.STEP_CODE) {
         this.toast(feedback.textKey, feedback.trace6);
       }
       if (feedback.route !== null) {
@@ -1194,9 +1228,22 @@ export struct LoginView {
           .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.statusErrorText))
           .accessibilityRole(AccessibilityRoleType.TEXT)
       }
+      this.sendLimitedNotice()
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
+  }
+
+  /** 发码限流期间常驻，等待走完或换成没被限流的号码时消失（BR-TEXT-14）。 */
+  @Builder
+  sendLimitedNotice() {
+    if (this.sendRateLimited()) {
+      Text(this.t(SendWaitText.NOTICE))
+        .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.statusErrorText))
+        .accessibilityRole(AccessibilityRoleType.TEXT)
+        .width('100%')
+        .id(ID_SEND_LIMITED)
+    }
   }
 
   /** 圆形图标 + 短标签的第三方按钮（Login 画板「微信」：48vp 圆、描边、下方 12 号标签；整体一个读屏单元）。 */
@@ -1390,7 +1437,7 @@ export struct LoginView {
       this.phoneField()
       this.agreementRow()
       CouliButton({
-        text: this.t(LoginKeys.GET_CODE),
+        text: this.phoneEntryDisabled() ? this.waitText(SendWaitText.GET_CODE) : this.t(LoginKeys.GET_CODE),
         fullWidth: true,
         loading: this.model.sending,
         disabled: this.phoneEntryDisabled(),
@@ -1501,6 +1548,7 @@ export struct LoginView {
           .attributeModifier(new CouliTextModifier(CouliTypography.footnote, CouliColors.statusErrorText))
           .width('100%')
       }
+      this.sendLimitedNotice()
       // FU-HM-LOGIN-PHONE-LAYOUT ③：放不下时倒计时 / 重新获取整项换到下一行，始终是系统按钮外观，不截断、不缩字。
       // 受限登录没有「收不到验证码？」时这一行只有按钮，用 End 保持旧版 Row + Blank 的靠右。
       Flex({ wrap: FlexWrap.Wrap, justifyContent: this.entries().help ? FlexAlign.SpaceBetween : FlexAlign.End,
@@ -1516,8 +1564,7 @@ export struct LoginView {
             .onClick(() => this.pageFlow.openCodeHelp())
         }
         CouliButton({
-          text: this.model.countdown > 0 ? this.fmt(LoginKeys.CODE_COUNTDOWN, 'n', String(this.model.countdown))
-            : this.t(LoginKeys.CODE_RESEND),
+          text: this.resendText(),
           variant: CouliButtonVariant.SECONDARY,
           buttonSize: CouliButtonSize.COMPACT,
           loading: this.model.sending,

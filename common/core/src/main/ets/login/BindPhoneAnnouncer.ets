@@ -1,5 +1,5 @@
 import { PhoneNumber, PhoneResult, SmsCountdown } from './LoginFlow';
-import { SendCodeOutcome } from './LoginService';
+import { SendCodeOutcome, SendWaitText } from './LoginService';
 
 /** 一次读屏播报：文案键与变量（页面经文案字典取字，缺键用草稿键）。 */
 export class AuthAnnouncement {
@@ -13,7 +13,7 @@ export class AuthAnnouncement {
 }
 
 /**
- * 绑手机页的读屏状态播报（APP-05b harmony-review-r2 R2-04，共性 11；03 §10.5 引用的设计稿无障碍约定 §10）：
+ * 绑手机页的读屏状态播报（登录页的等待走完播报也用 tick；APP-05b harmony-review-r2 R2-04，共性 11；03 §10.5 引用的设计稿无障碍约定 §10）：
  * - 发码成功：对当前有效请求（号码仍是发起时的号码、页面未离开）播报一次脱敏发送对象「验证码已发送至 138****5678」；
  *   countdown_active（没有新发出）、失败、迟到（stale）都不播报。
  * - 倒计时：同一号码的等待（重发倒计时或 42901 Retry-After）由有效变为可重发时播报一次「可以重新获取验证码」；不逐秒播报。
@@ -22,12 +22,15 @@ export class AuthAnnouncement {
  */
 export class BindPhoneAnnouncer {
   static readonly CODE_SENT_KEY: string = 'login.code.sent_to';
-  static readonly RESEND_READY_KEY: string = 'bind_phone.a11y.resend_ready';
+  static readonly RESEND_READY_KEY: string = 'login.code.can_resend';
 
   /** 上一次 tick 看到的号码（规范化；不合法为空串）与它当时是否在等待。 */
   private lastPhone: string | null = null;
   private lastWaiting: boolean = false;
+  private lastLimited: boolean = false;
   private disposed: boolean = false;
+  /** 页面是否可见。被盖住时等待状态照常推进，但不播报。 */
+  visible: boolean = true;
 
   /**
    * 发码结果。currentPhoneRaw：结果回来时输入框里的号码。只有 code_sent、号码仍是这次发出的号码、页面未离开时返回播报，
@@ -67,7 +70,20 @@ export class BindPhoneAnnouncer {
     }
     const ended: boolean = this.lastWaiting && !waiting && key.length > 0;
     this.lastWaiting = waiting;
-    return ended ? new AuthAnnouncement(BindPhoneAnnouncer.RESEND_READY_KEY) : null;
+    return ended && this.visible ? new AuthAnnouncement(BindPhoneAnnouncer.RESEND_READY_KEY) : null;
+  }
+
+  /**
+   * 发码限流的常驻红字从无到有时播报一次（回包、换回仍被限流的号码、重新进页都算）。被盖住时不记，回到可见时红字还在就补这一次。
+   */
+  limitedNotice(rateLimitedSec: number): AuthAnnouncement | null {
+    if (this.disposed || !this.visible) {
+      return null;
+    }
+    const limited: boolean = rateLimitedSec > 0;
+    const appeared: boolean = limited && !this.lastLimited;
+    this.lastLimited = limited;
+    return appeared ? new AuthAnnouncement(SendWaitText.NOTICE) : null;
   }
 
   /** 离开页面：之后的发码结果与计时都不播报。 */

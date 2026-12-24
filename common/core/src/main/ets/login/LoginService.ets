@@ -181,6 +181,40 @@ export class LoginSendState {
   }
 }
 
+/**
+ * 获取验证码被 42901 限流时按钮上的剩余等待（BR-TEXT-14 细则「获取验证码被限流时的等待显示」）：≤ 60 秒按秒，不到 60 分钟按分钟，
+ * 其余按小时；分钟与小时向上取整，不让用户提前点了又被拒。成功发码后的重发倒计时不走这里（始终按秒）。
+ */
+export class SendWaitText {
+  /** 手机号页【获取验证码】。 */
+  static readonly GET_CODE: string = 'login.get_code.wait';
+  /** 验证码页与绑手机页。 */
+  static readonly RESEND: string = 'login.code.countdown';
+  /** 限流期间输入框下常驻的说明。 */
+  static readonly NOTICE: string = 'error.42901';
+
+  readonly textKey: string;
+  /** 文案变量名（n 秒 / m 分钟 / h 小时）与取值。 */
+  readonly name: string;
+  readonly value: number;
+
+  private constructor(textKey: string, name: string, value: number) {
+    this.textKey = textKey;
+    this.name = name;
+    this.value = value;
+  }
+
+  static of(baseKey: string, remainingSec: number): SendWaitText {
+    if (remainingSec <= 60) {
+      return new SendWaitText(baseKey, 'n', remainingSec);
+    }
+    if (remainingSec < 3600) {
+      return new SendWaitText(baseKey + '_min', 'm', Math.ceil(remainingSec / 60));
+    }
+    return new SendWaitText(baseKey + '_hour', 'h', Math.ceil(remainingSec / 3600));
+  }
+}
+
 /** 手机号页【获取验证码】的去向（harmony-review-r3 R3-01，APP-05a 共性 12）。 */
 export class PhoneEntry {
   /** 继续输入这个号码已收到、仍在有效期内的验证码（不发码）。 */

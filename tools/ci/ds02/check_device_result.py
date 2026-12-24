@@ -48,6 +48,7 @@ HM-07v-a（编排 D10-405 D4 / 测试 v2）：同一测试包分两个设备步�
                 FU-HM-PHONECHANGE-B120B（#24 只加，D10-2286）：LockHarmonySeg3Fake 16 → 17 条（+ pcb_9），main 193 → 194，合集 374 → 375
                 FU-LOGIN-KEYBOARD-AVOID（#24 只加，D10-2460）：+ loginphone_07，loginphone 6 → 7，合集 375 → 376
                 FU-HM-LOGIN-BRAND（#24 只加，D10-2730 / D10-2732）：+ loginphone_08，loginphone 7 → 8，合集 376 → 377
+                发码限流的等待显示（2026-12-24）：+ loginphone_09，loginphone 8 → 9，合集 377 → 378
 """
 import collections
 import csv
