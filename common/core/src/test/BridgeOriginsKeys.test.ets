@@ -12,8 +12,8 @@ import {
 } from './BridgeOriginsTestSupport';
 
 const STAGING_ENV: string = 'staging';
-const STAGING_KID: string = 'config-staging-2026-11b';
-const STAGING_SHA16: string = '07ba14efc5908e5c';
+const STAGING_KID: string = 'config-staging-2026-12c';
+const STAGING_SHA16: string = '16b7b123eafed58f';
 
 function entriesText(keys: ConfigSignKeys): string[] {
   return keys.entries.map((e: ConfigSignKeyEntry): string => e.env + '|' + e.kid + '|' + e.spkiSha256Prefix16);
@@ -96,7 +96,7 @@ export default function bridgeOriginsKeysTest() {
     });
 
     it('keys_07_staging_bundled_table_has_the_staging_key_and_no_test_key', 0, () => {
-      // scope.md P6：staging 表 = staging 钥（kid config-staging-2026-11b，sha16 07ba14efc5908e5c）+ prod 钥（现为空）；
+      // scope.md P6：staging 表 = staging 钥（kid config-staging-2026-12c，sha16 16b7b123eafed58f）+ prod 钥（现为空）；
       // 向量测试钥只在测试里注入。
       const keys: ConfigSignKeys = ConfigSignKeys.parse(STAGING_KEYS);
       check('staging 表有 staging 钥', keys.hasKey(STAGING_ENV, STAGING_KID));
