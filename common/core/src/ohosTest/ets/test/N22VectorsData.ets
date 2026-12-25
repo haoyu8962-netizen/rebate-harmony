@@ -5,12 +5,15 @@
 //   只给向量用，私钥已删，不得进任何构建）；
 // - STG_LIVE_OK_JWS = stg-live.jws（= 向量 stg_live_ok 的 jws，staging 服务端真签）；
 // - P384_SPKI_HEX = 测试作者用 openssl 临时生成的 secp384r1 公钥（只留公钥，私钥未保存），用来测「非 P-256 公钥导入被拒」。
+// - STG_BUNDLED_LIVE_JWS = 2026-12-25 重建后的 staging 实测 /v1/config 的 bridge_origins.jws（kid config-staging-2026-12c，随包 staging 钥签的）。
+//   上面的 staging 向量仍是旧钥 2026-11b（已停用，不再随包），只用来测验签器本身。
 // 都只是公钥与公开样本；.gitleaks.toml 的窄例外只锚定本文件（实现步加，推前报编排核）。
 
 export const N22_STAGING_ENV: string = 'staging';
 export const N22_STAGING_KID: string = 'config-staging-2026-11b';
 export const N22_STAGING_SHA16: string = '07ba14efc5908e5c';
 export const N22_STAGING_SPKI_HEX: string = '3059301306072a8648ce3d020106082a8648ce3d03010703420004ae883f464888bece2a33c015a42e897e07672c37b43a244f556678f595417dbcf359128f1ee420e841b4b286d06e487882b7d4a1a92abd5e7e81db5715462af0';
+export const STG_BUNDLED_LIVE_JWS: string = 'eyJhbGciOiJFUzI1NiIsImtpZCI6ImNvbmZpZy1zdGFnaW5nLTIwMjYtMTJjIiwidHlwIjoiY291bGktYnJpZGdlLW9yaWdpbnMrandzIn0.eyJ2IjoxLCJhcHBfaWQiOiJjb3VsaSIsImVudiI6InN0YWdpbmciLCJ2ZXJzaW9uIjowLCJvcmlnaW5zIjpbImh0dHBzOi8vaDUtc3RnLmNvdWxpYXBwLmNuIl19.xR3_Fs1knwDElQ_hdHPjCLpNoa9dQMmWleRU-U4Mv4yNnLrmOV7Pi3OgYiOMG5PKfoqV3TO4WLYUw0Hu5FW7mg';
 export const N22_TEST_ENV: string = 'test';
 export const N22_TEST_KID: string = 'n22-vector-test-key-1';
 export const N22_TEST_SHA16: string = 'f3494fc5043fc593';

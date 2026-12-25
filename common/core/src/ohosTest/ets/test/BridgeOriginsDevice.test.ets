@@ -11,7 +11,7 @@ import {
 import { CONFIG_SIGN_KEYS_BUNDLED as STAGING_BUNDLED_KEYS } from '../../../staging/ets/config/ConfigSignKeysBundled';
 import {
   N22_STAGING_ENV, N22_STAGING_KID, N22_STAGING_SHA16, N22_STAGING_SPKI_HEX, N22_TEST_ENV, N22_TEST_KID, N22_TEST_SHA16,
-  N22_TEST_SPKI_HEX, N22_VECTORS_JSON, P384_SPKI_HEX, STG_LIVE_OK_JWS
+  N22_TEST_SPKI_HEX, N22_VECTORS_JSON, P384_SPKI_HEX, STG_BUNDLED_LIVE_JWS, STG_LIVE_OK_JWS
 } from './N22VectorsData';
 
 const APP_ID: string = 'couli';
@@ -197,13 +197,16 @@ export default function bridgeOriginsDeviceTest() {
     it('device_05_staging_live_jws_through_the_production_staging_key_table', 0, () => {
       // src/staging 的随包表（Debug / Staging 才编译；ohosTest 按 src/release 编译，这里按相对路径引入）。
       const keys: ConfigSignKeys = ConfigSignKeys.parse(STAGING_BUNDLED_KEYS);
-      const verdict: BridgeOriginsVerdict = BridgeOriginsVerifier.verifyConfig(stagingData(STG_LIVE_OK_JWS), APP_ID,
+      const verdict: BridgeOriginsVerdict = BridgeOriginsVerifier.verifyConfig(stagingData(STG_BUNDLED_LIVE_JWS), APP_ID,
         N22_STAGING_ENV, null, keys, new CryptoKitEs256());
       same('staging 实测 → [h5-stg]', describeVerdict(verdict), 'Accepted(version=0, origins=["' + STG_ORIGIN + '"])');
-      const prod: BridgeOriginsVerdict = BridgeOriginsVerifier.verifyConfig(stagingData(STG_LIVE_OK_JWS), APP_ID, 'prod', null,
+      const prod: BridgeOriginsVerdict = BridgeOriginsVerifier.verifyConfig(stagingData(STG_BUNDLED_LIVE_JWS), APP_ID, 'prod', null,
         keys, new CryptoKitEs256());
       check('同一文档在 prod 下不认：' + describeVerdict(prod), !prod.isAccepted);
-      const release: BridgeOriginsVerdict = BridgeOriginsVerifier.verifyConfig(stagingData(STG_LIVE_OK_JWS), APP_ID,
+      const retired: BridgeOriginsVerdict = BridgeOriginsVerifier.verifyConfig(stagingData(STG_LIVE_OK_JWS), APP_ID,
+        N22_STAGING_ENV, null, keys, new CryptoKitEs256());
+      check('旧钥 2026-11b 签的文档不再认：' + describeVerdict(retired), !retired.isAccepted);
+      const release: BridgeOriginsVerdict = BridgeOriginsVerifier.verifyConfig(stagingData(STG_BUNDLED_LIVE_JWS), APP_ID,
         N22_STAGING_ENV, null, ConfigSignKeys.bundled(), new CryptoKitEs256());
       check('Release 随包表（ohosTest 编译的那份）不认 staging 文档：' + describeVerdict(release), !release.isAccepted);
     });
