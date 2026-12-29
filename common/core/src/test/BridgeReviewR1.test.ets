@@ -22,7 +22,7 @@ const TOKEN_A: string = '0123456789abcdef0123456789abcdef';
 const TOKEN_B: string = 'fedcba9876543210fedcba9876543210';
 const RULES: string = '{"version":"r1","rules":[{"platform":"taobao","category":"union_host","hosts":' +
   '["taobao.example.test"],"path_patterns":[]},{"platform":"taobao","category":"product","hosts":' +
-  '["item.taobao.example.test"],"path_patterns":["^/item$"]}]}';
+  '["item.taobao.example.test"],"path_patterns":["/item"]}]}';
 
 class TokenSource {
   values: string[];

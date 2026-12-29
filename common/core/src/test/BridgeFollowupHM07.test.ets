@@ -22,7 +22,7 @@ import { FakeState, ManualClock, ORIGIN, req, wire } from './BridgeHost.test';
 
 const RULES: string = '{"version":"hm07","rules":[' +
   '{"platform":"taobao","category":"union_host","hosts":["taobao.example.test"],"path_patterns":[]}]}';
-/** 坏表：路径正则编译不了，整表作废。 */
+/** 坏表：路径模式不合格，整表作废。 */
 const BAD_RULES: string = '{"version":"bad","rules":[' +
   '{"platform":"taobao","category":"union_host","hosts":["taobao.example.test"],"path_patterns":["["]}]}';
 const EMPTY_RULES: string = '{"version":"empty","rules":[]}';
@@ -321,7 +321,7 @@ export default function bridgeFollowupHM07Test() {
     it('item49_hit_means_rule_matched_independent_of_action', 0, () => {
       const promo: string = '{"version":"p","rules":[' +
         '{"platform":"taobao","category":"union_host","hosts":["taobao.example.test"],"path_patterns":[]},' +
-        '{"platform":"taobao","category":"promo","hosts":["go.example.test"],"path_patterns":["^/promo"]}]}';
+        '{"platform":"taobao","category":"promo","hosts":["go.example.test"],"path_patterns":["/promo**"]}]}';
       const patterns: Patterns = new Patterns();
       patterns.current = promo;
       const sampled: string[] = [];

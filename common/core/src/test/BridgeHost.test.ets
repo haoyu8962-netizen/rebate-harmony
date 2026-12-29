@@ -513,7 +513,7 @@ export default function bridgeHostTest() {
       const policy: ExternalNavPolicy = new ExternalNavPolicy(PATTERNS);
       const promo: string = '{"version":"p","rules":[{"platform":"taobao","category":"union_host","hosts":' +
         '["taobao.example.test"],"path_patterns":[]},{"platform":"taobao","category":"promo","hosts":' +
-        '["promo.example.test"],"path_patterns":["^/go/"]}]}';
+        '["promo.example.test"],"path_patterns":["/go/**"]}]}';
       expect(policy.canOpenInBrowser('https://example.com/a', null)).assertTrue();
       expect(policy.canOpenInBrowser('https://shop.taobao.example.test/', null)).assertFalse();
       expect(policy.canOpenInBrowser('https://promo.example.test/go/x', promo)).assertFalse();
