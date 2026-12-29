@@ -808,6 +808,70 @@ export default function orderIntegrationTest() {
       expect(f.listRequests().length).assertEqual(listCount);
     });
 
+    // G17 + BR-TEXT-02：从详情返回后，那一行的实返 / 推广收益 / 扣回与服务端列表直接下发的一致（没有就不带键，不留旧值）。
+    it('replace_row_takes_actual_and_clawback_from_detail', 0, async () => {
+      // before → status：替换前后的状态；amounts：详情里的两个金额键（总有）；listed：服务端列表同一单会带的金额键。
+      const check = async (share: boolean, before: string, status: string, amounts: string, listed: string,
+        rightKey: string, rightFen: number | null): Promise<void> => {
+        const row: (state: string, extra: string) => string = (state: string, extra: string): string => {
+          const json: string = order('O1', '1', state, extra);
+          return share ? json.replace('"order_no":"1"', '"masked_order_no":"3712****67"') : json;
+        };
+        const f: OrderFixture = new OrderFixture();
+        const oldAmounts: string = before === 'CREDITED' ? ',"actual_fen":450' : '';
+        f.list = (_q: string): TransportResponse => envelope(0,
+          page([row(before, oldAmounts), order('O2', '2', 'PAID')], null));
+        const c: OrderListController = f.listController();
+        c.ensureLoaded();
+        await flush();
+        if (before === 'CREDITED') {
+          expect(c.snapshot.items[0]['actual_fen']).assertEqual(450);
+        }
+        const listCount: number = f.listRequests().length;
+        f.detailReply = (_id: string): TransportResponse => envelope(0, row(status, ',"product_key":"tb:9007",'
+          + '"reason_action":[],"timeline":[],"expected_credit_period":null,"credit_overdue":false,' + amounts
+          + ',"appeal_pending":false'));
+        const d: OrderDetailController = f.detailController();
+        d.onLoaded = (x: OrderRecord): void => {
+          c.replaceRow(x);
+        };
+        d.load('O1');
+        await flush();
+        const actual: OrderRecord = c.snapshot.items[0];
+        const expected: OrderRecord = rec(row(status, listed));
+        expect(Object.keys(actual).sort().join(',')).assertEqual(Object.keys(expected).sort().join(','));
+        for (const key of Object.keys(expected)) {
+          expect(actual[key]).assertEqual(expected[key]);
+        }
+        const right: Record<string, Object | null> = OrderAmountCells.of(actual, false)['right'] as Record<string, Object | null>;
+        expect(right['labelKey']).assertEqual(rightKey);
+        expect(right['fen']).assertEqual(rightFen);
+        expect(OrderJson.text(c.snapshot.items[1], 'display_status')).assertEqual('PAID');
+        expect(f.listRequests().length).assertEqual(listCount);
+        d.leave();
+        c.leave();
+      };
+      const credited: string = '"actual_fen":310,"clawback_fen":null';
+      // WAITING → CREDITED：自购为实返，分享单为推广收益
+      await check(false, 'WAITING', 'CREDITED', credited, ',"actual_fen":310', OrderAmountCells.ACTUAL_KEY, 310);
+      await check(true, 'WAITING', 'CREDITED', credited, ',"actual_fen":310', OrderAmountCells.ACTUAL_SHARE_KEY, 310);
+      // CREDITED：扣回为 0 与没有扣回一样，不带键
+      await check(false, 'CREDITED', 'CREDITED', '"actual_fen":310,"clawback_fen":0', ',"actual_fen":310',
+        OrderAmountCells.ACTUAL_KEY, 310);
+      // 实返 0 是真实金额，照样带
+      await check(false, 'CREDITED', 'CREDITED', '"actual_fen":0,"clawback_fen":null', ',"actual_fen":0',
+        OrderAmountCells.ACTUAL_KEY, 0);
+      await check(false, 'CREDITED', 'CREDITED_PART_CLAWED', '"actual_fen":310,"clawback_fen":140',
+        ',"actual_fen":310,"clawback_fen":140', OrderAmountCells.ACTUAL_KEY, 310);
+      await check(false, 'CREDITED', 'CLAWED_BACK', '"actual_fen":null,"clawback_fen":450', ',"clawback_fen":450',
+        OrderAmountCells.CLAWBACK_KEY, 450);
+      // 全额扣回后不保留旧行的实返 450，扣回为 0 时两个金额键都省略。
+      await check(false, 'CREDITED', 'CLAWED_BACK', '"actual_fen":null,"clawback_fen":0', '',
+        OrderAmountCells.CLAWBACK_KEY, null);
+      // 未入账：两个键都没有，右列仍是预估
+      await check(false, 'PAID', 'WAITING', '"actual_fen":null,"clawback_fen":0', '', OrderAmountCells.EST_KEY, 234);
+    });
+
     it('retry_after_blocks_refresh_paging_filters', 0, async () => {
       const f: OrderFixture = new OrderFixture();
       f.list = (_q: string): TransportResponse => envelope(42901, '{}', { 'Retry-After': '30' });

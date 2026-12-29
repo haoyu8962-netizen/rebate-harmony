@@ -84,14 +84,14 @@ const SHARE: OrderRow[] = [
     'credited', 'pdd', false)
 ];
 
-/** 列表一行的 JSON（分享单 CREDITED 的推广收益放在 est 里只给列表演示，列表接口不下发 actual_fen）。 */
+/** 列表一行的 JSON（O-H 预估 450 分、实返 320 分，与详情一致；其余已入账样例实返等于预估）。 */
 function summaryJson(r: OrderRow): string {
   const no: string = r.share ? '"masked_order_no":"' + r.no + '"' : '"order_no":"' + r.no + '"';
   return '{"order_id":"' + r.id + '","platform":"' + r.platform + '","title":' + (r.title === null ? 'null'
     : '"' + r.title + '"') + ',"image_url":null,"pay_amount_fen":' + (r.payFen === null ? 'null' : r.payFen)
     + ',"quantity":' + r.qty + ',' + no + ',"display_status":"' + r.status + '","reason":null,"est_rebate_fen":'
     + (r.estFen === null ? 'null' : r.estFen) + ',"paid_at":' + (r.paidAt === null ? 'null' : '"' + r.paidAt + '"')
-    + ',"is_other_product":' + r.other + (r.status === 'CREDITED' ? ',"actual_fen":' + r.estFen : '')
+    + ',"is_other_product":' + r.other + (r.status === 'CREDITED' ? ',"actual_fen":' + (r.id === 'O-H' ? 320 : r.estFen) : '')
     + (r.status === 'WAITING' ? ',"expected_credit_period":"' + (r.share ? '2026-11' : '2026-10') + '"' : '') + '}';
 }
 
