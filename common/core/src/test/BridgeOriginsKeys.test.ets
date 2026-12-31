@@ -14,6 +14,8 @@ import {
 const STAGING_ENV: string = 'staging';
 const STAGING_KID: string = 'config-staging-2026-12c';
 const STAGING_SHA16: string = '16b7b123eafed58f';
+// 生产钥：当前 + 备用（契约 Key rotation），两份随包表都带。
+const PROD_ENTRIES: string[] = ['prod|config-prod-2026-12a|b3ea8331393995fb', 'prod|config-prod-2026-12b|965e55158e64f986'];
 
 function entriesText(keys: ConfigSignKeys): string[] {
   return keys.entries.map((e: ConfigSignKeyEntry): string => e.env + '|' + e.kid + '|' + e.spkiSha256Prefix16);
@@ -93,15 +95,18 @@ export default function bridgeOriginsKeysTest() {
       for (const entry of ConfigSignKeys.parse(RELEASE_KEYS).entries) {
         check('release 表只许 prod 项：' + entry.env + ':' + entry.kid, entry.env === 'prod');
       }
+      same('release 表正好两把生产钥', entriesText(ConfigSignKeys.parse(RELEASE_KEYS)), PROD_ENTRIES);
     });
 
     it('keys_07_staging_bundled_table_has_the_staging_key_and_no_test_key', 0, () => {
-      // scope.md P6：staging 表 = staging 钥（kid config-staging-2026-12c，sha16 16b7b123eafed58f）+ prod 钥（现为空）；
+      // scope.md P6：staging 表 = staging 钥（kid config-staging-2026-12c，sha16 16b7b123eafed58f）+ prod 钥（当前 + 备用）；
       // 向量测试钥只在测试里注入。
       const keys: ConfigSignKeys = ConfigSignKeys.parse(STAGING_KEYS);
       check('staging 表有 staging 钥', keys.hasKey(STAGING_ENV, STAGING_KID));
       same('staging 表的项', entriesText(keys).filter((t: string): boolean => !t.startsWith('prod|')),
         [STAGING_ENV + '|' + STAGING_KID + '|' + STAGING_SHA16]);
+      same('staging 表的生产项与 release 表相同', entriesText(keys).filter((t: string): boolean => t.startsWith('prod|')),
+        PROD_ENTRIES);
       check('staging 表不含向量测试钥', STAGING_KEYS.indexOf('n22-vector-test-key') < 0 && !keys.hasKey('test',
         'n22-vector-test-key-1'));
       for (const entry of keys.entries) {
