@@ -19,16 +19,16 @@ import { Rig } from './NetworkTestRig';
 const PAGE_URL: string = 'https://h5.example.test/rules/index.html';
 const TOKEN_A: string = '0123456789abcdef0123456789abcdef';
 const TRUSTED: string[] = [ORIGIN];
-/** 联盟整域 + 推广路径规则（推广：go.example.test 的 ^/promo）。 */
+/** 联盟整域 + 推广路径规则（推广：go.example.test 的 /promo 开头）。 */
 const PROMO_RULES: string = '{"version":"r2","rules":[' +
   '{"platform":"taobao","category":"union_host","hosts":["taobao.example.test"],"path_patterns":[]},' +
-  '{"platform":"taobao","category":"promo","hosts":["go.example.test"],"path_patterns":["^/promo"]},' +
-  '{"platform":"taobao","category":"product","hosts":["item.taobao.example.test"],"path_patterns":["^/item$"]}]}';
+  '{"platform":"taobao","category":"promo","hosts":["go.example.test"],"path_patterns":["/promo**"]},' +
+  '{"platform":"taobao","category":"product","hosts":["item.taobao.example.test"],"path_patterns":["/item"]}]}';
 /** 包内表：覆盖 taobao、jd。 */
 const BUNDLED_RULES: string = '{"version":"bundled","rules":[' +
   '{"platform":"taobao","category":"union_host","hosts":["taobao.example.test"],"path_patterns":[]},' +
   '{"platform":"jd","category":"union_host","hosts":["jd.example.test"],"path_patterns":[]}]}';
-/** 当前表：taobao 的 union_host 规则带编译不了的路径正则，另有有效的 jd 规则（R2-06 原场景）。 */
+/** 当前表：taobao 的 union_host 规则带不合格的路径模式，另有有效的 jd 规则（R2-06 原场景）。 */
 const BAD_REGEX_RULES: string = '{"version":"bad","rules":[' +
   '{"platform":"taobao","category":"union_host","hosts":["taobao.example.test"],"path_patterns":["["]},' +
   '{"platform":"jd","category":"union_host","hosts":["jd.example.test"],"path_patterns":[]}]}';
@@ -298,7 +298,7 @@ export default function bridgeReviewR2Test() {
     });
 
     it('r2_06_bad_rule_table_falls_back_whole_and_union_host_blocks_whole_domain', 0, () => {
-      // 原场景：当前表的 taobao 规则带坏正则、另有有效规则 → 不能被接受。
+      // 原场景：当前表的 taobao 规则带坏模式、另有有效规则 → 不能被接受。
       expect(LinkRuleTable.parse(BAD_REGEX_RULES)).assertNull();
       const policy: ExternalNavPolicy = new ExternalNavPolicy(BUNDLED_RULES);
       expect(policy.decide('https://taobao.example.test/cart', true, false, BAD_REGEX_RULES).actionRaw)
@@ -327,7 +327,7 @@ export default function bridgeReviewR2Test() {
       }
       // union_host 按注册域整域阻断：即使规则带路径模式，也不因路径不命中而放行。
       const withPath: string = '{"version":"p","rules":[{"platform":"taobao","category":"union_host",' +
-        '"hosts":["taobao.example.test"],"path_patterns":["^/help$"]}]}';
+        '"hosts":["taobao.example.test"],"path_patterns":["/help"]}]}';
       expect(policy.decide('https://taobao.example.test/cart', true, false, withPath).actionRaw).assertEqual('block');
       expect(policy.decide('https://m.taobao.example.test/', true, false, withPath).actionRaw).assertEqual('block');
     });

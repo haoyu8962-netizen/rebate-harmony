@@ -63,6 +63,8 @@ import clientCoreReviewR1Test from './ClientCoreReviewR1.test';
 import clientCoreReviewR2Test from './ClientCoreReviewR2.test';
 import clientCoreReviewR3Test from './ClientCoreReviewR3.test';
 import bridgeVectorTest from './BridgeVector.test';
+import linkPatternWildcardTest from './LinkPatternWildcard.test';
+import externalNavigationSharedTest from './ExternalNavigationShared.test';
 import bridgeHostTest from './BridgeHost.test';
 import clientCoreFollowupTest from './ClientCoreFollowup.test';
 import bridgeReviewR1Test from './BridgeReviewR1.test';
@@ -245,6 +247,9 @@ export default function testsuite() {
   clientCoreReviewR2Test();
   clientCoreReviewR3Test();
   bridgeVectorTest();
+  // 统一规则写法的解释：path_patterns 按通配符匹配与校验、取层校验、真实规则表；三端共用的第三方页导航向量。
+  linkPatternWildcardTest();
+  externalNavigationSharedTest();
   bridgeHostTest();
   clientCoreFollowupTest();
   bridgeReviewR1Test();
