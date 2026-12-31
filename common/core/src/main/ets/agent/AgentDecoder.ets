@@ -386,7 +386,10 @@ export class AgentCardDecoder {
       'shop_name', 'price_fen', 'coupon_fen', 'final_price_fen', 'est_net_price_fen', 'rebate_min_fen', 'rebate_max_fen',
       'rebate_basis', 'benefit_tags', 'match_tag', 'spec_text', 'is_presale', 'tlj', 'link_id', 'cta', 'quoted_at', 'stale',
       'age_sec', 'source', 'disclaimer_keys', 'ad_label', 'availability'];
-    if (!AgentJson.exactKeys(p, required)) {
+    // 流式和历史消息复用同一 ProductCard。该可选字段只允许出现在商品项内。
+    if (!AgentJson.exactKeys(p, required, ['price_spec_hint'])
+      || (AgentJson.has(p, 'price_spec_hint') && p['price_spec_hint'] !== null
+        && !AgentJson.oneOf(p['price_spec_hint'], ['price_from', 'spec_uncertain']))) {
       return false;
     }
     const basic: boolean = AgentJson.cardId(p['card_id']) && AgentJson.str(p['product_key'], 3, 128)
