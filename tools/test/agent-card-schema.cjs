@@ -257,3 +257,153 @@ test('page_guide_stays_route_limited_without_product_extensions', () => {
     fallback(history([bad])[0], bad, '历史引导保持相同限制')
   }
 })
+
+// 按 UTF-8 字节分片，与上方按字符串分块的宿主交叉核对。
+function makeHintProduct(baseItem, seqIndex, patch = {}) {
+  const item = clone(baseItem)
+  delete item.price_spec_hint
+  item.card_id = 'c' + (200 + seqIndex)
+  item.product_key = item.platform + ':hint-' + seqIndex
+  item.item_ref = 'hint-ref-' + seqIndex
+  item.link_id = '019a0000-0000-7000-8000-' + String(seqIndex).padStart(12, '0')
+  item.title = '演示规格商品-' + seqIndex
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete item[k]
+    else item[k] = v
+  }
+  return item
+}
+
+function buildHintStream(cards, { duplicate = false } = {}) {
+  const metaData = clone(normal[0].data)
+  if (duplicate) metaData.duplicate = true
+  const doneData = clone(normal.find(e => e.event === 'done').data)
+  const events = [{ id: 1, event: 'meta', data: metaData }]
+  let seq = 2
+  for (const card of cards) {
+    events.push({ id: seq, event: 'card', data: { ...clone(card), seq } })
+    seq++
+  }
+  events.push({ id: seq, event: 'done', data: doneData })
+  return events
+}
+
+function reduceBytes(events, step = 37) {
+  const wire = events.map(e => AgentSse.sseTextOfNdjsonLine(JSON.stringify(e))).join('')
+  const rawBytes = new TextEncoder().encode(wire)
+  const sse = new AgentSse()
+  let state = StreamReducer.initial()
+  for (let i = 0; i < rawBytes.length; i += step) {
+    const chunk = rawBytes.slice(i, i + step)
+    for (const item of sse.feedBytes(chunk.buffer)) {
+      if (item.kindRaw === 'ping') continue
+      const frame = AgentFrameDecoder.frame(item)
+      assert.equal(frame.result, 'ok')
+      state = StreamReducer.frame(state, frame, routes)
+    }
+  }
+  assert.equal(sse.finish().length, 0)
+  assert.equal(state.status, 'done')
+  assert.equal(state.lastSeq, events.at(-1).id)
+  return state
+}
+
+function assertExactHint(card, expected) {
+  const rendered = view(card)
+  const source = products(expected)
+  assert.equal(rendered.products.length, source.length)
+  source.forEach((p, i) => {
+    const shown = rendered.products[i]
+    const wanted = Object.hasOwn(p, 'price_spec_hint') ? p.price_spec_hint : null
+    assert.equal(shown.json.price_spec_hint ?? null, wanted)
+    assert.equal(shown.buy.product.price_spec_hint ?? null, wanted)
+    if (wanted === null) {
+      assert.ok(!Object.hasOwn(shown.json, 'price_spec_hint') || shown.json.price_spec_hint === null)
+      assert.ok(!Object.hasOwn(shown.buy.product, 'price_spec_hint') || shown.buy.product.price_spec_hint === null)
+    } else {
+      assert.equal(shown.json.price_spec_hint, wanted)
+      assert.equal(shown.buy.product.price_spec_hint, wanted)
+    }
+    assert.equal(shown.detail.cardId, expected.card_id)
+    assert.equal(shown.buy.cardId, expected.card_id)
+    assert.equal(shown.buy.itemCardId, p.card_id)
+    assert.equal(shown.buy.linkId, p.link_id)
+  })
+}
+
+test('price_spec_hint_enum_null_and_absent_via_byte_stream_decoder_and_history_card', () => {
+  for (const hint of [undefined, null, 'price_from', 'spec_uncertain']) {
+    const singleList = clone(list)
+    singleList.card_id = 'c310'
+    singleList.data.items = [makeHintProduct(list.data.items[0], 1, { price_spec_hint: hint })]
+    const bareQuote = clone(quote)
+    bareQuote.card_id = 'c311'
+    bareQuote.data.material = null
+    bareQuote.data.product = makeHintProduct(quote.data.product, 2, {
+      price_spec_hint: hint,
+      benefit_tags: ['taolijin'],
+      tlj: { amount_fen: 300, remain: 2, kind: 'ours' }
+    })
+    const expected = clone([singleList, bareQuote])
+
+    for (const origin of ['stream', 'history']) {
+      for (const rawCard of expected) {
+        assert.deepEqual(AgentCardDecoder.decode(rawCard, origin, routes), {
+          kindRaw: 'known',
+          type: rawCard.type,
+          cardId: rawCard.card_id,
+          fallbackText: null,
+          blockedRoute: null
+        })
+      }
+    }
+
+    const streamed = reduceBytes(buildHintStream(expected))
+    assert.equal(streamed.cards.length, 2)
+    assert.deepEqual(StreamReducer.normalize(streamed).cards.map(c => [c.cardId, c.kind, c.fallbackText]), [
+      ['c310', 'known', null],
+      ['c311', 'known', null]
+    ])
+    streamed.cards.forEach((card, i) => {
+      known(card, expected[i], 'stream')
+      assertExactHint(card, expected[i])
+    })
+
+    let histState = StreamReducer.initial()
+    for (const rawCard of expected) histState = StreamReducer.historyCard(histState, rawCard, routes)
+    assert.equal(histState.status, 'history')
+    assert.equal(histState.cards.length, 2)
+    histState.cards.forEach((card, i) => {
+      known(card, expected[i], 'history')
+      assertExactHint(card, expected[i])
+    })
+  }
+})
+
+
+const subtleInvalidHints = [
+  'PRICE_FROM', 'Price_From', 'SPEC_UNCERTAIN', ' price_from', 'price_from ', 'spec_uncertain\n',
+  'spec_unconfirmed', 'relaxed', 'null', 'none', 'unknown', 0, true,
+  ['price_from'], { price_spec_hint: 'price_from' }
+]
+
+for (const [flow, run] of Object.entries(flows)) {
+  test(flow + '_subtle_invalid_price_spec_hint_falls_back_and_strips_unsafe_fallback_text', () => {
+    for (const invalid of subtleInvalidHints) {
+      const raw = clone([list, quote])
+      raw[0].fallback_text = '列表暂无法展示 https://example.invalid/list www.example.invalid demo://open ￥AbCdEfGh12￥'
+      raw[1].fallback_text = '报价暂无法展示 https://example.invalid/quote www.example.invalid demo://open ￥AbCdEfGh12￥'
+      raw[0].data.items[0].price_spec_hint = invalid
+      raw[0].data.items[1].price_spec_hint = 'price_from'
+      raw[1].data.product.price_spec_hint = invalid
+      const reason = 'invalid price_spec_hint=' + JSON.stringify(invalid)
+      const result = run(raw)
+      assert.equal(result.length, 2, reason)
+      result.forEach((card, i) => {
+        fallback(card, raw[i], reason)
+        assert.equal(AgentCardDecoder.decode(raw[i], flow === 'history' ? 'history' : 'stream', routes).kindRaw, 'fallback', reason)
+        assert.ok(!view(card).fallbackPlain.includes(products(raw[i])[0].title), reason)
+      })
+    }
+  })
+}
