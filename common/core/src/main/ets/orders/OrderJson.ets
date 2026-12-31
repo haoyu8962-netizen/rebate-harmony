@@ -145,7 +145,10 @@ export class OrderJson {
     return Number.isFinite(value) ? value : null;
   }
 
-  /** 详情里与 OrderSummary 同名的字段（G17：从详情返回时替换列表那一行）。 */
+  /**
+   * G17：从详情替换列表行时原样复制的字段。列表行不用 reason_sub 和 is_price_compare，因此省略。
+   * actual_fen、clawback_fen 在 summaryOf 里另取。
+   */
   static readonly SUMMARY_FIELDS: string[] = ['order_id', 'platform', 'title', 'image_url', 'pay_amount_fen', 'quantity',
     'order_no', 'masked_order_no', 'display_status', 'reason', 'est_rebate_fen', 'paid_at', 'is_other_product'];
 
@@ -156,6 +159,15 @@ export class OrderJson {
       if (value !== undefined) {
         out[key] = value;
       }
+    }
+    // 实返与扣回：列表只在有值时下发这两个键，详情总有键（没有时为 null，扣回也可能是 0）；按列表的写法收，没有就不带键。
+    const actual: number | null = OrderJson.fen(detail, 'actual_fen');
+    if (actual !== null) {
+      out['actual_fen'] = actual;
+    }
+    const clawback: number | null = OrderJson.fen(detail, 'clawback_fen');
+    if (clawback !== null && clawback !== 0) {
+      out['clawback_fen'] = clawback;
     }
     return out;
   }
