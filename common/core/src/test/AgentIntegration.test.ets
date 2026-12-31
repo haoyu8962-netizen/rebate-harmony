@@ -609,6 +609,28 @@ export default function agentIntegrationTest(): void {
       same('quota', c.snapshot().quotaLeft, null);
     });
 
+    it('price_hint_is_nullable_only_on_individual_stream_and_history_products', 0, () => {
+      const lines: string[] = (AGENT_STREAM_FIXTURES.get('normal.ndjson') as string).split('\n');
+      const line: string = lines.filter((s: string): boolean => s.includes('"product_list"'))[0];
+      const card: AgentJsonObject = (JSON.parse(line) as JSONObject)['data'] as AgentJsonObject;
+      const data: AgentJsonObject = card['data'] as AgentJsonObject;
+      const items: AgentJsonObject[] = data['items'] as AgentJsonObject[];
+      const routes: Map<string, RouteSpec> = new Map<string, RouteSpec>();
+      for (const origin of [AgentCardOrigin.STREAM, AgentCardOrigin.HISTORY]) {
+        items[0]['price_spec_hint'] = 'price_from';
+        items[1]['price_spec_hint'] = 'spec_uncertain';
+        const decoded: AgentCard = AgentCardDecoder.parse(card, origin, routes);
+        same('qualified list', decoded.kind, 'known');
+        const kept: AgentJsonObject[] = decoded.data['items'] as AgentJsonObject[];
+        same('first item only', kept[0]['price_spec_hint'], 'price_from');
+        same('second item only', kept[1]['price_spec_hint'], 'spec_uncertain');
+        items[1]['price_spec_hint'] = null;
+        same('nullable hint', AgentCardDecoder.parse(card, origin, routes).kind, 'known');
+        items[1]['price_spec_hint'] = 'wrong';
+        same('unknown value', AgentCardDecoder.parse(card, origin, routes).kind, 'fallback');
+      }
+    });
+
     it('history_card_earnings_only_history_text_and_buttons_no_amount', 0, () => {
       const raw: string = (AGENT_STREAM_FIXTURES.get('normal-earnings-history.ndjson') as string).trim();
       const card: AgentJsonObject = (JSON.parse(raw) as JSONObject)['data'] as AgentJsonObject;

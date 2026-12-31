@@ -407,3 +407,32 @@ for (const [flow, run] of Object.entries(flows)) {
     }
   })
 }
+
+test('four_qualifiers_may_mix_without_reusing_another_product_or_replaying_a_duplicate', () => {
+  const mixed = clone(list)
+  mixed.data.items = [undefined, null, 'price_from', 'spec_uncertain'].map((price_spec_hint, i) =>
+    makeHintProduct(list.data.items[i % 2], 40 + i, { price_spec_hint }))
+  const streamed = reduceBytes(buildHintStream([mixed]))
+  known(streamed.cards[0], mixed, 'stream')
+  known(history([mixed])[0], mixed, 'history')
+  const duplicate = reduceBytes(buildHintStream([mixed], { duplicate: true }))
+  assert.equal(duplicate.duplicate, true)
+  assert.equal(duplicate.mergeIntoMessage, false)
+  assert.deepEqual(duplicate.cards, [])
+})
+
+test('price_spec_hint_rejects_quote_data_cta_and_tlj_even_for_null', () => {
+  for (const value of [null, 'price_from']) {
+    for (const where of ['data', 'cta', 'tlj']) {
+      const q = clone(quote)
+      const p = q.data.product
+      p.benefit_tags = ['taolijin']
+      p.tlj = { amount_fen: 300, remain: 2, kind: 'ours' }
+      assert.equal(parse(q).kind, 'known')
+      const container = where === 'data' ? q.data : p[where]
+      container.price_spec_hint = value
+      assert.equal(parse(q).kind, 'fallback', where)
+      assert.equal(history([q])[0].kind, 'fallback', where)
+    }
+  }
+})
