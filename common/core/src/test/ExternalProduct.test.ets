@@ -9,7 +9,7 @@ import { flush } from './NetworkTestRig';
 const URL: string = 'https://item.example.test/item?x=1';
 const RULES: string = '{"version":"ext1","rules":[{"platform":"taobao","category":"union_host",' +
   '"hosts":["example.test"],"path_patterns":[]},{"platform":"taobao","category":"product",' +
-  '"hosts":["item.example.test"],"path_patterns":["^/item$"]}]}';
+  '"hosts":["item.example.test"],"path_patterns":["/item"]}]}';
 const SINGLE: string = '{"results":[{"card":{"platform":"taobao","product_key":"tb:example","item_ref":"ref",' +
   '"link_id":"never-used","availability":"ok"}}]}';
 

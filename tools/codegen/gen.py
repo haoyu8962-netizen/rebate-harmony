@@ -49,6 +49,8 @@
     common/generated/src/main/ets/BridgeContract.ets          bridge.schema.json 的 params schema（JSON 文本）、signed_paths、not_exposed、
                                                               events 名单与 apps.json 的 trade_only 目标（APP-04，桥协议判定用）
     common/core/src/test/BridgeVectorsData.ets                specs/bridge-vectors.json 全文（APP-04，Codex 写的三端共用桥向量）
+    common/core/src/test/LinkPatternVectorsData.ets           specs/link-pattern-vectors.json 全文（链接形态表 path_patterns 写法的三端共用向量）
+    common/core/src/test/ExternalNavigationVectorsData.ets    specs/external-navigation.vectors.json 全文（原样拷自 rebate-platform 的三端共用导航向量）
     common/core/src/test/LoginVectorsData.ets                 specs/login-vectors.json 全文（APP-05a，Codex 写的三端共用登录向量）
     common/core/src/test/SearchProductVectorsData.ets         specs/search-product-vectors.json 全文（APP-06a，Codex 写的三端共用搜索与详情向量）
     common/core/src/test/OAuthLoginVectorsData.ets            specs/oauth-login-vectors.json 全文（APP-05b，Codex 写的三端共用第三方登录、绑手机与并号向量）
@@ -715,6 +717,26 @@ def gen_bridge_vectors_data():
     return gen_vectors_data(BRIDGE_VECTORS, "BRIDGE_VECTORS_JSON",
                             "桥协议与外部页导航向量（APP-04）：specs/bridge-vectors.json 全文，供 BridgeVector.test.ets 解析。"
                             "只在 src/test，不进产物。")
+
+
+LINK_PATTERN_VECTORS = os.path.join("specs", "link-pattern-vectors.json")
+
+
+def gen_link_pattern_vectors_data():
+    """specs/link-pattern-vectors.json（链接形态表 path_patterns 写法的三端共用向量）。"""
+    return gen_vectors_data(LINK_PATTERN_VECTORS, "LINK_PATTERN_VECTORS_JSON",
+                            "链接形态表 path_patterns 写法向量：specs/link-pattern-vectors.json 全文，供 LinkPatternWildcard.test.ets "
+                            "解析。只在 src/test，不进产物。")
+
+
+EXTERNAL_NAVIGATION_VECTORS = os.path.join("specs", "external-navigation.vectors.json")
+
+
+def gen_external_navigation_vectors_data():
+    """specs/external-navigation.vectors.json（原样拷自 rebate-platform 的三端共用导航向量）。"""
+    return gen_vectors_data(EXTERNAL_NAVIGATION_VECTORS, "EXTERNAL_NAVIGATION_VECTORS_JSON",
+                            "第三方页导航向量：specs/external-navigation.vectors.json 全文，供 ExternalNavigationShared.test.ets "
+                            "解析。只在 src/test，不进产物。")
 
 
 LOGIN_VECTORS = os.path.join("specs", "login-vectors.json")
@@ -2236,6 +2258,8 @@ def build_outputs():
         os.path.join(CORE_MODULE, "src", "test", "ClientCoreVectorsData.ets"): gen_client_core_vectors_data(),
         os.path.join(CORE_MODULE, "src", "test", "DeviceHashVectorsData.ets"): gen_device_hash_vectors_data(),
         os.path.join(CORE_MODULE, "src", "test", "BridgeVectorsData.ets"): gen_bridge_vectors_data(),
+        os.path.join(CORE_MODULE, "src", "test", "LinkPatternVectorsData.ets"): gen_link_pattern_vectors_data(),
+        os.path.join(CORE_MODULE, "src", "test", "ExternalNavigationVectorsData.ets"): gen_external_navigation_vectors_data(),
         os.path.join(CORE_MODULE, "src", "test", "LoginVectorsData.ets"): gen_login_vectors_data(),
         os.path.join(CORE_MODULE, "src", "test", "SearchProductVectorsData.ets"): gen_search_product_vectors_data(),
         os.path.join(CORE_MODULE, "src", "test", "OAuthLoginVectorsData.ets"): gen_oauth_login_vectors_data(),

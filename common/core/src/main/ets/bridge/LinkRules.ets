@@ -287,7 +287,7 @@ export class LinkRule {
   readonly category: string;
   readonly hosts: string[];
   readonly pathPatterns: string[];
-  /** 编译好的路径正则（LinkRuleTable.parse 已保证全部能编译）。 */
+  /** 编译好的路径模式（LinkRuleTable.parse 已保证全部合写法）。 */
   private readonly compiled: RegExp[];
 
   constructor(platform: string, category: string, hosts: string[], pathPatterns: string[]) {
@@ -305,13 +305,30 @@ export class LinkRule {
     this.compiled = compiled;
   }
 
-  /** 编译一条路径正则（Unicode 模式）；编译不了为 null。 */
+  /**
+   * 编译一条路径模式（通配符，不是正则；specs/link-patterns.yaml 文件头「结构」，与服务端同一解释）：`**` 匹配任意字符（含 / 与
+   * 换行），`*` 匹配不含 / 的任意字符，其余字符按字面、区分大小写；与路径整条匹配。写法与契约检查同一条件：以 / 开头，不含
+   * ?、#、% 与空白；不合写法为 null。
+   */
   static compile(pattern: string): RegExp | null {
-    try {
-      return new RegExp(pattern, 'u');
-    } catch (e) {
+    if (!pattern.startsWith('/') || /[?#%\s]/.test(pattern)) {
       return null;
     }
+    let source: string = '';
+    let i: number = 0;
+    while (i < pattern.length) {
+      if (pattern.startsWith('**', i)) {
+        source += '[\\s\\S]*';
+        i += 2;
+      } else if (pattern.charAt(i) === '*') {
+        source += '[^/]*';
+        i += 1;
+      } else {
+        source += pattern.charAt(i).replace(/[.+^${}()|[\]\\]/g, '\\$&');
+        i += 1;
+      }
+    }
+    return new RegExp('^' + source + '$');
   }
 
   /** 主机按注册域匹配（等于或是其子域，有点边界）。 */
@@ -326,7 +343,7 @@ export class LinkRule {
   }
 
   /**
-   * 路径模式：空表示任意路径；否则任一正则命中。正则在建表时整表校验（R2-06），这里不会遇到坏正则；万一编译失败的条目
+   * 路径模式：空表示任意路径；否则任一模式整条匹配。模式在建表时整表校验（R2-06），这里不会遇到坏模式；万一编译失败的条目
    * 数量对不上（不应发生），按命中处理（保守）。
    */
   pathMatches(path: string): boolean {
@@ -395,7 +412,7 @@ export class LinkRuleTable {
   /**
    * 整表校验（openapi ConfigLinkPatterns，additionalProperties=false）：只有 version（非空字符串）与 rules（数组）；每条规则
    * 只有 platform（非空字符串）、category（product / promo / union_host）、hosts（非空字符串数组，每项是主机名）、
-   * path_patterns（非空字符串数组，每项能编译为 Unicode 正则）。任一不合格整表不合格。ConfigStore 取层时用同一校验。
+   * path_patterns（字符串数组，每项合路径模式写法，见 LinkRule.compile）。任一不合格整表不合格。ConfigStore 取层时用同一校验。
    */
   static valid(root: Record<string, Object>): boolean {
     for (const key of Object.keys(root)) {
