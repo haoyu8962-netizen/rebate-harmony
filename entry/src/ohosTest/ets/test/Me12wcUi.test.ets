@@ -189,7 +189,7 @@ async function infoRow(valueId: string, label: string, value: string, what: stri
   const rowId: string = rowOf(valueId);
   const s: number[] = await sizeOf(rowId, what + ' 行');
   check(s[1] >= 47.5, 'ME12WC_ROW_H ' + what + ' 行高 ≥ 48（实测 ' + s[1].toFixed(1) + '）');
-  check(s[1] <= 60 || value.length > 12, 'ME12WC_ROW_TALL ' + what + ' 单行值时行不被撑大（≤ 60，实测 ' + s[1].toFixed(1) + '，旧 MeKeyValue 17 号约 56–64）');
+  check(s[1] <= 60 || (valueId !== ID_RISK_UNTIL && value.length > 12), 'ME12WC_ROW_TALL ' + what + ' 单行值时行不被撑大（≤ 60，实测 ' + s[1].toFixed(1) + '，旧 MeKeyValue 17 号约 56–64）');
   const ln: Record<string, Object> = await textNodeIn(rowId, label, what + ' 标签');
   near(fontOf(ln), 14, 0.5, 'ME12WC_ROW_LABEL_FONT ' + what + ' 标签 14（旧 17）');
   if (value.length > 0) {
@@ -484,6 +484,11 @@ export default function me12wcUiTest(): void {
     it(ME12WC_DEVICE_CASES[0], 0, async (): Promise<void> => {
       await memberC();
       await openDirect('rv_frozen', 'RiskNotice', PUBLIC, '冻结有期限');
+      // BR-TEXT-11：固定夹具在上海时间 2026 年内省略年份；独立于产品格式化器按年界断言。
+      const nowMs: number = Date.now();
+      const sameYear: boolean = nowMs >= Date.parse('2026-01-01T00:00:00+08:00')
+        && nowMs < Date.parse('2027-01-01T00:00:00+08:00');
+      const expectedUntil: string = sameYear ? T_UNTIL : '2026-' + T_UNTIL;
       await noDeadline(ID_RISK_SCROLL, '冻结有期限');
       // R2：暂停圆 Symbol 32、muted 图标块 96 / 圆角 16、读屏不读；标题 22/600。
       const hero: Rect = await heroIcon(ID_RISK_HERO_ICON, 'background.muted', false, '冻结头部');
@@ -498,7 +503,7 @@ export default function me12wcUiTest(): void {
         1.5, 'ME12WC_BLOCK_GAP 头部 → 信息卡 24（旧 12）');
       // R3：行 ≥ 48 不撑大、14 / 14-500 右对齐、整行读一次。
       await infoRow(ID_RISK_REASON, T_REASON, T_REASON_FROZEN, '原因行');
-      await infoRow(ID_RISK_UNTIL, T_UNTIL_LABEL, T_UNTIL, '预计恢复行（只格式化 frozen_until）');
+      await infoRow(ID_RISK_UNTIL, T_UNTIL_LABEL, expectedUntil, '预计恢复行（只格式化 frozen_until）');
       await absentId(ID_RISK_LIMIT, '冻结无限制期限行');
       check(!(await pageHas(ID_RISK_SCROLL, T_WITHDRAWALS)), 'ME12WC_FROZEN_WITHDRAWALS 冻结版式没有进行中提现一节');
       // R6：提示条 info 20。
